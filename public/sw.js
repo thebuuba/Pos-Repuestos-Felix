@@ -9,11 +9,33 @@ const FILES = [
 const OPTIONAL = [];
 const PAGES = new Set(['/', '/index.html', '/panel', '/ventas', '/inventario', '/compras', '/taller', '/caja', '/clientes', '/suplidores',
   '/reportes', '/cuentas-por-cobrar', '/cuentas-por-pagar', '/recordatorios', '/configuracion', '/ayuda']);
+const SHELL_NETWORK_TIMEOUT_MS = 3000;
+
+async function fetchFreshShell() {
+  const hasTimeout = typeof AbortController === 'function' && typeof setTimeout === 'function';
+  const controller = hasTimeout ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), SHELL_NETWORK_TIMEOUT_MS) : null;
+  try {
+    const init = { credentials: 'omit', cache: 'no-cache' };
+    if (controller) init.signal = controller.signal;
+    const response = await fetch(new Request('/pwa-shell.html', init));
+    if (response?.ok) return response;
+  } catch {
+    // Sin conexión o red lenta: usar el shell público en caché.
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+  return null;
+}
 
 self.addEventListener('install', (event) => {
   // La página pública no contiene sesión ni datos del negocio. Nunca guardar HTML autenticado.
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(FILES.map(url => new Request(url, { credentials: 'omit', cache: 'reload' })))));
-  // Sin skipWaiting: no cambiar de versión durante una factura abierta.
+  // Activar silenciosamente tras guardar la caché nueva, sin recargar pestañas abiertas.
+  event.waitUntil(
+    caches.open(CACHE)
+      .then((cache) => cache.addAll(FILES.map(url => new Request(url, { credentials: 'omit', cache: 'reload' }))))
+      .then(() => self.skipWaiting()),
+  );
 });
 
 self.addEventListener('activate', (event) => {
@@ -51,9 +73,14 @@ self.addEventListener('fetch', (event) => {
   // Solo interfaz estática: nunca API, respaldos, login ni transacciones.
   if (request.method !== 'GET' || url.origin !== self.location.origin || url.search) return;
   if (request.mode === 'navigate' && PAGES.has(url.pathname)) {
-    // Only the public, data-free shell is cached. The API still validates the
-    // session and fetches current data; reopening no longer waits for HTML auth.
-    event.respondWith((async () => await caches.match('/pwa-shell.html', { cacheName: CACHE }) || fetch(request).catch(() => Response.error()))());
+    // Pedir primero el shell público más reciente (sin credenciales ni datos del negocio)
+    // para que F5/Ctrl+Shift+R o reabrir apliquen la versión nueva al instante; si falla o
+    // tarda más de 3 s, caer al shell guardado en caché (sin sobrescribir la caché vieja).
+    event.respondWith((async () => {
+      const fresh = await fetchFreshShell();
+      if (fresh) return fresh;
+      return await caches.match('/pwa-shell.html', { cacheName: CACHE }) || Response.error();
+    })());
     return;
   }
   if (!FILES.includes(url.pathname) && !OPTIONAL.includes(url.pathname)) return;

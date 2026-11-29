@@ -293,7 +293,7 @@ export function PosShell({ pages, homePath }) {
     <PwaProvider enabled={!!runtime}><BrowserRouter>
       {runtime && !runtime.snapshot ? <InitialLoad runtime={runtime} /> : <Draft><PosLayout>
         <DesktopUpdateNotice />
-        <PwaNotice runtime={runtime} />
+        <PwaNotice />
         <ServiceNotice runtime={runtime} />
         <ModuleContent><Routes>
           {homePath && <Route path="/" element={<Navigate to={homePath} replace />} />}

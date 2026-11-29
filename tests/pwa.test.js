@@ -24,7 +24,8 @@ async function worker(optional = []) {
   };
   const context = {
     self: { location: { origin }, clients: { claim: async () => {} }, skipWaitingCalls: 0, skipWaiting() { this.skipWaitingCalls++; }, addEventListener: (name, callback) => handlers.set(name, callback) },
-    caches, URL, Response, Request: class extends Request { constructor(url, options) { super(typeof url === 'string' ? new URL(url, origin) : url, options); } },
+    caches, URL, Response, AbortController, setTimeout, clearTimeout,
+    Request: class extends Request { constructor(url, options) { super(typeof url === 'string' ? new URL(url, origin) : url, options); } },
     fetch: async () => { throw new TypeError('Sin conexión'); },
   };
   vm.runInNewContext((await readFile(new URL('../public/sw.js', import.meta.url), 'utf8')).replace('const OPTIONAL = [];', `const OPTIONAL = ${JSON.stringify(optional)};`), context);
@@ -45,14 +46,42 @@ test('la interfaz instalada se puede abrir sin conexión', async () => {
   assert.equal(await (await result).text(), 'shell:/pwa-shell.html');
 });
 
-test('la PWA abre la interfaz pública guardada sin esperar otra navegación de red', async () => {
-  const { handlers, origin, context } = await worker();
+test('con conexión, la navegación pide el shell público actualizado sin sobrescribir la caché vieja', async () => {
+  const { handlers, origin, context, stores } = await worker();
   let calls = 0;
-  context.fetch = async () => { calls++; return new Response('documento de red'); };
+  let seenRequest = null;
+  context.fetch = async (req) => {
+    calls++;
+    seenRequest = req;
+    return new Response('shell-nuevo-de-red', { status: 200 });
+  };
   let result;
   handlers.get('fetch')({ request: { method: 'GET', mode: 'navigate', url: `${origin}/inventario` }, respondWith: value => { result = value; } });
-  assert.equal(await (await result).text(), 'shell:/pwa-shell.html');
-  assert.equal(calls, 0);
+  assert.equal(await (await result).text(), 'shell-nuevo-de-red');
+  assert.equal(calls, 1);
+  assert.equal(new URL(seenRequest.url).pathname, '/pwa-shell.html');
+  assert.equal(seenRequest.credentials, 'omit');
+  assert.equal(seenRequest.cache, 'no-cache');
+  const cached = await [...stores.values()][0].get('/pwa-shell.html').clone().text();
+  assert.equal(cached, 'shell:/pwa-shell.html', 'La caché del worker activo conserva su par coherente');
+});
+
+test('si el servidor responde 503 o se cuelga la red, la navegación cae al shell guardado en caché', async () => {
+  const { handlers, origin, context } = await worker();
+  context.fetch = async () => new Response('Servicio temporalmente no disponible', { status: 503 });
+  let res503;
+  handlers.get('fetch')({ request: { method: 'GET', mode: 'navigate', url: `${origin}/ventas` }, respondWith: value => { res503 = value; } });
+  assert.equal(await (await res503).text(), 'shell:/pwa-shell.html');
+
+  // Simular red colgada: setTimeout dispara el abort de inmediato para no esperar 3 s en la prueba.
+  context.setTimeout = (fn) => { fn(); return 1; };
+  context.fetch = async (req) => new Promise((_, reject) => {
+    if (req.signal?.aborted) { reject(new DOMException('Abortado', 'AbortError')); return; }
+    req.signal?.addEventListener('abort', () => reject(new DOMException('Abortado', 'AbortError')));
+  });
+  let resTimeout;
+  handlers.get('fetch')({ request: { method: 'GET', mode: 'navigate', url: `${origin}/ventas` }, respondWith: value => { resTimeout = value; } });
+  assert.equal(await (await resTimeout).text(), 'shell:/pwa-shell.html');
 });
 
 test('los módulos se guardan al usarse, sin credenciales ni descargar todos al instalar', async () => {
@@ -130,11 +159,11 @@ test('una petición tardía del worker anterior no recrea su caché retirada', a
   assert.equal(stores.size, 0);
 });
 
-test('SKIP_WAITING solo activa la nueva versión bajo petición explícita y /taller sirve el shell sin conexión', async () => {
+test('install activa la nueva versión automáticamente tras cachear y /taller sirve el shell sin conexión', async () => {
   const { handlers, origin, context } = await worker();
-  assert.equal(context.self.skipWaitingCalls, 0, 'install no debe llamar skipWaiting automáticamente');
+  assert.equal(context.self.skipWaitingCalls, 1, 'install debe llamar skipWaiting tras cachear los archivos');
   handlers.get('message')({ data: { type: 'SKIP_WAITING' } });
-  assert.equal(context.self.skipWaitingCalls, 1, 'SKIP_WAITING explícito debe activar la versión nueva');
+  assert.equal(context.self.skipWaitingCalls, 2, 'SKIP_WAITING explícito sigue siendo compatible');
   let result;
   handlers.get('fetch')({
     request: { method: 'GET', mode: 'navigate', url: `${origin}/taller` },

@@ -10,7 +10,6 @@ export function PwaProvider({ enabled, children }) {
   const [help, setHelp] = useState(false);
   const [prompt, setPrompt] = useState(null);
   const [installed, setInstalled] = useState(() => window.matchMedia('(display-mode: standalone)').matches || !!navigator.standalone);
-  const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => {
     document.documentElement.classList.toggle('pwa-standalone', !!available && installed);
@@ -23,13 +22,17 @@ export function PwaProvider({ enabled, children }) {
     const onInstall = event => { event.preventDefault(); setPrompt(event); };
     const onInstalled = () => { setInstalled(true); setPrompt(null); setHelp(false); };
     const onDisplay = event => setInstalled(event.matches || !!navigator.standalone);
+    const activateWaiting = () => {
+      if (disposed) return;
+      // Si quedaba un worker antiguo en espera, activarlo en silencio sin recargar pestañas abiertas.
+      if (registration?.waiting && navigator.serviceWorker.controller) {
+        registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+      }
+    };
     const onUpdate = () => {
       const worker = registration?.installing;
-      const check = () => {
-        if (!disposed) setWaiting(!!(registration?.waiting && navigator.serviceWorker.controller));
-      };
-      worker?.addEventListener('statechange', check);
-      check();
+      worker?.addEventListener('statechange', activateWaiting);
+      activateWaiting();
     };
     const checkUpdate = () => { if (!document.hidden && navigator.onLine !== false) registration?.update().catch(() => {}); };
     const periodicCheck = window.setInterval(checkUpdate, 5 * 60 * 1000);
@@ -73,25 +76,7 @@ export function PwaProvider({ enabled, children }) {
       await event.userChoice;
     } catch { setError('El navegador no pudo abrir la instalación.'); }
   };
-  const applyUpdate = async () => {
-    if (!('serviceWorker' in navigator)) { location.reload(); return; }
-    try {
-      const reg = await navigator.serviceWorker.getRegistration();
-      const target = reg?.waiting;
-      if (target) {
-        await new Promise((resolve) => {
-          const timer = window.setTimeout(resolve, 2500);
-          navigator.serviceWorker.addEventListener('controllerchange', () => {
-            window.clearTimeout(timer);
-            resolve();
-          }, { once: true });
-          target.postMessage({ type: 'SKIP_WAITING' });
-        });
-      }
-    } catch { /* fallback to reload */ }
-    location.reload();
-  };
-  return <PwaContext.Provider value={available ? { installed, waiting, error, applyUpdate, openHelp: () => setHelp(true) } : null}>
+  return <PwaContext.Provider value={available ? { installed, error, openHelp: () => setHelp(true) } : null}>
     {children}
     {available && <Dialog open={help} onOpenChange={setHelp}>
       <DialogContent className="pwa-install-dialog" aria-describedby={undefined}>
@@ -113,18 +98,10 @@ export function PwaProvider({ enabled, children }) {
   </PwaContext.Provider>;
 }
 
-export function PwaNotice({ runtime }) {
+export function PwaNotice() {
   const pwa = usePwa();
-  if (!pwa?.waiting && !pwa?.error) return null;
-  const blocked = Boolean(runtime?.pending || runtime?.busy);
-  return <div role="status" className={`${pwa.error ? '' : 'pwa-update-notice '}mb-4 space-y-2 rounded-xl border border-border bg-card p-4 text-sm`}>
-    {pwa.waiting && <>
-      <p className="font-semibold">Actualización disponible</p>
-      <p>{blocked
-        ? 'Primero resuelve las solicitudes pendientes de confirmación. La aplicación no se recargará automáticamente.'
-        : 'Hay una versión nueva lista. Puedes aplicarla ahora o al volver a abrir Repuestos Félix.'}</p>
-      {!blocked && <Button type="button" size="sm" variant="outline" onClick={() => pwa.applyUpdate()}>Actualizar ahora</Button>}
-    </>}
-    {pwa.error && <p>{pwa.error}</p>}
+  if (!pwa?.error) return null;
+  return <div role="status" className="mb-4 space-y-2 rounded-xl border border-border bg-card p-4 text-sm">
+    <p>{pwa.error}</p>
   </div>;
 }

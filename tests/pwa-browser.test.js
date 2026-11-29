@@ -24,7 +24,7 @@ async function waitForActivation(worker) {
   assert.fail('La actualización no terminó de activarse después de cerrar sus clientes');
 }
 
-test('PWA operativa instala recursos públicos, conserva navegación y espera para actualizar', { timeout: 120_000 }, async () => {
+test('PWA operativa instala recursos públicos, actualiza en silencio y aplica al recargar sin banner manual', { timeout: 120_000 }, async () => {
   let directory, database, pool, server, browser;
   try {
     directory = await mkdtemp(join(tmpdir(), 'felix-pwa-browser-'));
@@ -114,15 +114,23 @@ test('PWA operativa instala recursos públicos, conserva navegación y espera pa
     assert.equal(await page.locator('.pos-sale').count(), 0, 'Sin una lectura nueva no se inventan datos');
     await context.setOffline(false);
     await page.getByRole('heading', { name: 'Agregar productos', exact: true }).waitFor();
+    // Escribir un borrador en búsqueda para comprobar que la activación silenciosa NO recarga la pestaña abierta.
+    const searchBeforeUpdate = page.getByLabel('Código o nombre del producto', { exact: true });
+    await searchBeforeUpdate.fill('BORRADOR-ACTIVO');
     const script = await readFile(join(directory, 'sw.js'), 'utf8');
+    const shell = await readFile(join(directory, 'pwa-shell.html'), 'utf8');
     const nextWorkerReady = context.waitForEvent('serviceworker');
+    await writeFile(join(directory, 'pwa-shell.html'), shell.replace('</head>', '<meta name="felix-release-probe" content="next"></head>'));
     await writeFile(join(directory, 'sw.js'), script.replace(/felix-pos-shell-([a-f0-9]+)/, 'felix-pos-shell-next-$1'));
     await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
     const nextWorker = await nextWorkerReady;
-    await page.getByText('Actualización disponible', { exact: true }).waitFor({ state: 'attached' });
-    assert.equal(await page.getByText('Actualización disponible', { exact: true }).isVisible(), false,
-      'La PWA móvil aplica la versión al reabrir sin pedir una actualización manual');
-    assert.equal(await page.evaluate(async () => !!(await navigator.serviceWorker.getRegistration()).waiting), true);
+    await waitForActivation(nextWorker);
+    assert.equal(await page.getByText('Actualización disponible', { exact: true }).count(), 0,
+      'No debe mostrar banner manual de actualización en web ni en móvil');
+    assert.equal(await page.evaluate(async () => !!(await navigator.serviceWorker.getRegistration()).waiting), false,
+      'El nuevo worker se activa automáticamente sin quedar en espera');
+    assert.equal(await searchBeforeUpdate.inputValue(), 'BORRADOR-ACTIVO',
+      'La activación silenciosa no debe recargar ni interrumpir una pestaña abierta');
     for (const width of [320, 390, 768, 1440]) {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
       for (const dark of [false, true]) {
@@ -131,13 +139,18 @@ test('PWA operativa instala recursos públicos, conserva navegación y espera pa
         await page.screenshot({ path: join(evidence, `${width}-${dark ? 'oscuro' : 'claro'}.png`), fullPage: true, animations: 'disabled' });
       }
     }
-    await page.close();
-    await waitForActivation(nextWorker);
-    page = await context.newPage();
-    await page.goto(origin + '/ventas');
-    const afterUpgrade = await page.evaluate(async () => ({ names: await caches.keys(), source: (await (await fetch('/sw.js')).text()).match(/const CACHE = [^;]+/)?.[0] }));
+    // Al recargar (F5 / Ctrl+R), carga inmediatamente el shell nuevo sin cerrar pestañas.
+    await page.reload();
+    await page.getByRole('heading', { name: 'Agregar productos', exact: true }).waitFor();
+    const afterUpgrade = await page.evaluate(async () => ({
+      names: await caches.keys(),
+      probe: document.querySelector('meta[name="felix-release-probe"]')?.getAttribute('content') || null,
+      source: (await (await fetch('/sw.js')).text()).match(/const CACHE = [^;]+/)?.[0],
+    }));
+    assert.equal(afterUpgrade.probe, 'next', 'Una sola recarga debe servir el shell actualizado');
     assert.equal(afterUpgrade.names.some(name => name.startsWith('felix-pos-shell-next-')), true);
     assert.equal(afterUpgrade.names.some(name => /^felix-pos-shell-[a-f0-9]+$/.test(name)), false, JSON.stringify(afterUpgrade));
+    await writeFile(join(directory, 'pwa-shell.html'), shell);
     await page.route('**/api/state', route => route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ error: 'Inicia sesión para acceder al sistema.' }) }));
     await page.reload();
     await page.getByRole('link', { name: 'Iniciar sesión', exact: true }).waitFor();
@@ -156,13 +169,12 @@ test('PWA operativa instala recursos públicos, conserva navegación y espera pa
     await writeFile(join(directory, 'sw.js'), script);
     await previous.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
     const currentWorker = await currentWorkerReady;
-    await previous.getByText('Actualización disponible', { exact: true }).waitFor();
-    await previous.close();
     await waitForActivation(currentWorker);
-    const upgraded = await legacy.newPage();
-    await upgraded.goto(origin + '/ventas');
-    assert.equal(await upgraded.evaluate(async () => (await caches.keys()).includes('felix-pos-shell-v5')), false);
-    await upgraded.getByRole('heading', { name: 'Agregar productos' }).waitFor();
+    assert.equal(await previous.getByText('Actualización disponible', { exact: true }).count(), 0);
+    await previous.reload();
+    assert.equal(await previous.evaluate(async () => (await caches.keys()).includes('felix-pos-shell-v5')), false);
+    await previous.getByRole('heading', { name: 'Agregar productos' }).waitFor();
+    await previous.close();
 
     const desktop = await browser.newContext();
     await desktop.addInitScript(() => { window.__FELIX_DESKTOP__ = true; });
