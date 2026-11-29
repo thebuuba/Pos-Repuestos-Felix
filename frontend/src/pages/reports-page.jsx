@@ -353,6 +353,7 @@ function ReportsPage() {
         key={period}
         sales={data.inPeriod}
         allSales={sales}
+        products={products}
         operational={operational}
         onReprint={setReprintSale}
         onReturn={operational && runtime.isOwner && returnSale ? (sale) => setReturnSaleId(sale.id) : undefined}

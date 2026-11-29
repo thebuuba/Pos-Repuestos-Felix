@@ -13,8 +13,9 @@ import { Button } from "../ui/button.jsx";
 import { Input } from "../ui/input.jsx";
 import { Field, inputClass } from "./form-field.jsx";
 import { formatDateTime } from "../../lib/accounts.js";
-import { formatMoney } from "../../lib/format.js";
+import { formatMoney, formatNumber } from "../../lib/format.js";
 import { businessDay, paymentLabel } from "../../lib/sales-analytics.js";
+import { buildSalesProductLookup, matchSaleByQuery } from "../../lib/sales-search.js";
 import { cn } from "../../lib/utils.js";
 
 const STATUS_UI = {
@@ -30,7 +31,7 @@ function canReturnSale(sale) {
   return lines.some((l) => (Number(l.quantity) || 0) - (Number(l.returned) || 0) > 0.0001);
 }
 
-export function SalesHistoryDialog({ open, onOpenChange, sales, onSelect, onReturn = null, onVoid = null }) {
+export function SalesHistoryDialog({ open, onOpenChange, sales, products = [], onSelect, onReturn = null, onVoid = null }) {
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState("hoy");
   const [highlight, setHighlight] = useState(0);
@@ -40,20 +41,21 @@ export function SalesHistoryDialog({ open, onOpenChange, sales, onSelect, onRetu
   const [voidError, setVoidError] = useState(null);
   const searchRef = useRef(null);
   const today = businessDay();
+  const productLookup = useMemo(() => buildSalesProductLookup(products), [products]);
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return (sales ?? [])
-      .filter((s) => scope === "todas" || businessDay(s.date) === today)
-      .filter(
-        (s) =>
-          !q ||
-          (s.number || "").toLowerCase().includes(q) ||
-          (s.customerName || "").toLowerCase().includes(q) ||
-          (s.ncf || "").toLowerCase().includes(q),
-      )
-      .slice(0, 40);
-  }, [sales, scope, today, query]);
+    const q = query.trim();
+    const out = [];
+    for (const s of sales ?? []) {
+      if (scope !== "todas" && businessDay(s.date) !== today) continue;
+      const m = matchSaleByQuery(s, q, productLookup);
+      if (m.matched) {
+        out.push({ sale: s, matchedLines: m.matchedLines });
+        if (out.length >= 40) break;
+      }
+    }
+    return out;
+  }, [sales, scope, today, query, productLookup]);
 
   useEffect(() => {
     if (!open) return;
@@ -109,12 +111,12 @@ export function SalesHistoryDialog({ open, onOpenChange, sales, onSelect, onRetu
                     setHighlight((h) => Math.max(h - 1, 0));
                   } else if (e.key === "Enter" && filtered.length > 0) {
                     e.preventDefault();
-                    const picked = filtered[highlight] ?? filtered[0];
+                    const picked = filtered[highlight]?.sale ?? filtered[0]?.sale;
                     if (picked) onSelect(picked);
                   }
                 }}
                 aria-label="Buscar factura para reimprimir"
-                placeholder="Factura, NCF o cliente…"
+                placeholder="Factura, NCF, cliente o código…"
                 className="h-10 rounded-xl bg-card pl-9"
               />
             </div>
@@ -153,7 +155,7 @@ export function SalesHistoryDialog({ open, onOpenChange, sales, onSelect, onRetu
               <p className="mt-1 text-xs text-muted-foreground">
                 {scope === "hoy" && !query.trim()
                   ? "Cambia a «Todas» para buscar ventas de días anteriores."
-                  : "Prueba con otro número de factura, NCF o nombre de cliente."}
+                  : "Prueba con otro número de factura, NCF, cliente o código de producto."}
               </p>
               {scope === "hoy" && !query.trim() && (sales?.length ?? 0) > 0 && (
                 <Button
@@ -169,9 +171,10 @@ export function SalesHistoryDialog({ open, onOpenChange, sales, onSelect, onRetu
             </div>
           ) : (
             <div className="space-y-2.5">
-              {filtered.map((sale, index) => {
+              {filtered.map(({ sale, matchedLines }, index) => {
                 const returnable = Boolean(onReturn) && canReturnSale(sale);
                 const voidable = Boolean(onVoid) && sale.status !== "anulada" && !(sale.returned > 0);
+                const firstMatch = matchedLines?.[0] ?? null;
                 return (
                 <div
                   key={sale.id}
@@ -207,6 +210,11 @@ export function SalesHistoryDialog({ open, onOpenChange, sales, onSelect, onRetu
                     <p className="mt-1 truncate text-sm text-foreground">
                       {sale.customerName}
                     </p>
+                    {firstMatch && (
+                      <p className="mt-0.5 truncate text-[11px] font-medium text-primary">
+                        {`${firstMatch.code ? `${firstMatch.code} · ` : ""}${firstMatch.name} × ${formatNumber(firstMatch.quantity)}${matchedLines.length > 1 ? ` (+${matchedLines.length - 1})` : ""}`}
+                      </p>
+                    )}
                     <p className="text-xs text-muted-foreground">
                       {formatDateTime(sale.createdAt || sale.date)}
                       {" · "}

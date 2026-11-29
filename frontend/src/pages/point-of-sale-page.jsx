@@ -904,6 +904,7 @@ export function OperationalPointOfSalePage() {
         open={historyOpen}
         onOpenChange={setHistoryOpen}
         sales={sales}
+        products={products}
         onSelect={(sale) => {
           setHistoryOpen(false);
           setReprintSale(sale);

@@ -4,16 +4,17 @@ import { Input } from "../ui/input.jsx";
 import { EmptyState } from "./section-card.jsx";
 import { ReceiptText } from "lucide-react";
 import { formatDateTime } from "../../lib/accounts.js";
-import { formatMoney } from "../../lib/format.js";
+import { formatMoney, formatNumber } from "../../lib/format.js";
 import { cn } from "../../lib/utils.js";
 import { Button } from "../ui/button.jsx";
-import { Ban, Printer, RotateCcw } from "lucide-react";
+import { Ban, Package, Printer, RotateCcw } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../ui/dialog.jsx";
 import { Field, inputClass } from "./form-field.jsx";
 import { toast as ue } from "sonner";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { paymentLabel } from "../../lib/sales-analytics.js";
+import { buildSalesProductLookup, matchSaleByQuery, summarizeMatchedSaleLines } from "../../lib/sales-search.js";
 var STATUS_UI = {
   pagada: "border-emerald-600/40 text-emerald-700 dark:text-emerald-400",
   pendiente: "border-foreground/50 text-foreground",
@@ -25,10 +26,19 @@ function canReturnSale(sale) {
   if (!lines.length || lines.some((l) => l.code === "CXC-NETPOS")) return false;
   return lines.some((l) => (Number(l.quantity) || 0) - (Number(l.returned) || 0) > 0.0001);
 }
-function SalesReportTable({ sales, allSales, onVoid, onReturn, onReprint, operational = false }) {
+function formatMatchedLineSummary(matchedLines) {
+  if (!matchedLines?.length) return "";
+  const first = matchedLines[0];
+  const qty = Number(first.quantity) || 0;
+  const code = first.code ? `${first.code} · ` : "";
+  const extra = matchedLines.length > 1 ? ` (+${matchedLines.length - 1})` : "";
+  return `${code}${first.name} × ${formatNumber(qty)}${extra}`;
+}
+function SalesReportTable({ sales, allSales, products = [], onVoid, onReturn, onReprint, operational = false }) {
   const [params] = useSearchParams();
   const urlQuery = params.get("buscar") ?? "";
   const [query, setQuery] = useState(urlQuery);
+  const [searchScope, setSearchScope] = useState("todo");
   const [limit, setLimit] = useState(15);
   useEffect(() => {
     if (urlQuery) { setQuery(urlQuery); setLimit(15); }
@@ -38,16 +48,39 @@ function SalesReportTable({ sales, allSales, onVoid, onReturn, onReprint, operat
   const [voiding, setVoiding] = useState(false);
   const [voidError, setVoidError] = useState(null);
   const [voidRetry, setVoidRetry] = useState(null);
-  const q = query.trim().toLowerCase();
-  const source = q && Array.isArray(allSales) ? allSales : sales;
-  const filtered = source.filter(
-    (s) =>
-      !q ||
-      s.number.toLowerCase().includes(q) ||
-      s.customerName.toLowerCase().includes(q) ||
-      s.ncf?.toLowerCase().includes(q),
+  const q = query.trim();
+  const productLookup = useMemo(() => buildSalesProductLookup(products), [products]);
+  const hasAllScope = Boolean(q && Array.isArray(allSales));
+  const allMatches = useMemo(() => {
+    if (!q) return null;
+    const base = Array.isArray(allSales) ? allSales : sales;
+    const out = [];
+    for (let i = 0; i < base.length; i += 1) {
+      const s = base[i];
+      const m = matchSaleByQuery(s, q, productLookup);
+      if (m.matched) out.push({ sale: s, matchedLines: m.matchedLines });
+    }
+    return out;
+  }, [q, allSales, sales, productLookup]);
+  const periodMatches = useMemo(() => {
+    if (!q) return sales.map((s) => ({ sale: s, matchedLines: [] }));
+    const out = [];
+    for (let i = 0; i < sales.length; i += 1) {
+      const s = sales[i];
+      const m = matchSaleByQuery(s, q, productLookup);
+      if (m.matched) out.push({ sale: s, matchedLines: m.matchedLines });
+    }
+    return out;
+  }, [q, sales, productLookup]);
+  const filteredEntries = q
+    ? (hasAllScope && searchScope === "todo" ? allMatches : periodMatches)
+    : periodMatches;
+  const filtered = filteredEntries.map((e) => e.sale);
+  const matchedSummary = useMemo(
+    () => (q ? summarizeMatchedSaleLines(filteredEntries) : null),
+    [q, filteredEntries],
   );
-  const rows = filtered.slice(0, limit);
+  const rows = filteredEntries.slice(0, limit);
   return (
     <section className="overflow-hidden rounded-2xl border border-border bg-card">
       <div className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
@@ -55,32 +88,81 @@ function SalesReportTable({ sales, allSales, onVoid, onReturn, onReprint, operat
           <h2 className="text-base font-semibold">{"Facturas del período"}</h2>
           <p className="text-xs text-muted-foreground">
             {onReprint && onVoid
-              ? "Haz clic en una factura para verla o reimprimirla. Al anular, la mercancía vuelve al inventario."
+              ? "Haz clic en una factura para verla o reimprimirla. Busca por factura, NCF, cliente o código de producto."
               : onReprint
-                ? "Haz clic en una factura para verla o reimprimirla. Busca por número, NCF o cliente."
+                ? "Haz clic en una factura para verla o reimprimirla. Busca por número, NCF, cliente o código de producto."
                 : onVoid
-                  ? "Busca y anula facturas. Al anular, la mercancía vuelve al inventario."
-                  : "Busca por número de registro, NCF o cliente. La anulación no está habilitada."}
+                  ? "Busca por factura, cliente o código de producto. Al anular, la mercancía vuelve al inventario."
+                  : "Busca por número de registro, NCF, cliente o código de producto."}
           </p>
         </div>
-        <div className="relative w-full sm:w-72">
+        <div className="relative w-full sm:w-80">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             data-shortcut-search="true"
             value={query}
             aria-label="Buscar facturas"
             onChange={(e) => { setQuery(e.target.value); setLimit(15); }}
-            placeholder="Factura, NCF o cliente…"
+            placeholder="Factura, NCF, cliente o código…"
             className="h-10 rounded-xl pl-9"
           />
         </div>
       </div>
+      {q && (matchedSummary?.hasLineMatches || hasAllScope) && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-muted/35 px-5 py-2.5 text-xs"
+          data-testid="sales-product-filter-summary"
+        >
+          <div className="flex flex-wrap items-center gap-2 text-muted-foreground tabular-nums">
+            <Package className="h-3.5 w-3.5 shrink-0 text-primary" />
+            {matchedSummary?.hasLineMatches ? (
+              <span>
+                <strong className="font-semibold text-foreground">{`«${q}»`}</strong>
+                {`: ${formatNumber(matchedSummary.matchedLineInvoices)} ${matchedSummary.matchedLineInvoices === 1 ? "factura" : "facturas"} · `}
+                <strong className="font-semibold text-foreground">{`${formatNumber(matchedSummary.netUnits)} und. vendidas`}</strong>
+                {` · `}
+                <strong className="font-semibold text-foreground">{formatMoney(matchedSummary.netTotal)}</strong>
+              </span>
+            ) : (
+              <span>
+                {`${formatNumber(filteredEntries.length)} ${filteredEntries.length === 1 ? "coincidencia" : "coincidencias"} para «${q}»`}
+              </span>
+            )}
+          </div>
+          {hasAllScope && (
+            <div className="inline-flex items-center gap-1 rounded-lg bg-muted p-0.5">
+              <button
+                type="button"
+                onClick={() => { setSearchScope("todo"); setLimit(15); }}
+                className={cn(
+                  "rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors",
+                  searchScope === "todo" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {`Todo el historial (${formatNumber(allMatches?.length ?? 0)})`}
+              </button>
+              <button
+                type="button"
+                onClick={() => { setSearchScope("periodo"); setLimit(15); }}
+                className={cn(
+                  "rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors",
+                  searchScope === "periodo" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {`Solo este período (${formatNumber(periodMatches.length)})`}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
       {rows.length === 0 ? (
         <EmptyState icon={ReceiptText} title="Sin facturas" />
       ) : (
         <>
           <div className="grid gap-3 border-t border-border p-4 lg:hidden">
-            {rows.map((s) => (
+            {rows.map(({ sale: s, matchedLines }) => {
+              const matchedLabel = formatMatchedLineSummary(matchedLines);
+              return (
               <article
                 key={s.id}
                 onClick={onReprint ? () => onReprint(s) : undefined}
@@ -95,6 +177,11 @@ function SalesReportTable({ sales, allSales, onVoid, onReturn, onReprint, operat
                     <p className="truncate font-mono text-[11px] text-muted-foreground">
                       {s.ncf ?? s.comprobante}
                     </p>
+                    {matchedLabel && (
+                      <p className="mt-1 truncate text-[11px] font-medium text-primary">
+                        {matchedLabel}
+                      </p>
+                    )}
                   </div>
                   <span
                     className={cn(
@@ -181,7 +268,8 @@ function SalesReportTable({ sales, allSales, onVoid, onReturn, onReprint, operat
                   </div>
                 )}
               </article>
-            ))}
+              );
+            })}
           </div>
           <div className="hidden overflow-x-auto lg:block">
             <table className="w-full min-w-[860px] text-sm">
@@ -202,7 +290,9 @@ function SalesReportTable({ sales, allSales, onVoid, onReturn, onReprint, operat
               </tr>
             </thead>
             <tbody>
-              {rows.map((s) => (
+              {rows.map(({ sale: s, matchedLines }) => {
+                const matchedLabel = formatMatchedLineSummary(matchedLines);
+                return (
                 <tr
                   className={cn(
                     "border-b border-border last:border-0 hover:bg-muted/30",
@@ -216,6 +306,11 @@ function SalesReportTable({ sales, allSales, onVoid, onReturn, onReprint, operat
                     <p className="font-mono text-[11px] text-muted-foreground">
                       {s.ncf ?? s.comprobante}
                     </p>
+                    {matchedLabel && (
+                      <p className="mt-0.5 max-w-[240px] truncate text-[11px] font-medium text-primary" title={matchedLabel}>
+                        {matchedLabel}
+                      </p>
+                    )}
                   </td>
                   <td className="px-3 py-3 text-muted-foreground">
                     {formatDateTime(s.createdAt || s.date)}
@@ -308,7 +403,8 @@ function SalesReportTable({ sales, allSales, onVoid, onReturn, onReprint, operat
                     </div>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
           </div>
