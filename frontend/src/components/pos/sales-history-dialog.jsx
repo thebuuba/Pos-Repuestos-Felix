@@ -1,14 +1,17 @@
-import { useMemo, useState } from "react";
-import { Printer, ReceiptText, Search } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Ban, Printer, ReceiptText, RotateCcw, Search } from "lucide-react";
+import { toast as ue } from "sonner";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "../ui/dialog.jsx";
 import { Button } from "../ui/button.jsx";
 import { Input } from "../ui/input.jsx";
+import { Field, inputClass } from "./form-field.jsx";
 import { formatDateTime } from "../../lib/accounts.js";
 import { formatMoney } from "../../lib/format.js";
 import { businessDay, paymentLabel } from "../../lib/sales-analytics.js";
@@ -20,9 +23,22 @@ const STATUS_UI = {
   anulada: "border-primary/50 text-primary line-through",
 };
 
-export function SalesHistoryDialog({ open, onOpenChange, sales, onSelect }) {
+function canReturnSale(sale) {
+  if (!sale || sale.status === "anulada") return false;
+  const lines = sale.lines ?? [];
+  if (!lines.length || lines.some((l) => l.code === "CXC-NETPOS")) return false;
+  return lines.some((l) => (Number(l.quantity) || 0) - (Number(l.returned) || 0) > 0.0001);
+}
+
+export function SalesHistoryDialog({ open, onOpenChange, sales, onSelect, onReturn = null, onVoid = null }) {
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState("hoy");
+  const [highlight, setHighlight] = useState(0);
+  const [toVoid, setToVoid] = useState(null);
+  const [voidReason, setVoidReason] = useState("");
+  const [voiding, setVoiding] = useState(false);
+  const [voidError, setVoidError] = useState(null);
+  const searchRef = useRef(null);
   const today = businessDay();
 
   const filtered = useMemo(() => {
@@ -39,7 +55,18 @@ export function SalesHistoryDialog({ open, onOpenChange, sales, onSelect }) {
       .slice(0, 40);
   }, [sales, scope, today, query]);
 
+  useEffect(() => {
+    if (!open) return;
+    setHighlight(0);
+    window.requestAnimationFrame(() => searchRef.current?.focus());
+  }, [open]);
+
+  useEffect(() => {
+    setHighlight((h) => Math.max(0, Math.min(h, Math.max(0, filtered.length - 1))));
+  }, [filtered.length]);
+
   return (
+    <>
     <Dialog
       open={open}
       onOpenChange={(next) => {
@@ -56,7 +83,7 @@ export function SalesHistoryDialog({ open, onOpenChange, sales, onSelect }) {
             <div className="min-w-0 text-left">
               <DialogTitle className="text-lg">{"Facturas recientes"}</DialogTitle>
               <DialogDescription className="text-xs">
-                {"Busca una venta y ábrela para ver o reimprimir el ticket."}
+                {"Busca una venta (↑ ↓ y Enter para reimprimir) o registra una devolución."}
               </DialogDescription>
             </div>
           </div>
@@ -67,8 +94,25 @@ export function SalesHistoryDialog({ open, onOpenChange, sales, onSelect }) {
             <div className="relative min-w-0 flex-1">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
+                ref={searchRef}
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setHighlight(0);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowDown" && filtered.length > 0) {
+                    e.preventDefault();
+                    setHighlight((h) => Math.min(h + 1, filtered.length - 1));
+                  } else if (e.key === "ArrowUp" && filtered.length > 0) {
+                    e.preventDefault();
+                    setHighlight((h) => Math.max(h - 1, 0));
+                  } else if (e.key === "Enter" && filtered.length > 0) {
+                    e.preventDefault();
+                    const picked = filtered[highlight] ?? filtered[0];
+                    if (picked) onSelect(picked);
+                  }
+                }}
                 aria-label="Buscar factura para reimprimir"
                 placeholder="Factura, NCF o cliente…"
                 className="h-10 rounded-xl bg-card pl-9"
@@ -125,10 +169,17 @@ export function SalesHistoryDialog({ open, onOpenChange, sales, onSelect }) {
             </div>
           ) : (
             <div className="space-y-2.5">
-              {filtered.map((sale) => (
+              {filtered.map((sale, index) => {
+                const returnable = Boolean(onReturn) && canReturnSale(sale);
+                const voidable = Boolean(onVoid) && sale.status !== "anulada" && !(sale.returned > 0);
+                return (
                 <div
                   key={sale.id}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-border bg-card p-4 transition-colors hover:bg-muted/50"
+                  onMouseEnter={() => setHighlight(index)}
+                  className={cn(
+                    "flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4 transition-colors hover:bg-muted/50",
+                    highlight === index ? "border-primary/50 bg-accent/60" : "border-border",
+                  )}
                 >
                   <button
                     type="button"
@@ -147,6 +198,11 @@ export function SalesHistoryDialog({ open, onOpenChange, sales, onSelect }) {
                       >
                         {sale.status ?? "Registrada"}
                       </span>
+                      {sale.returned > 0 && (
+                        <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-400 tabular-nums">
+                          {`Devuelto ${formatMoney(sale.returned)}`}
+                        </span>
+                      )}
                     </div>
                     <p className="mt-1 truncate text-sm text-foreground">
                       {sale.customerName}
@@ -158,7 +214,7 @@ export function SalesHistoryDialog({ open, onOpenChange, sales, onSelect }) {
                       {sale.ncf ? ` · ${sale.ncf}` : ""}
                     </p>
                   </button>
-                  <div className="flex shrink-0 items-center gap-3">
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
                     <span
                       className={cn(
                         "text-sm font-semibold tabular-nums",
@@ -178,13 +234,118 @@ export function SalesHistoryDialog({ open, onOpenChange, sales, onSelect }) {
                       <Printer className="h-3.5 w-3.5" />
                       <span>{"Reimprimir"}</span>
                     </Button>
+                    {returnable && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-9 rounded-xl px-2.5 text-xs"
+                        aria-label={`Devolver piezas de ${sale.number}`}
+                        title="Devolución parcial de piezas"
+                        onClick={() => onReturn(sale)}
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        <span>{"Devolver"}</span>
+                      </Button>
+                    )}
+                    {voidable && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-9 w-9 rounded-xl text-muted-foreground hover:bg-accent hover:text-primary"
+                        aria-label={`Anular ${sale.number}`}
+                        title="Anular factura completa"
+                        onClick={() => {
+                          setToVoid(sale);
+                          setVoidReason("");
+                          setVoidError(null);
+                        }}
+                      >
+                        <Ban className="h-4 w-4" />
+                      </Button>
+                    )}
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
       </DialogContent>
     </Dialog>
+    <Dialog
+      open={Boolean(toVoid)}
+      onOpenChange={(next) => {
+        if (!next && !voiding) {
+          setToVoid(null);
+          setVoidReason("");
+          setVoidError(null);
+        }
+      }}
+    >
+      <DialogContent className="max-w-md rounded-2xl">
+        <DialogHeader>
+          <DialogTitle>{`¿Anular la factura ${toVoid?.number ?? ""}?`}</DialogTitle>
+          <DialogDescription>
+            {"La mercancía regresará al inventario y, si era a crédito, se revierte la cuenta por cobrar."}
+          </DialogDescription>
+        </DialogHeader>
+        <Field label="Motivo de anulación" htmlFor="history-void-reason">
+          <Input
+            id="history-void-reason"
+            value={voidReason}
+            disabled={voiding}
+            onChange={(e) => setVoidReason(e.target.value)}
+            placeholder="Ej. Error en artículo o precio"
+            className={inputClass}
+            autoFocus
+          />
+        </Field>
+        {voidError && (
+          <p role="alert" className="text-sm text-primary">
+            {voidError}
+          </p>
+        )}
+        <DialogFooter className="gap-2 sm:gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            className="rounded-xl"
+            disabled={voiding}
+            onClick={() => {
+              setToVoid(null);
+              setVoidReason("");
+              setVoidError(null);
+            }}
+          >
+            {"Cancelar"}
+          </Button>
+          <Button
+            type="button"
+            className="rounded-xl bg-primary text-primary-foreground hover:bg-primary/90"
+            disabled={voiding || !voidReason.trim()}
+            onClick={async () => {
+              if (!toVoid || voiding || !voidReason.trim() || !onVoid) return;
+              setVoiding(true);
+              setVoidError(null);
+              try {
+                await onVoid(toVoid, voidReason.trim());
+                ue.success(`Factura ${toVoid.number} anulada`);
+                setToVoid(null);
+                setVoidReason("");
+              } catch (cause) {
+                setVoidError(cause?.message || "No se pudo anular la factura.");
+              } finally {
+                setVoiding(false);
+              }
+            }}
+          >
+            {voiding ? "Anulando…" : "Anular factura"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+    </>
   );
 }

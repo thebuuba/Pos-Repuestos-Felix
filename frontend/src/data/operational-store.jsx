@@ -64,13 +64,15 @@ function presentationDocsAndCash(state, databaseId) {
     number: formatSaleNumber(s.id), date: s.fechaISO, createdAt: s.creadoEn ?? null, dueDate: s.vencimiento ?? null,
     ncf: s.ncf, comprobante: s.tipoComprobante, condition: s.condicion === 'Credito' ? 'credito' : 'contado',
     method: s.metodoPago, paymentMethod: s.metodoPago, cashSessionId: s.cajaId,
-    status: s.estado === 'anulada' ? 'anulada' : s.condicion === 'Credito' ? ((s.pagado ?? 0) >= s.total ? 'pagada' : 'pendiente') : 'pagada',
+    status: s.estado === 'anulada' ? 'anulada' : s.condicion === 'Credito' ? ((s.pagado ?? 0) + (s.devueltoCredito ?? 0) >= s.total ? 'pagada' : 'pendiente') : 'pagada',
     voidedAt: s.anuladaEn ?? null, voidedBy: s.anuladaPor ?? null, voidReason: s.motivoAnulacion ?? null,
     discountPercent: s.descuentoPorcentaje ?? 0, discount: s.descuento ?? 0,
     subtotal: s.base, netBase: s.base, itbis: s.itbis, total: s.total, paid: s.pagado ?? 0,
+    returned: s.devuelto ?? 0, returnedCredit: s.devueltoCredito ?? 0, returns: s.devoluciones ?? [],
     payments: paymentsBySale.get(s.id) ?? [],
     lines: s.items.map(line => ({
       ...documentLine(line),
+      returned: line.devuelto ?? 0,
       price: line.precio,
       priceExact: line.precioExacto,
       costUnit: line.costoUnitarioExacto ?? (line.costoUnitario !== null && line.costoUnitario !== undefined ? String(line.costoUnitario) : null),
@@ -93,7 +95,7 @@ function presentationDocsAndCash(state, databaseId) {
     .filter(s => s.condition === 'credito' && s.status !== 'anulada')
     .map(s => ({ id: s.id, version: s.version, databaseId, document: s.ncf || s.number,
       partyId: s.customerId, partyName: s.customerName, date: s.date, dueDate: s.dueDate,
-      amount: s.total, paid: s.paid, payments: s.payments }));
+      amount: s.total, paid: s.paid, returnedCredit: s.returnedCredit ?? 0, payments: s.payments }));
   const payables = purchases
     .filter(c => c.condition === 'credito' && c.status !== 'anulada')
     .map(c => ({ id: c.id, version: c.version, databaseId, document: c.supplierInvoice,
@@ -184,6 +186,16 @@ function actions(client) {
     registerSale: durableAction(client, ({ databaseId, ...payload }) => ({ databaseId, method: 'POST', path: '/api/ventas', payload })),
     voidSale: durableAction(client, ({ databaseId, saleId, version, reason }) => ({
       databaseId, method: 'POST', path: '/api/ventas/' + saleId + '/anular', payload: { version, motivo: reason },
+    })),
+    returnSale: durableAction(client, ({ databaseId, saleId, version, reason, refundMethod, cashSessionId, items }) => ({
+      databaseId, method: 'POST', path: '/api/ventas/' + saleId + '/devolver',
+      payload: {
+        version,
+        motivo: reason,
+        metodoReembolso: refundMethod,
+        ...(refundMethod === 'efectivo' ? { cajaId: cashSessionId } : {}),
+        items: items.map(i => ({ ventaDetalleId: i.detailId, cantidad: i.quantity })),
+      },
     })),
     recordReceivablePayment: durableAction(client, ({ databaseId, saleId, version, amount, method, cashSessionId, reference = '', note = '' }) => ({
       databaseId, method: 'POST', path: '/api/cuentas/cobros',

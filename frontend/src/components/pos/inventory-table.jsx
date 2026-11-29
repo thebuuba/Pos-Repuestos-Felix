@@ -1,5 +1,5 @@
 // Recovered from the approved Polymet reference; see docs/design/polymet-reference.json.
-import { ArrowDown, ArrowUp, ArrowUpDown, History, PackageSearch, Pencil, Search, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, History, PackageSearch, Pencil, Search, SlidersHorizontal, Trash2 } from "lucide-react";
 import { Input } from "../ui/input.jsx";
 import { Select } from "../ui/select.jsx";
 import { SelectTrigger } from "../ui/select.jsx";
@@ -74,8 +74,8 @@ var STATE_UI = {
     bg: "bg-accent",
   },
 };
-const InventoryTable = memo(function InventoryTable({ products, categories, connected, showCosts = true, onEdit, onDelete, onHistory }) {
-  const showActions = Boolean(onEdit || onDelete || onHistory);
+const InventoryTable = memo(function InventoryTable({ products, categories, connected, showCosts = true, onEdit, onAdjustStock, onDelete, onHistory }) {
+  const showActions = Boolean(onEdit || onAdjustStock || onDelete || onHistory);
   const [params, setParams] = useSearchParams();
   const { key } = useLocation();
   const selectedStock = params.get("existencia");
@@ -368,6 +368,18 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                           <span>{"Historial"}</span>
                         </Button>
                       )}
+                      {onAdjustStock && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-11 flex-1 rounded-xl text-xs"
+                          onClick={() => onAdjustStock(p)}
+                        >
+                          <SlidersHorizontal className="h-3.5 w-3.5" />
+                          <span>{"Ajustar"}</span>
+                        </Button>
+                      )}
                       {onEdit && (
                         <Button
                           type="button"
@@ -577,6 +589,18 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                               title="Historial de movimientos"
                             >
                               <History />
+                            </Button>
+                          )}
+                          {onAdjustStock && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-8 w-8 text-muted-foreground"
+                              onClick={() => onAdjustStock(p)}
+                              aria-label="Ajustar existencia"
+                              title="Sacar unidades o ajustar existencia"
+                            >
+                              <SlidersHorizontal />
                             </Button>
                           )}
                           {onEdit && (

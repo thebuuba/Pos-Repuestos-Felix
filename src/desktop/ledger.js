@@ -89,6 +89,8 @@ export const references = {
   recordatorios: { cliente_id: 'clientes', suplidor_id: 'suplidores', producto_id: 'productos' },
   ventas_espera: { cliente_id: 'clientes' },
   ventas_espera_items: { espera_id: 'ventas_espera', producto_id: 'productos' },
+  devoluciones_venta: { venta_id: 'ventas', caja_id: 'turnos_caja', movimiento_caja_id: 'movimientos_caja' },
+  devoluciones_venta_items: { devolucion_id: 'devoluciones_venta', venta_detalle_id: 'venta_detalles', producto_id: 'productos' },
 };
 const encoded = value => typeof value === 'boolean' ? Number(value) : value;
 

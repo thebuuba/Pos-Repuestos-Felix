@@ -10,6 +10,7 @@ import { InventoryTable, needsRestock, stockState } from "../components/pos/inve
 import { LowStockList } from "../components/pos/low-stock-list.jsx";
 import { ProductFormSheet } from "../components/pos/product-form-sheet.jsx";
 import { ProductKardexDialog } from "../components/pos/product-kardex-dialog.jsx";
+import { QuickStockAdjustDialog } from "../components/pos/quick-stock-adjust-dialog.jsx";
 import { toast as ue } from "sonner";
 import { ConfirmDialog } from "../components/pos/confirm-dialog.jsx";
 import { Fragment, useCallback, useMemo, useRef, useState } from "react";
@@ -30,6 +31,11 @@ function InventoryPage() {
   const [draft, setDraft] = useState(null);
   const [toDelete, setToDelete] = useState(null);
   const [kardexProduct, setKardexProduct] = useState(null);
+  const [adjustProductId, setAdjustProductId] = useState(null);
+  const adjustProduct = useMemo(
+    () => (adjustProductId != null ? products.find((p) => p.id === adjustProductId) ?? null : null),
+    [products, adjustProductId],
+  );
   const newProductButtonRef = useRef(null);
   const { totalUnits, stockValue, retailValue, lowStock, lowCount, outCount } = useMemo(() => {
     let stockHundredths = 0n;
@@ -137,6 +143,7 @@ function InventoryPage() {
           connected={Boolean(runtime)}
           showCosts={isOwner}
           onHistory={runtime ? setKardexProduct : undefined}
+          onAdjustStock={isOwner && runtime ? (p) => setAdjustProductId(p.id) : undefined}
           onEdit={isOwner ? openProduct : undefined}
           onDelete={isOwner ? setToDelete : undefined}
         />
@@ -165,6 +172,14 @@ function InventoryPage() {
         onOpenChange={(open) => !open && setKardexProduct(null)}
         fetchMovements={fetchProductMovements}
       />
+      {isOwner && runtime && (
+        <QuickStockAdjustDialog
+          product={adjustProduct}
+          open={Boolean(adjustProduct)}
+          onOpenChange={(open) => !open && setAdjustProductId(null)}
+          onSave={saveProduct}
+        />
+      )}
       <ConfirmDialog
         open={Boolean(toDelete)}
         fallbackFocusRef={newProductButtonRef}

@@ -13,6 +13,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { InvoiceSettingsCard } from "../components/pos/invoice-settings-card.jsx";
 import { HeldSalesDialog } from "../components/pos/held-sales-dialog.jsx";
 import { SalesHistoryDialog } from "../components/pos/sales-history-dialog.jsx";
+import { SaleReturnDialog } from "../components/pos/sale-return-dialog.jsx";
 import { receiptFromStoredSale } from "../data/operational-sales.js";
 import { businessTodayIso } from "../lib/dates.js";
 import { ProductSearchBar } from "../components/pos/product-search-bar.jsx";
@@ -380,9 +381,9 @@ function PointOfSalePage() {
 export { PointOfSalePage };
 
 export function OperationalPointOfSalePage() {
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const posInitialSearch = params.get("buscar") ?? "";
-  const { sales } = usePosStore();
+  const { sales, voidSale, returnSale } = usePosStore();
   const { products, customers, settings, cashSession, runtime, cashCustomer,
     customerId, setCustomerId, comprobante, setComprobante, condition, setCondition,
     paymentMethod, setPaymentMethod, discountMode, setDiscountMode, discountValue, setDiscountValue, discountError,
@@ -403,6 +404,19 @@ export function OperationalPointOfSalePage() {
   const [heldOpen, setHeldOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [reprintSale, setReprintSale] = useState(null);
+  const [returnSaleId, setReturnSaleId] = useState(null);
+  const saleToReturn = useMemo(
+    () => (returnSaleId != null ? (sales ?? []).find((s) => s.id === returnSaleId) ?? null : null),
+    [sales, returnSaleId],
+  );
+  useEffect(() => {
+    if (params.get("recientes") === "1") {
+      setHistoryOpen(true);
+      const next = new URLSearchParams(params);
+      next.delete("recientes");
+      setParams(next, { replace: true });
+    }
+  }, [params, setParams]);
 
   const openHeldSales = useCallback(() => {
     setHeldOpen(true);
@@ -442,7 +456,7 @@ export function OperationalPointOfSalePage() {
     }
     prevTotalQtyRef.current = currentTotalQty;
   }, [currentTotalQty]);
-  const anyOverlayOpen = Boolean(receipt || heldOpen || historyOpen || reprintSale);
+  const anyOverlayOpen = Boolean(receipt || heldOpen || historyOpen || reprintSale || saleToReturn);
   useEffect(() => {
     if (wasOverlayOpenRef.current && !anyOverlayOpen && !locked && !isTouchMobile()) {
       window.requestAnimationFrame(() => focusFirstSelector("[data-sale-search]"));
@@ -502,12 +516,48 @@ export function OperationalPointOfSalePage() {
     const METHOD_NAMES = { efectivo: "Efectivo", tarjeta: "Tarjeta", transferencia: "Transferencia" };
     const COMP_ORDER = ["B02", "B01", "B14"];
     const COMP_NAMES = { B02: "B02 · Consumo final", B01: "B01 · Crédito fiscal", B14: "B14 · Regímenes especiales" };
+    let paymentKeyTimer = null;
+    let lastRawKeyAt = 0;
+    const cancelPaymentKeyTimer = () => {
+      if (paymentKeyTimer !== null) {
+        window.clearTimeout(paymentKeyTimer);
+        paymentKeyTimer = null;
+      }
+    };
+    const applyPaymentKey = (letter) => {
+      const st = shortcutStateRef.current;
+      if (!st || st.locked || hasOpenModal() || hasOpenMenuOrListbox()) return;
+      if (st.condition !== "contado") st.setCondition("contado");
+      if (letter === "e") {
+        st.setPaymentMethod("efectivo");
+        ue("Método de pago: Efectivo");
+        window.requestAnimationFrame(() => focusFirstSelector("[data-sale-received]", { select: true }));
+      } else if (letter === "t") {
+        st.setPaymentMethod("tarjeta");
+        ue("Método de pago: Tarjeta");
+      } else if (letter === "b") {
+        st.setPaymentMethod("transferencia");
+        ue("Método de pago: Transferencia");
+      }
+    };
 
     const onKey = (event) => {
       if (event.defaultPrevented || event.isComposing) return;
       if (hasOpenModal()) return;
+      const now = Date.now();
+      const nonEditable = !isEditableElement(event.target);
+      if (paymentKeyTimer !== null && nonEditable) {
+        // Si llega otra tecla rápido (lector USB), cancelar el atajo de letra suelta.
+        cancelPaymentKeyTimer();
+      }
       const st = shortcutStateRef.current;
       const noMods = !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey;
+
+      if (event.key === "F6" && noMods) {
+        event.preventDefault();
+        if (!event.repeat && !st.locked) setHistoryOpen(true);
+        return;
+      }
 
       if (event.key === "F9" && noMods) {
         event.preventDefault();
@@ -522,6 +572,27 @@ export function OperationalPointOfSalePage() {
         return;
       }
       if (st.locked) return;
+
+      const lowerKey = event.key.length === 1 ? event.key.toLowerCase() : "";
+      if (nonEditable && noMods && !event.repeat && (lowerKey === "e" || lowerKey === "t" || lowerKey === "b") &&
+          !hasOpenMenuOrListbox() && st.lines.length > 0) {
+        const inPaymentArea = event.target instanceof Element && Boolean(event.target.closest(".sale-payment-content, .sale-summary"));
+        if (inPaymentArea) {
+          event.preventDefault();
+          applyPaymentKey(lowerKey);
+          return;
+        }
+        if (now - lastRawKeyAt >= 55) {
+          paymentKeyTimer = window.setTimeout(() => {
+            paymentKeyTimer = null;
+            applyPaymentKey(lowerKey);
+          }, 70);
+          return;
+        }
+      }
+      if (nonEditable && event.key.length === 1) {
+        lastRawKeyAt = now;
+      }
 
       if (event.key === "Enter" && noMods && !hasOpenMenuOrListbox()) {
         const target = event.target;
@@ -637,6 +708,13 @@ export function OperationalPointOfSalePage() {
       }
     };
     const onShortcut = (event) => {
+      if (event.detail?.action === "recent-sales") {
+        const st = shortcutStateRef.current;
+        if (st.locked || st.sending) return;
+        event.preventDefault();
+        setHistoryOpen(true);
+        return;
+      }
       if (event.detail?.action === "primary-new") {
         const st = shortcutStateRef.current;
         if (st.locked || st.sending) return;
@@ -650,6 +728,7 @@ export function OperationalPointOfSalePage() {
     window.addEventListener("keydown", onKey);
     window.addEventListener("felix:shortcut", onShortcut);
     return () => {
+      cancelPaymentKeyTimer();
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("felix:shortcut", onShortcut);
     };
@@ -698,7 +777,7 @@ export function OperationalPointOfSalePage() {
             size="icon"
             className="sale-history-btn h-11 w-11 rounded-xl bg-card"
             onClick={() => setHistoryOpen(true)}
-            title="Facturas recientes / Reimprimir"
+            title="Facturas recientes / Reimprimir (F6)"
             aria-label="Facturas recientes y reimpresión"
           >
             <Printer className="h-4 w-4" />
@@ -825,7 +904,38 @@ export function OperationalPointOfSalePage() {
           setHistoryOpen(false);
           setReprintSale(sale);
         }}
+        onReturn={runtime.isOwner && returnSale ? (sale) => {
+          setHistoryOpen(false);
+          setReturnSaleId(sale.id);
+        } : null}
+        onVoid={runtime.isOwner && voidSale ? (sale, reason) =>
+          voidSale({
+            databaseId: sale.databaseId,
+            saleId: sale.id,
+            version: sale.version,
+            reason,
+          })
+          : null}
       />
+      {returnSale && (
+        <SaleReturnDialog
+          sale={saleToReturn}
+          open={Boolean(saleToReturn)}
+          onOpenChange={(open) => { if (!open) setReturnSaleId(null); }}
+          cashSession={cashSession}
+          onConfirm={({ sale, reason, refundMethod, cashSessionId, items: returnItems }) =>
+            returnSale({
+              databaseId: sale.databaseId,
+              saleId: sale.id,
+              version: sale.version,
+              reason,
+              refundMethod,
+              cashSessionId,
+              items: returnItems,
+            })
+          }
+        />
+      )}
       <ReceiptDialog
         sale={receiptFromStoredSale(reprintSale)}
         open={Boolean(reprintSale)}

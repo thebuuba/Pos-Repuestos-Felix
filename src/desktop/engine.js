@@ -217,6 +217,8 @@ export class DesktopEngine {
     let path = record.path;
     const voidMatch = path.match(/^\/api\/ventas\/(\d+)\/anular$/);
     if (voidMatch) path = `/api/ventas/${map('ventas', voidMatch[1])}/anular`;
+    const returnMatch = path.match(/^\/api\/ventas\/(\d+)\/devolver$/);
+    if (returnMatch) path = `/api/ventas/${map('ventas', returnMatch[1])}/devolver`;
     const voidPurchaseMatch = path.match(/^\/api\/compras\/(\d+)\/anular$/);
     if (voidPurchaseMatch) path = `/api/compras/${map('compras', voidPurchaseMatch[1])}/anular`;
     const workshopMatch = path.match(/^\/api\/taller\/(\d+)\/(despachar|devolver|cancelar|facturar)$/);
@@ -226,7 +228,10 @@ export class DesktopEngine {
     for (const [key, table] of Object.entries({ clienteId: 'clientes', suplidorId: 'suplidores', formulaId: 'formulas_precios', productoId: 'productos', cajaId: 'turnos_caja', ventaId: 'ventas', compraId: 'compras', itemId: 'cuentas_taller_items', esperaId: 'ventas_espera' })) {
       if (body[key] !== undefined && body[key] !== null) body[key] = map(table, body[key]);
     }
-    for (const item of body.items || []) if (item.productoId !== null && item.productoId !== undefined) item.productoId = map('productos', item.productoId);
+    for (const item of body.items || []) {
+      if (item.productoId !== null && item.productoId !== undefined) item.productoId = map('productos', item.productoId);
+      if (item.ventaDetalleId !== null && item.ventaDetalleId !== undefined) item.ventaDetalleId = map('venta_detalles', item.ventaDetalleId);
+    }
     const expected = structuredClone(record.expected);
     if (expected.cashHead?.id !== null && expected.cashHead?.id !== undefined) expected.cashHead.id = map('turnos_caja', expected.cashHead.id);
     const sequence = this.ledger.database.prepare("SELECT count(*) AS count FROM operations WHERE sequence>? AND sequence<=? AND json_extract(record,'$.actor.id')=? AND json_extract(record,'$.body.databaseId')=?")

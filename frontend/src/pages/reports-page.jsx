@@ -22,6 +22,7 @@ import { Coins } from "lucide-react";
 import { Trophy } from "lucide-react";
 import { SalesReportTable } from "../components/pos/sales-report-table.jsx";
 import { ReceiptDialog } from "../components/pos/receipt-dialog.jsx";
+import { SaleReturnDialog } from "../components/pos/sale-return-dialog.jsx";
 import { receiptFromStoredSale } from "../data/operational-sales.js";
 import { Fragment } from "react";
 import { useMemo } from "react";
@@ -45,9 +46,14 @@ var PERIODS = [
   },
 ];
 function ReportsPage() {
-  const { sales, products, settings, voidSale, runtime } = usePosStore();
+  const { sales, products, settings, cashSession, voidSale, returnSale, runtime } = usePosStore();
   const [period, setPeriod] = useState("30d");
   const [reprintSale, setReprintSale] = useState(null);
+  const [returnSaleId, setReturnSaleId] = useState(null);
+  const saleToReturn = useMemo(
+    () => (returnSaleId != null ? sales.find((s) => s.id === returnSaleId) ?? null : null),
+    [sales, returnSaleId],
+  );
   const today = businessDay();
   const operational = Boolean(runtime);
   const data = useMemo(() => reportData(sales, products, period, today, operational), [sales, products, period, today, operational]);
@@ -349,6 +355,7 @@ function ReportsPage() {
         allSales={sales}
         operational={operational}
         onReprint={setReprintSale}
+        onReturn={operational && runtime.isOwner && returnSale ? (sale) => setReturnSaleId(sale.id) : undefined}
         onVoid={
           operational
             ? runtime.isOwner
@@ -363,6 +370,25 @@ function ReportsPage() {
             : (sale) => voidSale(sale.id)
         }
       />
+      {operational && returnSale && (
+        <SaleReturnDialog
+          sale={saleToReturn}
+          open={Boolean(saleToReturn)}
+          onOpenChange={(open) => { if (!open) setReturnSaleId(null); }}
+          cashSession={cashSession}
+          onConfirm={({ sale, reason, refundMethod, cashSessionId, items }) =>
+            returnSale({
+              databaseId: sale.databaseId,
+              saleId: sale.id,
+              version: sale.version,
+              reason,
+              refundMethod,
+              cashSessionId,
+              items,
+            })
+          }
+        />
+      )}
       <ReceiptDialog
         sale={receiptFromStoredSale(reprintSale)}
         open={Boolean(reprintSale)}

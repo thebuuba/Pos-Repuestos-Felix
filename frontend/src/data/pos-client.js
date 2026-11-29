@@ -94,6 +94,8 @@ function checkTarget(method, path) {
   if (method === 'PUT' && path === '/api/ncf') return { resource: 'ncf', target: null };
   const voidMatch = typeof path === 'string' && /^\/api\/ventas\/([1-9]\d*)\/anular$/.exec(path);
   if (method === 'POST' && voidMatch && id(Number(voidMatch[1]))) return { resource: 'ventas/anular', target: Number(voidMatch[1]) };
+  const returnMatch = typeof path === 'string' && /^\/api\/ventas\/([1-9]\d*)\/devolver$/.exec(path);
+  if (method === 'POST' && returnMatch && id(Number(returnMatch[1]))) return { resource: 'ventas/devolver', target: Number(returnMatch[1]) };
   const voidPurchaseMatch = typeof path === 'string' && /^\/api\/compras\/([1-9]\d*)\/anular$/.exec(path);
   if (method === 'POST' && voidPurchaseMatch && id(Number(voidPurchaseMatch[1]))) return { resource: 'compras/anular', target: Number(voidPurchaseMatch[1]) };
   if (method === 'POST' && path === '/api/taller') return { resource: 'taller', target: null };
@@ -115,6 +117,25 @@ function checkPayload(method, resource, payload) {
   if (resource === 'ventas/anular' || resource === 'compras/anular') {
     const fields = { version: id, motivo: name };
     if (Object.keys(payload).length !== 2 || !complete(payload, fields)) invalid();
+    return;
+  }
+  if (resource === 'ventas/devolver') {
+    const allowed = {
+      version: id,
+      motivo: name,
+      metodoReembolso: oneOf('efectivo', 'tarjeta', 'transferencia', 'credito'),
+      cajaId: id,
+      items: value => Array.isArray(value) && value.length >= 1 && value.length <= 1000,
+    };
+    if (!id(payload.version) || !name(payload.motivo) || !allowed.metodoReembolso(payload.metodoReembolso) || !allowed.items(payload.items)) invalid();
+    if (Object.entries(payload).some(([key, value]) => !allowed[key] || !allowed[key](value))) invalid();
+    if (payload.metodoReembolso === 'efectivo' && !id(payload.cajaId)) invalid();
+    if (payload.metodoReembolso !== 'efectivo' && Object.hasOwn(payload, 'cajaId')) invalid();
+    for (const row of payload.items) {
+      if (!row || typeof row !== 'object' || Array.isArray(row) ||
+          Object.keys(row).length !== 2 || !id(row.ventaDetalleId) ||
+          !decimalQuantity(row.cantidad) || Number(row.cantidad) <= 0) invalid();
+    }
     return;
   }
   if (resource === 'taller') {
@@ -627,8 +648,9 @@ function matchesPacket(proof, packet) {
 function checkConfirmation(snapshot, packet, resource, expected, payload) {
   const proof = snapshot.confirmation;
   const target = snapshot.result?.id;
+  const isReturn = resource === 'ventas/devolver';
   if (!matchesPacket(proof, packet) || typeof proof.replayed !== 'boolean' ||
-      !id(target) || (expected !== null && target !== expected)) throw new Error(unconfirmed);
+      !id(target) || (expected !== null && (isReturn ? snapshot.result?.ventaId !== expected : target !== expected))) throw new Error(unconfirmed);
 
   // Older journals have no baseline. Their exact operation can still be confirmed by the server.
   if (Object.hasOwn(packet, 'baseRevision') && (!Number.isSafeInteger(packet.baseRevision) ||
@@ -637,6 +659,15 @@ function checkConfirmation(snapshot, packet, resource, expected, payload) {
     if (!proof.replayed) {
       const row = snapshot.state.facturas.find(item => item.id === target);
       if (!row || row.estado !== 'anulada') throw new Error(unconfirmed);
+    }
+    return;
+  }
+  if (resource === 'ventas/devolver') {
+    if (!proof.replayed) {
+      const row = snapshot.state.facturas.find(item => item.id === snapshot.result.ventaId);
+      if (!row || row.version !== payload.version + 1 || !(row.devoluciones || []).some(d => d.id === target)) {
+        throw new Error(unconfirmed);
+      }
     }
     return;
   }

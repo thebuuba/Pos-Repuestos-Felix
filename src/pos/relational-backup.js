@@ -73,8 +73,7 @@ const v12 = {
   venta_detalles: [...v11.venta_detalles, 'costo_unitario'],
   cuentas_taller_items: [...v11.cuentas_taller_items, 'costo_unitario'],
 };
-// Parent rows precede children; reverse order is safe for transactional restore.
-export const tables = {
+const v13 = {
   ...v12,
   ventas_espera: [
     'id', 'etiqueta', 'cliente_id', 'cliente_nombre', 'comprobante', 'condicion',
@@ -85,9 +84,21 @@ export const tables = {
     'id', 'espera_id', 'producto_id', 'nivel_precio', 'cantidad',
   ],
 };
-export const CURRENT_BACKUP_VERSION = 13;
+// Parent rows precede children; reverse order is safe for transactional restore.
+export const tables = {
+  ...v13,
+  devoluciones_venta: [
+    'id', 'venta_id', 'caja_id', 'movimiento_caja_id', 'metodo_reembolso',
+    'motivo', 'total', 'usuario', 'creado_en',
+  ],
+  devoluciones_venta_items: [
+    'id', 'devolucion_id', 'venta_detalle_id', 'producto_id', 'codigo',
+    'nombre', 'cantidad', 'precio', 'total',
+  ],
+};
+export const CURRENT_BACKUP_VERSION = 14;
 export const LEGACY_SYNC_BACKUP_VERSION = 9;
-const versionLayouts = { 2: v2, 3: v3, 4: v4, 5: v5, 6: v6, 7: v7, 8: v8, 9: v9, 10: v10, 11: v11, 12: v12, 13: tables };
+const versionLayouts = { 2: v2, 3: v3, 4: v4, 5: v5, 6: v6, 7: v7, 8: v8, 9: v9, 10: v10, 11: v11, 12: v12, 13: v13, 14: tables };
 export function layoutForVersion(version) {
   return versionLayouts[version] ?? null;
 }
@@ -119,7 +130,8 @@ function validateBackupRow(table, row, columns, version) {
       (table === 'cuentas_taller' && ['venta_id','cerrada_en'].includes(key)) ||
       (table === 'cuentas_taller_items' && key === 'costo_unitario') ||
       (table === 'recordatorios' && ['fecha_limite','cliente_id','suplidor_id','producto_id','completado_por','completado_en'].includes(key)) ||
-      (table === 'ventas_espera' && key === 'cliente_id'))) continue;
+      (table === 'ventas_espera' && key === 'cliente_id') ||
+      (table === 'devoluciones_venta' && ['caja_id', 'movimiento_caja_id'].includes(key)))) continue;
     if (key === 'id' || key === 'version' || key.endsWith('_id')) {
       if (value === null && ['venta_detalle_id', 'compra_detalle_id', 'formula_id'].includes(key)) continue;
       if (!['number', 'string'].includes(typeof value) || !/^[1-9]\d*$/.test(String(value)) || !Number.isSafeInteger(Number(value))) fail(`Identificador inválido en ${table}.`);
@@ -169,6 +181,8 @@ function validateBackupRow(table, row, columns, version) {
       if (!['percent', 'amount'].includes(value)) fail('Modo de descuento inválido en ventas_espera.');
     } else if (table === 'ventas_espera_items' && key === 'nivel_precio') {
       if (!['p1', 'p2', 'p3'].includes(value)) fail('Nivel de precio inválido en ventas_espera_items.');
+    } else if (table === 'devoluciones_venta' && key === 'metodo_reembolso') {
+      if (!['efectivo', 'tarjeta', 'transferencia', 'credito'].includes(value)) fail('Método de reembolso inválido en devoluciones_venta.');
     } else if (key.endsWith('_en')) {
       const timestamp = version >= 6 ? /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3,6}Z$/ : /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
       if (typeof value !== 'string' || !timestamp.test(value) || !Number.isFinite(Date.parse(value))) fail('Fecha de registro inválida.');

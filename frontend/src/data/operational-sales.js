@@ -30,12 +30,24 @@ export function updateSaleLine(items, product, level, value, replace = false) {
 
 function normalizeDiscount(discount) {
   if (discount && typeof discount === 'object') {
-    const mode = discount.mode === 'amount' ? 'amount' : 'percent';
+    const mode = discount.mode === 'amount' || discount.mode === 'target' ? discount.mode : 'percent';
     const raw = discount.value === undefined || discount.value === null ? '' : String(discount.value).trim();
     return { mode, raw };
   }
   const raw = discount === undefined || discount === null || discount === 0 || discount === '' ? '' : String(discount).trim();
   return { mode: 'percent', raw };
+}
+
+function grossTotalForItems(items, percent) {
+  const rate = costUnits(percent, 'la tasa de ITBIS');
+  let grossTotalCents = 0n;
+  for (const item of items) {
+    const unitPrice = (item.product.pricesExact ?? item.product.prices)[item.priceLevel];
+    const quantity = quantityOf(item.quantity);
+    const amounts = saleLineAmounts(costUnits(unitPrice, 'el precio'), quantity, item.product.taxable ? rate : 0n);
+    grossTotalCents += amounts.total;
+  }
+  return grossTotalCents;
 }
 
 export function quoteSale(items, percent, discount = 0) {
@@ -57,10 +69,21 @@ export function quoteSale(items, percent, discount = 0) {
   let discountError = null;
   if (raw !== '') {
     try {
-      const units = cents(raw, mode === 'amount' ? 'el monto de descuento' : 'el porcentaje de descuento');
+      const units = cents(
+        raw,
+        mode === 'target' ? 'el total acordado' : mode === 'amount' ? 'el monto de descuento' : 'el porcentaje de descuento',
+      );
       if (mode === 'percent') {
         if (units > 10000n) discountError = 'El descuento no puede superar el 100 %.';
         else discountBps = units;
+      } else if (mode === 'target') {
+        if (grossTotalCents > 0n) {
+          if (units > grossTotalCents) {
+            discountError = 'El monto en «Dejar en» no puede superar el total actual.';
+          } else if (units < grossTotalCents) {
+            discountAmountCents = grossTotalCents - units;
+          }
+        }
       } else {
         if (grossTotalCents > 0n && units > grossTotalCents) {
           discountError = 'El descuento no puede superar el total de la venta.';
@@ -69,9 +92,11 @@ export function quoteSale(items, percent, discount = 0) {
         }
       }
     } catch {
-      discountError = mode === 'amount'
-        ? 'Indica un monto de descuento válido (hasta dos decimales).'
-        : 'Indica un porcentaje entre 0 % y 100 % (hasta dos decimales).';
+      discountError = mode === 'target'
+        ? 'Indica un total acordado válido (hasta dos decimales).'
+        : mode === 'amount'
+          ? 'Indica un monto de descuento válido (hasta dos decimales).'
+          : 'Indica un porcentaje entre 0 % y 100 % (hasta dos decimales).';
     }
   }
   const doc = saleDocumentTotals(computed, discountBps, rate, discountAmountCents);
@@ -101,8 +126,16 @@ export function saleRequest(items, settings, customerId, condition, comprobante,
   const { mode, raw } = normalizeDiscount(discount);
   let discountField = {};
   if (raw !== '') {
-    const units = cents(raw, mode === 'amount' ? 'el monto de descuento' : 'el porcentaje de descuento');
-    if (units > 0n) {
+    const units = cents(
+      raw,
+      mode === 'target' ? 'el total acordado' : mode === 'amount' ? 'el monto de descuento' : 'el porcentaje de descuento',
+    );
+    if (mode === 'target') {
+      const grossTotalCents = grossTotalForItems(items, settings.itbisRate);
+      if (units > grossTotalCents) throw new Error('El monto en «Dejar en» no puede superar el total actual.');
+      const delta = grossTotalCents - units;
+      if (delta > 0n) discountField = { descuentoMonto: Number(money(delta)) };
+    } else if (units > 0n) {
       if (mode === 'amount') discountField = { descuentoMonto: Number(money(units)) };
       else {
         if (units > 10000n) throw new Error('El descuento no puede superar el 100 %.');
@@ -151,10 +184,21 @@ export function quoteWorkshopItems(items, percent, discount = 0) {
   let discountError = null;
   if (raw !== '') {
     try {
-      const units = cents(raw, mode === 'amount' ? 'el monto de descuento' : 'el porcentaje de descuento');
+      const units = cents(
+        raw,
+        mode === 'target' ? 'el total acordado' : mode === 'amount' ? 'el monto de descuento' : 'el porcentaje de descuento',
+      );
       if (mode === 'percent') {
         if (units > 10000n) discountError = 'El descuento no puede superar el 100 %.';
         else discountBps = units;
+      } else if (mode === 'target') {
+        if (grossTotalCents > 0n) {
+          if (units > grossTotalCents) {
+            discountError = 'El monto en «Dejar en» no puede superar el total actual.';
+          } else if (units < grossTotalCents) {
+            discountAmountCents = grossTotalCents - units;
+          }
+        }
       } else {
         if (grossTotalCents > 0n && units > grossTotalCents) {
           discountError = 'El descuento no puede superar el total de la cuenta.';
@@ -163,9 +207,11 @@ export function quoteWorkshopItems(items, percent, discount = 0) {
         }
       }
     } catch {
-      discountError = mode === 'amount'
-        ? 'Indica un monto de descuento válido (hasta dos decimales).'
-        : 'Indica un porcentaje entre 0 % y 100 % (hasta dos decimales).';
+      discountError = mode === 'target'
+        ? 'Indica un total acordado válido (hasta dos decimales).'
+        : mode === 'amount'
+          ? 'Indica un monto de descuento válido (hasta dos decimales).'
+          : 'Indica un porcentaje entre 0 % y 100 % (hasta dos decimales).';
     }
   }
   const doc = saleDocumentTotals(computed, discountBps, rate, discountAmountCents);
@@ -195,8 +241,23 @@ export function workshopBillRequest(account, settings, customerId, condition, co
   const { mode, raw } = normalizeDiscount(discount);
   let discountField = {};
   if (raw !== '') {
-    const units = cents(raw, mode === 'amount' ? 'el monto de descuento' : 'el porcentaje de descuento');
-    if (units > 0n) {
+    const units = cents(
+      raw,
+      mode === 'target' ? 'el total acordado' : mode === 'amount' ? 'el monto de descuento' : 'el porcentaje de descuento',
+    );
+    if (mode === 'target') {
+      const rate = costUnits(settings.itbisRate, 'la tasa de ITBIS');
+      let grossTotalCents = 0n;
+      for (const item of account.items ?? []) {
+        const netQty = quantityUnits(item.netQuantity ?? 0, 'la cantidad neta');
+        if (netQty <= 0n) continue;
+        const unitPrice = item.priceExact ?? item.price;
+        grossTotalCents += saleLineAmounts(costUnits(unitPrice, 'el precio'), netQty, item.taxable ? rate : 0n).total;
+      }
+      if (units > grossTotalCents) throw new Error('El monto en «Dejar en» no puede superar el total actual.');
+      const delta = grossTotalCents - units;
+      if (delta > 0n) discountField = { descuentoMonto: Number(money(delta)) };
+    } else if (units > 0n) {
       if (mode === 'amount') discountField = { descuentoMonto: Number(money(units)) };
       else {
         if (units > 10000n) throw new Error('El descuento no puede superar el 100 %.');

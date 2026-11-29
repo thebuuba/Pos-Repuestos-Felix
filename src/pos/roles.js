@@ -1,8 +1,8 @@
 // Roles del negocio: "dueno" (acceso completo) y "cajero" (operación de mostrador).
 // Las cuentas creadas antes de asignar roles conservan "dueno" para no bloquear acceso existente.
 export const ROLES = Object.freeze({ DUENO: 'dueno', CAJERO: 'cajero' });
-// Tope máximo de descuento permitido a un cajero sin autorización del dueño (10.00 %).
-export const MAX_CASHIER_DISCOUNT_BPS = 1000n;
+// Tope máximo de descuento permitido a un cajero sin autorización del dueño (13.00 %).
+export const MAX_CASHIER_DISCOUNT_BPS = 1300n;
 
 export function normalizeRole(value) {
   return value === ROLES.CAJERO ? ROLES.CAJERO : ROLES.DUENO;

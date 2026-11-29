@@ -7,7 +7,7 @@ import { formatDateTime } from "../../lib/accounts.js";
 import { formatMoney } from "../../lib/format.js";
 import { cn } from "../../lib/utils.js";
 import { Button } from "../ui/button.jsx";
-import { Ban, Printer } from "lucide-react";
+import { Ban, Printer, RotateCcw } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../ui/dialog.jsx";
 import { Field, inputClass } from "./form-field.jsx";
 import { toast as ue } from "sonner";
@@ -19,7 +19,13 @@ var STATUS_UI = {
   pendiente: "border-foreground/50 text-foreground",
   anulada: "border-primary/50 text-primary line-through",
 };
-function SalesReportTable({ sales, allSales, onVoid, onReprint, operational = false }) {
+function canReturnSale(sale) {
+  if (!sale || sale.status === "anulada") return false;
+  const lines = sale.lines ?? [];
+  if (!lines.length || lines.some((l) => l.code === "CXC-NETPOS")) return false;
+  return lines.some((l) => (Number(l.quantity) || 0) - (Number(l.returned) || 0) > 0.0001);
+}
+function SalesReportTable({ sales, allSales, onVoid, onReturn, onReprint, operational = false }) {
   const [params] = useSearchParams();
   const urlQuery = params.get("buscar") ?? "";
   const [query, setQuery] = useState(urlQuery);
@@ -138,7 +144,23 @@ function SalesReportTable({ sales, allSales, onVoid, onReprint, operational = fa
                         <span>{"Imprimir"}</span>
                       </Button>
                     )}
-                    {onVoid && s.status !== "anulada" && (
+                    {onReturn && canReturnSale(s) && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-11 flex-1 rounded-xl text-xs"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onReturn(s);
+                        }}
+                        aria-label={`Devolver piezas de ${s.number}`}
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        <span>{"Devolver"}</span>
+                      </Button>
+                    )}
+                    {onVoid && s.status !== "anulada" && !(s.returned > 0) && (
                       <Button
                         type="button"
                         variant="outline"
@@ -220,6 +242,11 @@ function SalesReportTable({ sales, allSales, onVoid, onReprint, operational = fa
                     >
                       {s.status ?? "Registrada"}
                     </span>
+                    {s.returned > 0 && (
+                      <p className="mt-1 text-[11px] font-medium text-amber-700 dark:text-amber-400 tabular-nums">
+                        {`Devuelto ${formatMoney(s.returned)}`}
+                      </p>
+                    )}
                     {s.status === "anulada" && s.voidReason && (
                       <p className="mt-1 max-w-[180px] truncate text-[11px] text-muted-foreground">
                         {s.voidReason}
@@ -244,7 +271,23 @@ function SalesReportTable({ sales, allSales, onVoid, onReprint, operational = fa
                           <Printer className="h-4 w-4" />
                         </Button>
                       )}
-                      {onVoid && s.status !== "anulada" && (
+                      {onReturn && canReturnSale(s) && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="h-8 w-8 text-muted-foreground hover:bg-muted hover:text-foreground"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onReturn(s);
+                          }}
+                          title={`Devolver piezas de ${s.number}`}
+                          aria-label={`Devolver piezas de ${s.number}`}
+                        >
+                          <RotateCcw className="h-4 w-4" />
+                        </Button>
+                      )}
+                      {onVoid && s.status !== "anulada" && !(s.returned > 0) && (
                         <Button
                           type="button"
                           variant="ghost"

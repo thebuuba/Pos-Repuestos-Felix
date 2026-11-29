@@ -63,7 +63,7 @@ function restoreDraftState(saved, products, customers, cashCustomer, defaultPric
     comprobante: ['B01', 'B02', 'B14'].includes(saved.comprobante) ? saved.comprobante : 'B02',
     condition: saved.condition === 'credito' ? 'credito' : 'contado',
     paymentMethod: ['efectivo', 'tarjeta', 'transferencia'].includes(saved.paymentMethod) ? saved.paymentMethod : 'efectivo',
-    discountMode: saved.discountMode === 'amount' ? 'amount' : 'percent',
+    discountMode: ['percent', 'amount', 'target'].includes(saved.discountMode) ? saved.discountMode : 'percent',
     discountValue: typeof saved.discountValue === 'string' ? saved.discountValue : '',
     received: typeof saved.received === 'string' ? saved.received : '',
     priceLevel: ['p1', 'p2'].includes(saved.priceLevel) ? saved.priceLevel : (defaultPriceLevel === 'p2' ? 'p2' : 'p1'),
@@ -311,6 +311,10 @@ export function SaleDraftProvider({ children }) {
       quantity: item.quantity,
     }));
     const existingLive = activeHoldId ? heldSales.find((h) => h.id === activeHoldId) : null;
+    const holdDiscountMode = discountMode === "target" ? "amount" : discountMode;
+    const holdDiscountValue = discountMode === "target"
+      ? (totals.discount > 0 ? cleanDiscountForHold(totals.discount.toFixed(2)) : "")
+      : cleanDiscountForHold(discountValue);
     holdBusyRef.current = true;
     setHoldBusy(true);
     try {
@@ -323,8 +327,8 @@ export function SaleDraftProvider({ children }) {
         comprobante,
         condition,
         paymentMethod,
-        discountMode,
-        discountValue: cleanDiscountForHold(discountValue),
+        discountMode: holdDiscountMode,
+        discountValue: holdDiscountValue,
         items: payloadItems,
       });
       clearSale();
@@ -371,7 +375,10 @@ export function SaleDraftProvider({ children }) {
         quantity: item.quantity,
       }));
       const currentLiveHold = activeHoldId ? heldSales.find((h) => h.id === activeHoldId) : null;
-      const cleanDisc = cleanDiscountForHold(discountValue);
+      const stashDiscMode = discountMode === "target" ? "amount" : discountMode;
+      const cleanDisc = discountMode === "target"
+        ? (totals.discount > 0 ? cleanDiscountForHold(totals.discount.toFixed(2)) : "")
+        : cleanDiscountForHold(discountValue);
       const stashedLabel = activeHoldLabel.trim() || customer?.name || "Cliente Contado";
       const currentDiffersFromServer = !currentLiveHold ||
         currentLiveHold.label !== stashedLabel ||
@@ -379,7 +386,7 @@ export function SaleDraftProvider({ children }) {
         currentLiveHold.comprobante !== comprobante ||
         currentLiveHold.condition !== condition ||
         currentLiveHold.paymentMethod !== paymentMethod ||
-        currentLiveHold.discountMode !== discountMode ||
+        currentLiveHold.discountMode !== stashDiscMode ||
         (currentLiveHold.discountValue ?? "") !== cleanDisc ||
         !sameHoldItems(currentLiveHold.items, currentPayloadItems);
       if (currentDiffersFromServer) {
@@ -395,7 +402,7 @@ export function SaleDraftProvider({ children }) {
             comprobante,
             condition,
             paymentMethod,
-            discountMode,
+            discountMode: stashDiscMode,
             discountValue: cleanDisc,
             items: currentPayloadItems,
           });

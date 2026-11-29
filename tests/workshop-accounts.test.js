@@ -199,7 +199,7 @@ test('cuentas abiertas de taller: inventario en despacho, precio congelado, devo
 
   // 9. Respaldo v13 y restauración íntegra en db2 + compatibilidad hacia atrás con respaldo v7
   const backupV8 = await readSnapshot(pool, 'Taller', true);
-  assert.equal(backupV8.version, 13);
+  assert.equal(backupV8.version, 14);
   assert.equal(backupV8.tables.cuentas_taller.length, 3);
   assert.equal(backupV8.tables.cuentas_taller_items.length, 5);
   const init2 = await readSnapshot(pool2, 'Restaurada');
@@ -222,6 +222,8 @@ test('cuentas abiertas de taller: inventario en despacho, precio congelado, devo
   delete v7Export.tables.recordatorios;
   delete v7Export.tables.ventas_espera;
   delete v7Export.tables.ventas_espera_items;
+  delete v7Export.tables.devoluciones_venta;
+  delete v7Export.tables.devoluciones_venta_items;
   const restoredV7 = await writeOperation(pool2, 'POST', '/api/restore', {
     databaseId: restoredV8.databaseId, revision: restoredV8.revision, backup: v7Export,
   }, randomUUID(), 'Restaurada', actor);

@@ -16,12 +16,14 @@ const sameId = (a, b) => String(a) === String(b);
 export const isCashSyncOperation = (path, body) =>
   path === '/api/ventas' || path.startsWith('/api/caja/') ||
   /^\/api\/ventas\/\d+\/anular$/.test(path) ||
+  (/^\/api\/ventas\/\d+\/devolver$/.test(path) && body?.metodoReembolso === 'efectivo') ||
   /^\/api\/taller\/\d+\/facturar$/.test(path) ||
   (['/api/cuentas/cobros', '/api/cuentas/pagos'].includes(path) && body?.metodoPago === 'efectivo');
 const tableFor = resource => ({
   formulas: 'formulas_precios', 'caja/abrir': 'turnos_caja',
   'caja/cerrar': 'turnos_caja', 'caja/movimiento': 'movimientos_caja',
-  'ventas/anular': 'ventas', 'compras/anular': 'compras', 'cuentas/cobros': 'abonos_cuentas',
+  'ventas/anular': 'ventas', 'ventas/devolver': 'devoluciones_venta',
+  'compras/anular': 'compras', 'cuentas/cobros': 'abonos_cuentas',
   'cuentas/pagos': 'abonos_cuentas', ncf: 'secuencias_ncf',
   taller: 'cuentas_taller', 'taller/despachar': 'cuentas_taller',
   'taller/devolver': 'cuentas_taller', 'taller/cancelar': 'cuentas_taller',
@@ -30,6 +32,7 @@ const tableFor = resource => ({
 })[resource] ?? resource;
 function resourceFor(path) {
   if (/^\/api\/ventas\/\d+\/anular$/.test(path)) return 'ventas/anular';
+  if (/^\/api\/ventas\/\d+\/devolver$/.test(path)) return 'ventas/devolver';
   if (/^\/api\/compras\/\d+\/anular$/.test(path)) return 'compras/anular';
   const workshopMatch = path.match(/^\/api\/taller\/\d+\/(despachar|devolver|cancelar|facturar)$/);
   if (workshopMatch) return `taller/${workshopMatch[1]}`;
@@ -43,7 +46,7 @@ export function operationEffect(method, path, body, result, backup) {
   const table = tableFor(resource);
   const row = backup.tables[table]?.find(row => sameId(row.id, result.id));
   if (!row) fail('No se encontró el resultado durable de la operación.', 503);
-  const immutable = ['ventas', 'compras', 'turnos_caja', 'movimientos_caja', 'abonos_cuentas', 'cuentas_taller'].includes(table);
+  const immutable = ['ventas', 'compras', 'turnos_caja', 'movimientos_caja', 'abonos_cuentas', 'cuentas_taller', 'devoluciones_venta'].includes(table);
   const values = (source, dates) => Object.fromEntries(Object.entries(source)
     .filter(([key]) => key !== 'id' && key !== 'version' && key !== 'costo_unitario' && !key.endsWith('_id') &&
       (dates || !key.endsWith('_en')))
@@ -69,6 +72,10 @@ export function operationEffect(method, path, body, result, backup) {
   if (resource === 'espera') {
     effect.items = (backup.tables.ventas_espera_items || [])
       .filter(line => sameId(line.espera_id, result.id)).map(line => values(line, true));
+  }
+  if (resource === 'ventas/devolver') {
+    effect.items = (backup.tables.devoluciones_venta_items || [])
+      .filter(line => sameId(line.devolucion_id, result.id)).map(line => values(line, true));
   }
   if (resource === 'productos' && backup.tables.productos_codigos) {
     effect.altCodes = backup.tables.productos_codigos
@@ -136,7 +143,7 @@ function validateEnvelope(envelope) {
   const { method, path, body, occurredAt, expected } = envelope;
   const validRoute = method === 'POST' && (
       /^\/api\/(productos|clientes|suplidores|formulas|recordatorios|espera|ventas|compras|taller|caja\/(abrir|cerrar|movimiento)|cuentas\/(cobros|pagos))$/.test(path) ||
-      /^\/api\/ventas\/[1-9]\d*\/anular$/.test(path) ||
+      /^\/api\/ventas\/[1-9]\d*\/(anular|devolver)$/.test(path) ||
       /^\/api\/compras\/[1-9]\d*\/anular$/.test(path) ||
       /^\/api\/taller\/[1-9]\d*\/(despachar|devolver|cancelar|facturar)$/.test(path)
     ) ||
@@ -272,6 +279,18 @@ async function operationBackup(client, method, path, result, priorMovement, prio
     data.movimientos_inventario = createdMovements?.length
       ? await select('movimientos_inventario', { sql: 'id=ANY($1::bigint[])', values: [createdMovements] })
       : [];
+  } else if (resource === 'ventas/devolver') {
+    data.devoluciones_venta_items = await select('devoluciones_venta_items', {
+      sql: 'devolucion_id=$1', values: [result.id],
+    });
+    if (result.movimientoCajaId) {
+      data.movimientos_caja = await select('movimientos_caja', {
+        sql: 'id=$1', values: [result.movimientoCajaId],
+      });
+    }
+    data.movimientos_inventario = createdMovements?.length
+      ? await select('movimientos_inventario', { sql: 'id=ANY($1::bigint[])', values: [createdMovements] })
+      : [];
   } else if (resource === 'compras/anular') {
     data.movimientos_inventario = createdMovements?.length
       ? await select('movimientos_inventario', { sql: 'id=ANY($1::bigint[])', values: [createdMovements] })
@@ -321,6 +340,12 @@ function createdRows(method, path, body, result, backup, priorProducts, priorMov
   if (resource === 'cuentas/cobros' || resource === 'cuentas/pagos') add('abonos_cuentas', selected('abonos_cuentas'));
   if (resource === 'ncf' && !hadNcf) add('secuencias_ncf', selected('secuencias_ncf'));
   if (resource === 'ventas/anular' || resource === 'compras/anular') {
+    if (createdMovements?.length) created.movimientos_inventario = [...createdMovements];
+  }
+  if (resource === 'ventas/devolver') {
+    add('devoluciones_venta', selected('devoluciones_venta'));
+    add('devoluciones_venta_items', (tbl.devoluciones_venta_items || []).filter(row => sameId(row.devolucion_id, result.id)));
+    if (result.movimientoCajaId) created.movimientos_caja = [Number(result.movimientoCajaId)];
     if (createdMovements?.length) created.movimientos_inventario = [...createdMovements];
   }
   if (resource === 'taller') {

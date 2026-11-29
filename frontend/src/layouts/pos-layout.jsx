@@ -155,6 +155,14 @@ function PosLayout({ children }) {
         }
         return;
       }
+      if (event.key === "F6" && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) {
+        event.preventDefault();
+        if (event.repeat) return;
+        if (!dispatchShortcut("recent-sales")) {
+          navigate("/ventas?recientes=1");
+        }
+        return;
+      }
       if (isPlainAlt(event)) {
         const mod = MODULE_SHORTCUTS.find((item) => item.digit === event.code);
         if (mod) {

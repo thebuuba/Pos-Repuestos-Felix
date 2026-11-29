@@ -42,6 +42,7 @@ const EMPTY = {
   },
 };
 const ADJUSTMENT_SUGGESTIONS = [
+  "Faltante / sin existencia",
   "Conteo físico",
   "Merma / daño",
   "Devolución",

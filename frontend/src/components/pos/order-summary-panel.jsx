@@ -17,20 +17,24 @@ var METHODS = [
   {
     value: "efectivo",
     label: "Efectivo",
+    keyHint: "E",
     icon: Banknote,
   },
   {
     value: "tarjeta",
     label: "Tarjeta",
+    keyHint: "T",
     icon: CreditCard,
   },
   {
     value: "transferencia",
     label: "Transfer.",
+    keyHint: "B",
     icon: ArrowLeftRight,
   },
 ];
 var DISCOUNTS = [0, 5, 10, 15];
+var OPERATIONAL_DISCOUNTS = [0, 5, 10, 13];
 function OrderSummaryPanel({
   operational = false,
   invoiceSlot = null,
@@ -113,7 +117,7 @@ function OrderSummaryPanel({
           <div className="sale-discount-presets flex items-center justify-between gap-2">
             <span className="text-muted-foreground">{"Descuento"}</span>
             <div className="flex items-center gap-1">
-              {DISCOUNTS.map((d) => {
+              {(operational ? OPERATIONAL_DISCOUNTS : DISCOUNTS).map((d) => {
                 const active =
                   discountMode === "percent" &&
                   (d === 0
@@ -150,24 +154,20 @@ function OrderSummaryPanel({
             <div className="sale-summary-discount-custom flex items-center gap-1.5">
               {onDiscountModeChange && (
                 <div
-                  onClick={() => {
-                    onDiscountModeChange(discountMode === "percent" ? "amount" : "percent");
-                    onDiscountValueChange?.("");
-                  }}
-                  title={discountMode === "percent" ? "Cambiar a descuento en RD$" : "Cambiar a descuento en %"}
-                  className="sale-discount-mode-toggle flex shrink-0 cursor-pointer rounded-lg bg-muted p-0.5"
+                  className="sale-discount-mode-toggle flex shrink-0 rounded-lg bg-muted p-0.5"
                 >
                   <button
                     type="button"
                     aria-label="Descuento en porcentaje"
                     aria-pressed={discountMode === "percent"}
+                    title="Descuento en porcentaje (%)"
                     onClick={(e) => {
                       e.stopPropagation();
                       onDiscountModeChange(discountMode === "percent" ? "amount" : "percent");
                       onDiscountValueChange?.("");
                     }}
                     className={cn(
-                      "h-7 rounded-md px-2 text-[11px] font-semibold transition-colors",
+                      "h-7 rounded-md px-1.5 text-[11px] font-semibold transition-colors",
                       discountMode === "percent"
                         ? "bg-card text-foreground shadow-sm"
                         : "text-muted-foreground hover:text-foreground",
@@ -179,19 +179,43 @@ function OrderSummaryPanel({
                     type="button"
                     aria-label="Descuento en pesos"
                     aria-pressed={discountMode === "amount"}
+                    title="Rebaja fija en pesos (RD$)"
                     onClick={(e) => {
                       e.stopPropagation();
-                      onDiscountModeChange(discountMode === "percent" ? "amount" : "percent");
+                      onDiscountModeChange(discountMode === "amount" ? "percent" : "amount");
                       onDiscountValueChange?.("");
                     }}
                     className={cn(
-                      "h-7 rounded-md px-2 text-[11px] font-semibold transition-colors",
+                      "h-7 rounded-md px-1.5 text-[11px] font-semibold transition-colors",
                       discountMode === "amount"
                         ? "bg-card text-foreground shadow-sm"
                         : "text-muted-foreground hover:text-foreground",
                     )}
                   >
                     {"RD$"}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Dejar total en"
+                    aria-pressed={discountMode === "target"}
+                    title="Escribe el total acordado (ej. 3000) y el descuento se calcula solo"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const nextMode = discountMode === "target" ? "percent" : "target";
+                      onDiscountModeChange(nextMode);
+                      onDiscountValueChange?.("");
+                      if (nextMode === "target") {
+                        window.requestAnimationFrame(() => focusFirstSelector("[data-sale-discount]", { select: true }));
+                      }
+                    }}
+                    className={cn(
+                      "h-7 rounded-md px-1.5 text-[11px] font-semibold whitespace-nowrap transition-colors",
+                      discountMode === "target"
+                        ? "bg-card text-foreground shadow-sm"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {"Dejar en"}
                   </button>
                 </div>
               )}
@@ -223,7 +247,7 @@ function OrderSummaryPanel({
                     if (!isTouchMobile()) focusFirstSelector("[data-sale-search]");
                   }
                 }}
-                placeholder={discountMode === "amount" ? "RD$" : "%"}
+                placeholder={discountMode === "target" ? "Total RD$" : discountMode === "amount" ? "RD$" : "%"}
                 className="sale-discount-input h-8 flex-1 rounded-lg bg-card px-2.5 text-right text-xs font-medium tabular-nums"
               />
             </div>
@@ -304,16 +328,22 @@ function OrderSummaryPanel({
                 <button
                   type="button"
                   onClick={() => onPaymentMethodChange(m.value)}
+                  title={operational ? `${m.label} (tecla ${m.keyHint})` : m.label}
                   className={cn(
-                    "flex h-9 items-center justify-center gap-1.5 rounded-lg text-xs font-medium transition-all",
+                    "flex h-9 items-center justify-center gap-1 rounded-lg text-xs font-medium transition-all",
                     active
                       ? "bg-card text-foreground shadow-sm"
                       : "text-muted-foreground hover:text-foreground",
                   )}
                   key={m.value}
                 >
-                  <Icon className="h-3.5 w-3.5" />
-                  {m.label}
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  <span>{m.label}</span>
+                  {operational && (
+                    <kbd aria-hidden="true" className="sale-keyboard-hint rounded bg-muted px-1 font-mono text-[10px] text-muted-foreground">
+                      {m.keyHint}
+                    </kbd>
+                  )}
                 </button>
               );
             })}
@@ -339,6 +369,21 @@ function OrderSummaryPanel({
                     onChange={(e) => onReceivedChange(e.target.value)}
                     onKeyDown={(e) => {
                       if (!operational) return;
+                      const noMods = !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey;
+                      const lower = e.key.toLowerCase();
+                      if (noMods && (lower === "e" || lower === "t" || lower === "b")) {
+                        e.preventDefault();
+                        if (lower === "e") {
+                          onPaymentMethodChange("efectivo");
+                        } else if (lower === "t") {
+                          onPaymentMethodChange("tarjeta");
+                          e.currentTarget.blur();
+                        } else if (lower === "b") {
+                          onPaymentMethodChange("transferencia");
+                          e.currentTarget.blur();
+                        }
+                        return;
+                      }
                       if (e.key === "Enter" && !blocked) {
                         e.preventDefault();
                         if (!e.repeat) onCheckout?.();

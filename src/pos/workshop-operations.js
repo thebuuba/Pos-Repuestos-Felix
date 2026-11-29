@@ -325,7 +325,7 @@ export async function billWorkshopAccount(client, accountId, body, actor, occurr
   if (!isOwner(actor?.role)) {
     const grossTotal = lines.reduce((sum, l) => sum + l.total, 0n);
     if (totals.discountBps > MAX_CASHIER_DISCOUNT_BPS || (grossTotal > 0n && totals.discount * 10000n > grossTotal * MAX_CASHIER_DISCOUNT_BPS)) {
-      fail('Tu cuenta de cajero solo puede aplicar descuentos de hasta 10 %. Solicita autorización del dueño.', 403);
+      fail('Tu cuenta de cajero solo puede aplicar descuentos de hasta 13 %. Solicita autorización del dueño.', 403);
     }
   }
 
@@ -338,6 +338,7 @@ export async function billWorkshopAccount(client, accountId, body, actor, occurr
       const debt = (await client.query(`SELECT (c.saldo_apertura
         + COALESCE((SELECT sum(v.total) FROM ventas v WHERE v.cliente_id=c.id AND v.condicion='Credito' AND v.estado='activa'),0)
         - COALESCE((SELECT sum(a.monto) FROM abonos_cuentas a JOIN ventas v ON v.id=a.venta_id WHERE v.cliente_id=c.id AND v.condicion='Credito' AND v.estado='activa'),0)
+        - COALESCE((SELECT sum(d.total) FROM devoluciones_venta d JOIN ventas v ON v.id=d.venta_id WHERE v.cliente_id=c.id AND v.condicion='Credito' AND v.estado='activa' AND d.metodo_reembolso='credito'),0)
       )::text AS deuda FROM clientes c WHERE c.id=$1`, [customer.id])).rows[0].deuda;
       const debtCents = debt.startsWith('-') ? -cents(debt.slice(1)) : cents(debt);
       if (debtCents + totals.total > limitCents) {

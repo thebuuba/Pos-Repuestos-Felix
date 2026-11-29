@@ -68,7 +68,8 @@ async function refuseUsedRecord(client, table, recordId) {
     const result = await client.query(`SELECT 1 FROM clientes c WHERE c.id=$1 AND
       c.saldo_apertura
       + COALESCE((SELECT sum(v.total) FROM ventas v WHERE v.cliente_id=c.id AND v.condicion='Credito' AND v.estado='activa'),0)
-      - COALESCE((SELECT sum(a.monto) FROM abonos_cuentas a JOIN ventas v ON v.id=a.venta_id WHERE v.cliente_id=c.id AND v.condicion='Credito' AND v.estado='activa'),0)<>0`, [recordId]);
+      - COALESCE((SELECT sum(a.monto) FROM abonos_cuentas a JOIN ventas v ON v.id=a.venta_id WHERE v.cliente_id=c.id AND v.condicion='Credito' AND v.estado='activa'),0)
+      - COALESCE((SELECT sum(d.total) FROM devoluciones_venta d JOIN ventas v ON v.id=d.venta_id WHERE v.cliente_id=c.id AND v.condicion='Credito' AND v.estado='activa' AND d.metodo_reembolso='credito'),0)<>0`, [recordId]);
     if (result.rowCount) fail('El cliente tiene saldo pendiente.', 409);
     const workshop = await client.query("SELECT 1 FROM cuentas_taller WHERE cliente_id=$1 AND estado='abierta' LIMIT 1", [recordId]);
     if (workshop.rowCount) fail('El cliente tiene una cuenta de taller abierta.', 409);

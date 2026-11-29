@@ -26,7 +26,7 @@ import { BUSINESS_TIMEZONE, businessTodayIso } from "./dates.js";
 
 const BUSINESS_ZONE = BUSINESS_TIMEZONE;
 function balanceOf(doc) {
-  return Math.max(0, Math.round((doc.amount - doc.paid) * 100) / 100);
+  return Math.max(0, Math.round(((doc.amount ?? 0) - (doc.paid ?? 0) - (doc.returnedCredit ?? 0)) * 100) / 100);
 }
 function daysOverdue(doc, now = new Date(), todayDate = null) {
   const due = documentaryDate(doc.dueDate);
