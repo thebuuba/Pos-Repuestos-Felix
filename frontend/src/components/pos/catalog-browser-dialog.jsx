@@ -429,14 +429,19 @@ function CatalogBrowserBody({
   }, [existingQuantities]);
 
   const canShowCosts = Boolean(showCosts);
+  const canShowThirdPrice = canShowCosts && mode !== "sale";
   const gridClass =
     mode === "browse"
       ? canShowCosts
         ? "catalog-grid catalog-grid-browse-costs"
         : "catalog-grid catalog-grid-browse"
-      : canShowCosts
-        ? "catalog-grid catalog-grid-costs"
-        : "catalog-grid catalog-grid-sales";
+      : mode === "sale"
+        ? canShowCosts
+          ? "catalog-grid catalog-grid-sales-costs"
+          : "catalog-grid catalog-grid-sales"
+        : canShowCosts
+          ? "catalog-grid catalog-grid-costs"
+          : "catalog-grid catalog-grid-sales";
 
   return (
     <DialogContent
@@ -622,7 +627,7 @@ function CatalogBrowserBody({
               align="right"
               className={mode === "sale" && priceLevel === "p2" ? "text-primary" : ""}
             />
-            {canShowCosts && (
+            {canShowThirdPrice && (
               <SortHeaderButton
                 column="p3"
                 label={mode === "purchase" && listPriceForProduct ? "P/Lista" : "Tarifa 3"}
@@ -895,7 +900,7 @@ function CatalogBrowserBody({
                       <div className="truncate text-right text-xs">
                         <PriceText value={p2} active={mode === "sale" && priceLevel === "p2"} />
                       </div>
-                      {canShowCosts && (
+                      {canShowThirdPrice && (
                         <div className="truncate text-right text-xs">
                           <PriceText value={p3} />
                         </div>

@@ -31,6 +31,29 @@ import { isDesktopHardware, openPhysicalCashDrawer } from "../data/cash-drawer.j
 import { Inbox } from "lucide-react";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 const CLOSURES_PAGE_SIZE = 25;
+const OPENING_DENOMINATIONS = [
+  { value: 5, label: "RD$ 5", defaultQty: 40 },
+  { value: 10, label: "RD$ 10", defaultQty: 40 },
+  { value: 25, label: "RD$ 25", defaultQty: 40 },
+  { value: 50, label: "RD$ 50", defaultQty: 40 },
+  { value: 100, label: "RD$ 100", defaultQty: 40 },
+  { value: 500, label: "RD$ 500", defaultQty: 6 },
+];
+function defaultDenomCounts() {
+  return Object.fromEntries(OPENING_DENOMINATIONS.map((d) => [d.value, String(d.defaultQty)]));
+}
+function zeroDenomCounts() {
+  return Object.fromEntries(OPENING_DENOMINATIONS.map((d) => [d.value, "0"]));
+}
+function sumDenomCounts(counts) {
+  let total = 0;
+  for (const d of OPENING_DENOMINATIONS) {
+    const qty = Number(counts?.[d.value]);
+    if (Number.isFinite(qty) && qty > 0) total += d.value * Math.floor(qty);
+  }
+  return total;
+}
+const DEFAULT_OPENING_TOTAL = sumDenomCounts(defaultDenomCounts());
 var MOVE_UI = {
   entrada: {
     label: "Entrada",
@@ -68,8 +91,26 @@ function CashRegisterPage() {
     closeCash,
     addCashMovement,
   } = usePosStore();
-  const [opening, setOpening] = useState(runtime ? "0" : "5000");
+  const [denomCounts, setDenomCounts] = useState(() => defaultDenomCounts());
+  const [opening, setOpening] = useState(runtime ? String(DEFAULT_OPENING_TOTAL) : "5000");
   const openingInputRef = useRef(null);
+  const updateDenomCount = (denomValue, rawValue) => {
+    const clean = rawValue.replace(/[^\d]/g, "").slice(0, 5);
+    setDenomCounts((prev) => {
+      const next = { ...prev, [denomValue]: clean };
+      setOpening(String(sumDenomCounts(next)));
+      return next;
+    });
+  };
+  const applyDefaultDenoms = () => {
+    const next = defaultDenomCounts();
+    setDenomCounts(next);
+    setOpening(String(DEFAULT_OPENING_TOTAL));
+  };
+  const clearDenomsToZero = () => {
+    setDenomCounts(zeroDenomCounts());
+    setOpening("0");
+  };
   const [closuresPage, setClosuresPage] = useState(1);
   const closuresTotalPages = Math.max(1, Math.ceil(closures.length / CLOSURES_PAGE_SIZE));
   const safeClosuresPage = Math.min(closuresPage, closuresTotalPages);
@@ -122,6 +163,7 @@ function CashRegisterPage() {
         const closure = runtime ? result.result : result;
         const diff = (Math.round(closure.counted * 100) - Math.round(closure.expected * 100)) / 100;
         setCountOpen(false);
+        if (runtime) applyDefaultDenoms();
         ue.success("Caja cerrada", { description: diff === 0 ? "La caja cuadró perfectamente."
           : `${diff > 0 ? "Sobrante" : "Faltante"} de ${formatCashMoney(Math.abs(diff))}` });
       } else {
@@ -203,7 +245,7 @@ function CashRegisterPage() {
         {failure?.retry && <Button variant="outline" disabled={!!sending || runtime?.busy} onClick={retry}>Reintentar apertura</Button>}
       </div>}
       {!cashSession.open ? (
-        <div className="mx-auto max-w-md rounded-2xl border border-border bg-card p-6 text-center">
+        <div className={cn("mx-auto rounded-2xl border border-border bg-card p-6 text-center", runtime ? "max-w-lg" : "max-w-md")}>
           <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-accent text-primary">
             <LockOpen className="h-6 w-6" />
           </div>
@@ -240,18 +282,81 @@ function CashRegisterPage() {
               {"Usa pesos enteros sin centavos."}
             </p>
           )}
-          <div className="mobile-touch-controls mt-3 flex flex-wrap justify-center gap-2">
-            {[2000, 3000, 5000, 1e4].map((a) => (
-              <button disabled={disabled}
-                type="button"
-                onClick={() => setOpening(String(a))}
-                className="rounded-lg border border-border px-3 py-1.5 text-xs font-medium tabular-nums text-muted-foreground hover:text-foreground"
-                key={a}
-              >
-                {a.toLocaleString("en-US")}
-              </button>
-            ))}
-          </div>
+          {runtime ? (
+            <div className="mt-4 space-y-2.5 text-left">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-medium text-muted-foreground">
+                  {"Monedas y billetes (edita si falta alguno)"}
+                </p>
+                <div className="mobile-touch-controls flex items-center gap-1.5">
+                  <button
+                    disabled={disabled}
+                    type="button"
+                    onClick={applyDefaultDenoms}
+                    className="rounded-lg border border-border px-2.5 py-1 text-xs font-medium tabular-nums text-muted-foreground hover:bg-muted hover:text-foreground"
+                  >
+                    {`Base (${DEFAULT_OPENING_TOTAL.toLocaleString("en-US")})`}
+                  </button>
+                  <button
+                    disabled={disabled}
+                    type="button"
+                    onClick={clearDenomsToZero}
+                    className="rounded-lg border border-border px-2.5 py-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+                  >
+                    {"En 0"}
+                  </button>
+                </div>
+              </div>
+              <div className="cash-open-denom-grid">
+                {OPENING_DENOMINATIONS.map((denom) => {
+                  const qtyStr = denomCounts[denom.value] ?? "0";
+                  const qtyNum = Number(qtyStr) || 0;
+                  const sub = denom.value * qtyNum;
+                  return (
+                    <label key={denom.value} className="cash-open-denom-card">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-foreground tabular-nums">
+                          {denom.label}
+                        </span>
+                        <span className="text-[11px] text-muted-foreground tabular-nums">
+                          {`RD$ ${sub.toLocaleString("en-US")}`}
+                        </span>
+                      </div>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        disabled={disabled}
+                        aria-label={`Cantidad de ${denom.label}`}
+                        value={qtyStr}
+                        onFocus={(e) => e.target.select()}
+                        onChange={(e) => updateDenomCount(denom.value, e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && !disabled && validOpening) {
+                            e.preventDefault();
+                            if (!e.repeat) submit("open", { amount: openingTrimmed });
+                          }
+                        }}
+                        className="cash-open-denom-input"
+                      />
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="mobile-touch-controls mt-3 flex flex-wrap justify-center gap-2">
+              {[2000, 3000, 5000, 1e4].map((a) => (
+                <button disabled={disabled}
+                  type="button"
+                  onClick={() => setOpening(String(a))}
+                  className="rounded-lg border border-border px-3 py-1.5 text-xs font-medium tabular-nums text-muted-foreground hover:text-foreground"
+                  key={a}
+                >
+                  {a.toLocaleString("en-US")}
+                </button>
+              ))}
+            </div>
+          )}
           <Button
             disabled={disabled || !validOpening}
             className="mt-6 h-12 w-full rounded-xl text-[15px] font-semibold"

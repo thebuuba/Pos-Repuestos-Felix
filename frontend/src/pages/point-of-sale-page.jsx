@@ -807,6 +807,7 @@ export function OperationalPointOfSalePage() {
           <ProductSearchBar
             operational
             disabled={locked || !!receipt}
+            showCosts={Boolean(runtime.isOwner)}
             products={products}
             priceLevel={priceLevel}
             onPriceLevelChange={setPriceLevel}

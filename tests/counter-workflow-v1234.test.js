@@ -389,7 +389,7 @@ test('E2E navegador 2 PCs: Caja en 0+Enter, Tab cantidad, F11 En espera multi-PC
   await pc1.goto(origin + '/caja', { waitUntil: 'networkidle' });
   const openingInput = pc1.getByLabel('Fondo inicial');
   await openingInput.waitFor({ state: 'visible' });
-  assert.equal(await openingInput.inputValue(), '0');
+  assert.equal(await openingInput.inputValue(), '10600');
   await pc1.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Fondo inicial' || document.activeElement?.id === 'cash-opening');
   await pc1.keyboard.press('Enter');
   await pc1.getByText(/Caja abierta/i).first().waitFor({ state: 'visible' });

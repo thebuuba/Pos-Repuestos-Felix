@@ -43,9 +43,13 @@ test('la navegación inferior comparte rutas, conserva todos los módulos y deja
     await nav.getByRole('link', { name: 'Caja', exact: true }).click();
     await page.getByRole('heading', { name: 'Caja', exact: true }).waitFor();
     await page.getByText('Sin cierres registrados.', { exact: true }).waitFor();
-    for (const label of ['2,000', '3,000', '5,000', '10,000']) {
+    for (const label of ['Cantidad de RD$ 5', 'Cantidad de RD$ 10', 'Cantidad de RD$ 25', 'Cantidad de RD$ 50', 'Cantidad de RD$ 100', 'Cantidad de RD$ 500']) {
+      const bounds = await page.getByLabel(label, { exact: true }).boundingBox();
+      assert.ok(bounds.height >= 44, `Denominación móvil ${label} conserva alto táctil`);
+    }
+    for (const label of ['Base (10,600)', 'En 0']) {
       const bounds = await page.getByRole('button', { name: label, exact: true }).boundingBox();
-      assert.ok(bounds.height >= 44, `Monto rápido ${label} conserva alto táctil`);
+      assert.ok(bounds.height >= 44, `Botón móvil ${label} conserva alto táctil`);
     }
     await page.goBack();
     await page.getByRole('heading', { name: 'Catálogo de artículos e inventario' }).waitFor();

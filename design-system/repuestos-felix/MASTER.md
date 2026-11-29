@@ -110,6 +110,8 @@ Por petición posterior del dueño (29 de noviembre de 2026), **Ventas**, **Inve
 
 Por petición posterior del dueño (29 de noviembre de 2026), los buscadores de **Reportes → Facturas del período** y **Facturas recientes (`F6`)** permiten filtrar facturas vendidas por **código del producto** (incluyendo código alternativo, referencia y nombre del repuesto), mostrando la línea coincidente en cada fila y un resumen de facturas, unidades netas vendidas y total en `RD$` con alternancia entre todo el historial y el período activo.
 
+Por petición posterior del dueño (29 de noviembre de 2026): en **Ventas** la columna editable de precio unitario recibe holgura sin recortes (moviendo el botón de restaurar debajo junto a `Guardar P1/P2`) y se integra al flujo completo con **`Tab`** (`Buscador → Cantidad → Precio unit. → siguiente fila`); el catálogo `F2` abierto desde Ventas muestra la columna **Costo** exclusivamente para el **Dueño** (oculta para cajeros); y la pantalla operativa **Abrir caja** sustituye los botones fijos `2,000–10,000` por 6 casillas editables precargadas de monedas y billetes (`40×5`, `40×10`, `40×25`, `40×50`, `40×100`, `6×500` = `RD$ 10,600`) con recálculo en vivo y accesos `Base (10,600)` y `En 0`.
+
 ## Criterio de aceptación
 
 Por petición del usuario, los montos rápidos del cobro en efectivo muestran «Exacto» y los billetes de RD$50, RD$100, RD$200, RD$500, RD$1,000 y RD$2,000. Cada botón establece el monto recibido; «Exacto» usa el total de la venta. Se conservan todos los billetes aunque uno coincida con el total, con el estilo compartido y ajuste en varias filas según el ancho.

@@ -26,7 +26,7 @@ function formatEditablePrice(value) {
   if (fixed4.endsWith("00")) return num.toFixed(2);
   return fixed4.replace(/0+$/, "");
 }
-function CartPriceInput({ value, catalogPrice, priceEdited, label, onCommit, onRestore }) {
+function CartPriceInput({ value, priceEdited, label, onCommit }) {
   const [draft, setDraft] = useState(() => formatEditablePrice(value));
   const [editing, setEditing] = useState(false);
   const cancelledRef = useRef(false);
@@ -64,60 +64,67 @@ function CartPriceInput({ value, catalogPrice, priceEdited, label, onCommit, onR
     if (ok === false) setDraft(formatEditablePrice(value));
   };
   return (
-    <div className="sale-cart-price-wrap">
-      <div className="sale-cart-price-field">
-        <input
-          type="text"
-          inputMode="decimal"
-          aria-label={label}
-          value={editing ? draft : formatUnitMoney(value)}
-          onFocus={(e) => {
-            cancelledRef.current = false;
-            setEditing(true);
-            setDraft(formatEditablePrice(value));
-            const inputEl = e.currentTarget;
-            window.setTimeout(() => inputEl.select(), 0);
-          }}
-          onChange={(e) => {
-            const next = e.target.value;
-            if (/^[0-9]*[.,]?[0-9]{0,4}$/.test(next)) setDraft(next);
-          }}
-          onBlur={commit}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              e.currentTarget.blur();
-              focusSaleSearch();
-            } else if (e.key === "Escape") {
-              e.preventDefault();
-              cancelledRef.current = true;
-              setEditing(false);
-              setDraft(formatEditablePrice(value));
-              e.currentTarget.blur();
-              focusSaleSearch();
+    <input
+      type="text"
+      inputMode="decimal"
+      aria-label={label}
+      value={editing ? draft : formatUnitMoney(value)}
+      onFocus={(e) => {
+        cancelledRef.current = false;
+        setEditing(true);
+        setDraft(formatEditablePrice(value));
+        const inputEl = e.currentTarget;
+        window.setTimeout(() => inputEl.select(), 0);
+      }}
+      onChange={(e) => {
+        const next = e.target.value;
+        if (/^[0-9]*[.,]?[0-9]{0,4}$/.test(next)) setDraft(next);
+      }}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          e.currentTarget.blur();
+          focusSaleSearch();
+        } else if (e.key === "Tab" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+          e.preventDefault();
+          const allPrices = Array.from(document.querySelectorAll(".sale-cart-price-input"));
+          const allQtys = Array.from(document.querySelectorAll(".sale-cart-qty-input"));
+          const idx = allPrices.indexOf(e.currentTarget);
+          e.currentTarget.blur();
+          if (!isTouchMobile()) {
+            if (e.shiftKey) {
+              const sameQty = idx >= 0 ? allQtys[idx] : null;
+              window.setTimeout(() => (sameQty ? sameQty.focus() : focusFirstSelector("[data-sale-search]")), 0);
+            } else {
+              const nextQty = idx >= 0 && idx + 1 < allQtys.length ? allQtys[idx + 1] : null;
+              window.setTimeout(() => (nextQty ? nextQty.focus() : focusFirstSelector("[data-sale-search]")), 0);
             }
-          }}
-          className={cn(
-            "sale-cart-price-input",
-            priceEdited && "sale-cart-price-edited",
-          )}
-        />
-        {priceEdited && onRestore && (
-          <button
-            type="button"
-            onClick={() => {
-              onRestore();
-              focusSaleSearch();
-            }}
-            className="sale-cart-price-restore"
-            aria-label={`Restaurar precio original de ${label}`}
-            title={`Restaurar precio original (${formatUnitMoney(catalogPrice)})`}
-          >
-            <RotateCcw className="h-3 w-3" />
-          </button>
-        )}
-      </div>
-    </div>
+          }
+        } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !e.altKey && !e.ctrlKey && !e.metaKey) {
+          const allPrices = Array.from(document.querySelectorAll(".sale-cart-price-input"));
+          const idx = allPrices.indexOf(e.currentTarget);
+          if (idx !== -1 && allPrices.length > 1) {
+            const nextIdx = Math.max(0, Math.min(allPrices.length - 1, idx + (e.key === "ArrowDown" ? 1 : -1)));
+            if (nextIdx !== idx) {
+              e.preventDefault();
+              allPrices[nextIdx].focus();
+            }
+          }
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          cancelledRef.current = true;
+          setEditing(false);
+          setDraft(formatEditablePrice(value));
+          e.currentTarget.blur();
+          focusSaleSearch();
+        }
+      }}
+      className={cn(
+        "sale-cart-price-input",
+        priceEdited && "sale-cart-price-edited",
+      )}
+    />
   );
 }
 function CartQuantityInput({ value, label, overStock, onCommit, onRemoveLine }) {
@@ -181,15 +188,19 @@ function CartQuantityInput({ value, label, overStock, onCommit, onRemoveLine }) 
           if (!isTouchMobile()) focusFirstSelector("[data-sale-search]");
         } else if (e.key === "Tab" && !e.ctrlKey && !e.altKey && !e.metaKey) {
           e.preventDefault();
-          const all = Array.from(document.querySelectorAll(".sale-cart-qty-input"));
-          const idx = all.indexOf(e.currentTarget);
+          const allQtys = Array.from(document.querySelectorAll(".sale-cart-qty-input"));
+          const allPrices = Array.from(document.querySelectorAll(".sale-cart-price-input"));
+          const idx = allQtys.indexOf(e.currentTarget);
           e.currentTarget.blur();
           if (!isTouchMobile()) {
-            const nextIdx = e.shiftKey ? idx - 1 : idx + 1;
-            if (idx !== -1 && nextIdx >= 0 && nextIdx < all.length) {
-              window.setTimeout(() => all[nextIdx]?.focus(), 0);
+            if (e.shiftKey) {
+              const prevTarget = idx > 0 ? (allPrices[idx - 1] ?? allQtys[idx - 1]) : null;
+              window.setTimeout(() => (prevTarget ? prevTarget.focus() : focusFirstSelector("[data-sale-search]")), 0);
             } else {
-              window.setTimeout(() => focusFirstSelector("[data-sale-search]"), 0);
+              const samePrice = idx >= 0 ? allPrices[idx] : null;
+              const nextQty = idx >= 0 && idx + 1 < allQtys.length ? allQtys[idx + 1] : null;
+              const nextTarget = samePrice ?? nextQty;
+              window.setTimeout(() => (nextTarget ? nextTarget.focus() : focusFirstSelector("[data-sale-search]")), 0);
             }
           }
         } else if (e.key === "Escape") {
@@ -376,27 +387,42 @@ function CartTable({
                     </td>
                     <td className="sale-cart-price px-3 py-3 text-right tabular-nums text-muted-foreground" data-label="Precio">
                       {operational && onPriceChange ? (
-                        <div className="inline-flex flex-col items-end">
+                        <div className="sale-cart-price-wrap">
                           <CartPriceInput
                             value={line.unitPrice}
-                            catalogPrice={line.catalogPrice ?? line.unitPrice}
                             priceEdited={Boolean(line.priceEdited)}
                             label={`Precio unitario de ${line.product.name}`}
                             onCommit={(nextPrice) => onPriceChange(line.key, nextPrice)}
-                            onRestore={() => onPriceChange(line.key, null)}
                           />
-                          {line.priceEdited && canUpdateCatalogPrice && onUpdateCatalogPriceChange && (
-                            <label
-                              className="sale-cart-price-catalog-check"
-                              title={`Al facturar también actualiza ${LEVEL_LABEL[line.priceLevel]} en Inventario`}
-                            >
-                              <input
-                                type="checkbox"
-                                checked={Boolean(line.updateCatalogPrice)}
-                                onChange={(e) => onUpdateCatalogPriceChange(line.key, e.target.checked)}
-                              />
-                              <span>{`Guardar ${LEVEL_LABEL[line.priceLevel]}`}</span>
-                            </label>
+                          {line.priceEdited && (
+                            <div className="sale-cart-price-meta">
+                              {canUpdateCatalogPrice && onUpdateCatalogPriceChange && (
+                                <label
+                                  className="sale-cart-price-catalog-check"
+                                  title={`Al facturar también actualiza ${LEVEL_LABEL[line.priceLevel]} en Inventario`}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(line.updateCatalogPrice)}
+                                    onChange={(e) => onUpdateCatalogPriceChange(line.key, e.target.checked)}
+                                  />
+                                  <span>{`Guardar ${LEVEL_LABEL[line.priceLevel]}`}</span>
+                                </label>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onPriceChange(line.key, null);
+                                  focusSaleSearch();
+                                }}
+                                className="sale-cart-price-restore"
+                                aria-label={`Restaurar precio original de ${line.product.name}`}
+                                title={`Restaurar precio original (${formatUnitMoney(line.catalogPrice ?? line.unitPrice)})`}
+                              >
+                                <RotateCcw className="h-3 w-3" />
+                                {!canUpdateCatalogPrice && <span>{"Original"}</span>}
+                              </button>
+                            </div>
                           )}
                         </div>
                       ) : (

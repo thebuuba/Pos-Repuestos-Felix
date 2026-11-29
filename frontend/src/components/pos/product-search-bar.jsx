@@ -37,6 +37,7 @@ function ProductSearchBar({
   initialSearch = "",
   operational = false,
   disabled = false,
+  showCosts = false,
 }) {
   const [query, setQuery] = useState("");
   const [quantity, setQuantity] = useState(1);
@@ -532,7 +533,7 @@ function ProductSearchBar({
           }}
           products={products}
           mode="sale"
-          showCosts={false}
+          showCosts={showCosts}
           priceLevel={priceLevel}
           initialQuery={catalogSeed}
           existingQuantities={cartQuantities}
