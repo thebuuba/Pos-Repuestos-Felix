@@ -345,13 +345,76 @@ test('E2E navegador v1.2.38: cambio de nivel actualiza carrito, eliminar vuelve 
   assert.match(printedHtml, /Código de barras ART-1/);
   await bcDialog.getByRole('button', { name: 'Cerrar', exact: true }).click();
 
-  // Verificar Configuración -> Facturación -> Etiquetas de códigos de barras
+  // Verificar Configuración -> Facturación -> Etiquetas de códigos de barras + dimensiones personalizadas editables
   await page.goto(origin + '/configuracion');
   await page.getByRole('tab', { name: 'Facturación' }).click();
   await page.getByText('Etiquetas de códigos de barras (este equipo)').waitFor();
   await page.locator('[data-testid="barcode-settings-preview"] svg').waitFor();
+  await page.locator('#barcode-preset').click();
+  await page.getByRole('option', { name: /Medida personalizada/i }).click();
+  await page.getByLabel('Ancho (mm)').fill('60');
+  await page.getByLabel('Alto (mm)').fill('30');
+  assert.equal(await page.getByLabel('Ancho (mm)').inputValue(), '60');
+  assert.equal(await page.getByLabel('Alto (mm)').inputValue(), '30');
   await page.getByRole('button', { name: 'Guardar formato', exact: true }).click();
   await page.getByText('Configuración de etiquetas guardada en este equipo').waitFor();
+
+  // Verificar etiquetas individuales y selección Todos/Ninguno desde Compras
+  const supRes = await apiWrite('suplidores', {
+    nombre: '01 Suplidor Etiquetas', rnc: '131000011',
+  });
+  const snapBeforeBuy = await (await fetch(origin + '/api/state')).json();
+  const p1Buy = snapBeforeBuy.state.productos.find((p) => p.codigo === 'ART-1');
+  const p2Buy = snapBeforeBuy.state.productos.find((p) => p.codigo === 'ART-2');
+  await apiWrite('compras', {
+    suplidorId: supRes.result.id, numero: 'FAC-BC-01', condicion: 'Contado',
+    items: [
+      { productoId: p1Buy.id, versionProducto: p1Buy.version, codigo: p1Buy.codigo, nombre: p1Buy.nombre, cantidad: '2', costo: '100.0000', precio1: '300.0000', precio2: '210.0000', precio3: '200.0000' },
+      { productoId: p2Buy.id, versionProducto: p2Buy.version, codigo: p2Buy.codigo, nombre: p2Buy.nombre, cantidad: '3', costo: '200.0000', precio1: '500.0000', precio2: '420.0000', precio3: '400.0000' },
+    ],
+  });
+
+  await page.goto(origin + '/compras');
+  const histRow = page.locator('tbody tr', { hasText: 'FAC-BC-01' });
+  await histRow.waitFor();
+  await histRow.getByRole('button', { name: /Ver|Detalle|FAC-BC-01/i }).first().click();
+  const invDialog = page.getByRole('dialog');
+  await invDialog.getByRole('heading', { name: /Factura de compra FAC-BC-01/ }).waitFor();
+  // 1. Botón individual en la fila de ART-2 abre diálogo SOLO con ART-2
+  await invDialog.getByRole('button', { name: 'Etiqueta de ART-2', exact: true }).click();
+  const singleDlg = page.getByRole('dialog');
+  await singleDlg.getByText('Etiquetas de compra (códigos de barras)', { exact: true }).waitFor();
+  assert.equal(await singleDlg.getByLabel('Copias de ART-2', { exact: true }).inputValue(), '3');
+  assert.equal(await singleDlg.getByLabel('Copias de ART-1', { exact: true }).count(), 0);
+  await singleDlg.getByRole('button', { name: 'Cerrar', exact: true }).click();
+
+  // 2. Botón general "Etiquetas" abre ambos con checkboxes Todos/Ninguno + botón Imprimir solo X por fila
+  await histRow.getByRole('button', { name: /Ver|Detalle|FAC-BC-01/i }).first().click();
+  await invDialog.getByRole('button', { name: 'Etiquetas', exact: true }).click();
+  const batchDlg = page.getByRole('dialog');
+  await batchDlg.getByText('2 de 2 seleccionados', { exact: true }).waitFor();
+  await batchDlg.getByRole('button', { name: 'Ninguno', exact: true }).click();
+  await batchDlg.getByText('0 de 2 seleccionados', { exact: true }).waitFor();
+  assert.equal(await batchDlg.getByRole('button', { name: 'Imprimir etiquetas (0)', exact: true }).isDisabled(), true);
+  await batchDlg.getByLabel('Seleccionar ART-1', { exact: true }).check();
+  await batchDlg.getByText('1 de 2 seleccionados', { exact: true }).waitFor();
+  const beforeSelectedPrint = await page.evaluate(() => window.__printedIframes.length);
+  await batchDlg.getByRole('button', { name: 'Imprimir etiquetas (2)', exact: true }).click();
+  await page.waitForFunction((n) => window.__printedIframes.length > n, beforeSelectedPrint);
+  const selectedHtml = await page.evaluate(() => window.__printedIframes.at(-1));
+  assert.equal((selectedHtml.match(/class="label-cell"/g) || []).length, 2);
+  assert.match(selectedHtml, /Código de barras ART-1/);
+  assert.doesNotMatch(selectedHtml, /Código de barras ART-2/);
+
+  // 3. Botón rápido "Imprimir solo ART-2" imprime solo las 3 copias de ART-2 sin marcar su casilla
+  const beforeSoloPrint = await page.evaluate(() => window.__printedIframes.length);
+  await batchDlg.getByRole('button', { name: 'Imprimir solo ART-2', exact: true }).click();
+  await page.waitForFunction((n) => window.__printedIframes.length > n, beforeSoloPrint);
+  const soloHtml = await page.evaluate(() => window.__printedIframes.at(-1));
+  assert.equal((soloHtml.match(/class="label-cell"/g) || []).length, 3);
+  assert.match(soloHtml, /Código de barras ART-2/);
+  assert.doesNotMatch(soloHtml, /Código de barras ART-1/);
+  await batchDlg.getByRole('button', { name: 'Cerrar', exact: true }).click();
 
   assert.deepEqual(errors, [], `Errores de página: ${errors.join('; ')}`);
 });

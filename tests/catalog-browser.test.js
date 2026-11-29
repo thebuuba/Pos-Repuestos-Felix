@@ -219,13 +219,13 @@ test('E2E Catálogo completo (F2 / Shift+F2): Compras multi-pedido por referenci
   await page.locator('.purchase-lines-table').getByText('Pieza Dillon #5').waitFor();
   await page.locator('.purchase-lines-table').getByText('Pieza Dillon #1').waitFor();
 
-  // 2. Punto de venta: pulsar F2 abre Catálogo completo SIN columna Costo, buscar ZR1 y agregar al carrito
+  // 2. Punto de venta (dueño): pulsar F2 abre Catálogo completo CON columna Costo (oculta para cajeros, probada en owner-ux-v1240), buscar ZR1 y agregar al carrito
   await page.goto(origin + '/ventas');
   await page.getByRole('heading', { name: 'Agregar productos' }).waitFor();
   await page.keyboard.press('F2');
   const saleDlg = page.getByRole('dialog');
   await saleDlg.getByText('Catálogo de artículos').waitFor();
-  assert.equal(await saleDlg.getByRole('button', { name: 'Costo', exact: true }).count(), 0);
+  assert.equal(await saleDlg.getByRole('button', { name: 'Costo', exact: true }).count(), 1);
   await saleDlg.getByLabel('Filtrar artículos del catálogo completo').fill('ZR1');
   await saleDlg.getByText('1 de 16').waitFor();
   await page.keyboard.press('Enter');

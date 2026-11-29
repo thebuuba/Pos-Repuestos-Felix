@@ -198,7 +198,7 @@ function PurchasesHistoryTable({ purchases, suppliers, business, canVoid = false
         onOpenChange={(open) => { if (!open) setSelectedId(null); }}
         canVoid={canVoid}
         onVoid={onVoidPurchase}
-        onPrintBarcodes={onPrintBarcodes ? (p) => { setSelectedId(null); onPrintBarcodes(p); } : undefined}
+        onPrintBarcodes={onPrintBarcodes ? (p, line) => { setSelectedId(null); onPrintBarcodes(p, line); } : undefined}
       />
     </SectionCard>
   );

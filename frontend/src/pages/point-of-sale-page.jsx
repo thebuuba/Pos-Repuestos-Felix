@@ -711,15 +711,15 @@ export function OperationalPointOfSalePage() {
     const onShortcut = (event) => {
       if (event.detail?.action === "recent-sales") {
         const st = shortcutStateRef.current;
-        if (st.locked || st.sending) return;
         event.preventDefault();
+        if (st.locked || st.sending) return;
         setHistoryOpen(true);
         return;
       }
       if (event.detail?.action === "primary-new") {
         const st = shortcutStateRef.current;
-        if (st.locked || st.sending) return;
         event.preventDefault();
+        if (st.locked || st.sending) return;
         st.resetSale();
         if (!isTouchMobile()) {
           window.requestAnimationFrame(() => focusFirstSelector("[data-sale-search]"));

@@ -15,6 +15,39 @@ export function roundSaleTotalCents(totalCents) {
   return rounded === 0n ? 100n : rounded;
 }
 
+// Reconcilia los montos por línea de una devolución parcial/total en centavos BigInt:
+// - Si se devuelve todo lo restante, ajusta exactamente al saldo restante (remainingTotalPool).
+// - En devoluciones parciales, redondea el total a pesos enteros (RD$ 1) para evitar centavos
+//   incobrables en efectivo/CxC y nunca supera remainingTotalPool.
+// - Cualquier recorte se reparte hacia atrás entre todas las líneas (nunca queda exceso).
+export function reconcileReturnAmounts(resolved, remainingTotalPool, returningAllRemaining) {
+  if (!Array.isArray(resolved) || resolved.length === 0) return 0n;
+  const rawSum = resolved.reduce((sum, r) => sum + (r.refundCents ?? 0n), 0n);
+  let targetTotal;
+  if (returningAllRemaining) {
+    targetTotal = remainingTotalPool > 0n ? remainingTotalPool : 0n;
+  } else {
+    targetTotal = roundSaleTotalCents(rawSum);
+    if (targetTotal > remainingTotalPool) {
+      targetTotal = remainingTotalPool >= 100n
+        ? (remainingTotalPool / 100n) * 100n
+        : (remainingTotalPool > 0n ? remainingTotalPool : 0n);
+    }
+  }
+  const delta = targetTotal - rawSum;
+  if (delta > 0n) {
+    resolved[resolved.length - 1].refundCents += delta;
+  } else if (delta < 0n) {
+    let excess = -delta;
+    for (let i = resolved.length - 1; i >= 0 && excess > 0n; i--) {
+      const cut = resolved[i].refundCents >= excess ? excess : resolved[i].refundCents;
+      resolved[i].refundCents -= cut;
+      excess -= cut;
+    }
+  }
+  return resolved.reduce((sum, r) => sum + r.refundCents, 0n);
+}
+
 // discountBps en centésimas de porcentaje (5 % = 500n, 15 % = 1500n).
 // discountAmountCents (opcional) en centavos de peso (RD$ 50.00 = 5000n).
 export function saleDocumentTotals(lines, discountBps = 0n, taxRateUnits = 0n, discountAmountCents = null) {

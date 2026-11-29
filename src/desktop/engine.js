@@ -129,7 +129,12 @@ export class DesktopEngine {
       }
       throw error;
     }
-    this.ledger.transaction(() => this.saveDownload(download, plan));
+    try {
+      this.ledger.transaction(() => this.saveDownload(download, plan));
+    } catch (error) {
+      await this.rebuild().catch(() => {});
+      throw error;
+    }
   }
   saveDownload(download, precomputedPlan = null) {
     const revision = this.ledger.get('databaseId') === download.snapshot.databaseId

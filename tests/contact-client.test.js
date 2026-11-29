@@ -65,10 +65,10 @@ test('provider maps confirmed contacts, formula relationships, documentary dates
   assert.equal(view.customers[1].creditLimit, 0);
   assert.equal(view.customers[1].isCashCustomer, true);
   assert.equal(view.customers[2].balance, -3.25);
-  assert.deepEqual(view.suppliers[0], { id: 7, version: 1, databaseId, name: 'Proveedor', rnc: 'S', phone: '02',
+  assert.deepEqual(view.suppliers.find(s => s.id === 7), { id: 7, version: 1, databaseId, name: 'Proveedor', rnc: 'S', phone: '02',
     email: 's@ej.test', contact: 'Contacto', creditDays: 0, formulaId: 3, balance: 0 });
-  assert.equal(view.suppliers[1].creditDays, null);
-  assert.equal(view.suppliers[1].formulaId, null);
+  assert.equal(view.suppliers.find(s => s.id === 2).creditDays, null);
+  assert.equal(view.suppliers.find(s => s.id === 2).formulaId, null);
   assert.deepEqual(view.formulas[0], { id: 3, version: 1, databaseId, name: 'Tarifa', costFactor: 1.18, margins: { p1: 10, p2: 5, p3: 0 } });
   assert.deepEqual(view.settings, { databaseId, version: 2, business: { name: 'Negocio', rnc: 'RN', phone: 'TEL',
     email: 'e@ej.test', address: 'Calle' }, itbisRate: 18.1234, rounding: 0, defaultPriceLevel: null, printer: null,
@@ -221,7 +221,7 @@ test('the original form object retries its exact packet after a second tab reloa
     return route.fulfill({ json: acknowledged(route, snapshot, 7, packets.length > 2) });
   });
   assert.equal(await page.evaluate(async () => {
-    window.dto = { ...store.suppliers[0], name: 'Original' };
+    window.dto = { ...store.suppliers.find(s => s.id === 7), name: 'Original' };
     try { await store.saveSupplier(dto); } catch (e) { return !!e.uncertain; }
   }), true);
   const other = await open(t, { context: page.context() });

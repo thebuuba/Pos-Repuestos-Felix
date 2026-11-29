@@ -1,4 +1,5 @@
 // Recovered from the approved Polymet reference; see docs/design/polymet-reference.json.
+import { flushSync } from "react-dom";
 import {
   analyzePurchaseDuplicates,
   cleanPurchaseDecimal,
@@ -26,7 +27,7 @@ import { SelectItem } from "../ui/select.jsx";
 import { Input } from "../ui/input.jsx";
 import { cn } from "../../lib/utils.js";
 import { Button } from "../ui/button.jsx";
-import { AlertTriangle, BookOpen, Check, ChevronDown, Merge, Plus, Scale, Search, Sparkles, X } from "lucide-react";
+import { AlertTriangle, Barcode, BookOpen, Check, ChevronDown, Merge, Plus, Scale, Search, Sparkles, X } from "lucide-react";
 import { CircleCheck } from "lucide-react";
 import { toast as ue } from "sonner";
 import { formatMoney, formatNumber, formatUnitMoney } from "../../lib/format.js";
@@ -95,6 +96,7 @@ function PurchaseEntryForm({
   restockOpen = false,
   onRestockOpenChange = null,
   onApplySuggestedMin = null,
+  onPrintLineBarcode = null,
   onSubmit,
 }) {
   const initialMatchedSupplier = initialSupplierId
@@ -745,14 +747,17 @@ function PurchaseEntryForm({
       event.stopPropagation();
       const next = (entryCodeRef.current || "") + event.key;
       entryCodeRef.current = next;
-      st.onCodeChange(next);
-      setProductMenuOpen(true);
-      setProductHighlight(0);
-      setProductSelected(false);
-      input.focus();
-      window.requestAnimationFrame(() => {
-        try { input.setSelectionRange(next.length, next.length); } catch { /* ignore */ }
+      flushSync(() => {
+        st.onCodeChange(next);
+        setProductMenuOpen(true);
+        setProductHighlight(0);
+        setProductSelected(false);
       });
+      input.focus();
+      try {
+        const end = input.value.length;
+        input.setSelectionRange(end, end);
+      } catch { /* ignore */ }
     };
     window.addEventListener("keydown", onTypeToSearch, true);
     return () => window.removeEventListener("keydown", onTypeToSearch, true);
@@ -1796,19 +1801,35 @@ function PurchaseEntryForm({
                         </div>
                       </td>
                       <td className="px-1.5 py-2.5">
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-8 w-8 text-muted-foreground hover:bg-accent hover:text-primary"
-                          onClick={() =>
-                            setLines((prev) =>
-                              prev.filter((x) => x.key !== l.key),
-                            )
-                          }
-                          aria-label="Quitar"
-                        >
-                          <Trash2 />
-                        </Button>
+                        <div className="inline-flex items-center gap-0.5">
+                          {onPrintLineBarcode && l.code?.trim() && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              className="h-8 w-8 text-muted-foreground hover:bg-accent hover:text-foreground"
+                              onClick={() => onPrintLineBarcode(l)}
+                              aria-label={`Etiqueta de ${l.code}`}
+                              title="Imprimir etiqueta individual"
+                            >
+                              <Barcode className="h-4 w-4" />
+                            </Button>
+                          )}
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="h-8 w-8 text-muted-foreground hover:bg-accent hover:text-primary"
+                            onClick={() =>
+                              setLines((prev) =>
+                                prev.filter((x) => x.key !== l.key),
+                              )
+                            }
+                            aria-label="Quitar"
+                          >
+                            <Trash2 />
+                          </Button>
+                        </div>
                       </td>
                     </tr>
                   );

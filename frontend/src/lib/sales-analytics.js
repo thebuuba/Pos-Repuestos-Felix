@@ -7,8 +7,23 @@ const monthLabel = new Intl.DateTimeFormat("es-DO", { timeZone: "UTC", month: "s
 // API money and quantities have at most two fractional places. Totals can exceed
 // the safe integer range even when each individual document fits in a Number.
 const cents = value => {
-  const [whole, fraction = ""] = String(value).split(".");
-  return BigInt(whole + fraction.padEnd(2, "0"));
+  const text = typeof value === "number" ? value.toFixed(2) : String(value ?? 0);
+  const [whole, fraction = ""] = text.split(".");
+  return BigInt(whole + fraction.slice(0, 2).padEnd(2, "0"));
+};
+const netSaleCents = sale => {
+  const total = cents(sale?.total ?? 0);
+  const ret = cents(sale?.returned ?? 0);
+  return total > ret ? total - ret : 0n;
+};
+const netSaleBreakdown = sale => {
+  const origTotal = cents(sale.total);
+  const amount = netSaleCents(sale);
+  const origBase = sale.netBase !== undefined ? cents(sale.netBase) : cents(sale.subtotal) - cents(sale.discount ?? 0);
+  const origItbis = cents(sale.itbis);
+  if (amount === origTotal) return { base: origBase, itbis: origItbis, amount, hasReturns: false };
+  const base = origTotal > 0n && amount > 0n ? (origBase * amount + origTotal / 2n) / origTotal : 0n;
+  return { base, itbis: amount - base, amount, hasReturns: true };
 };
 const money = amount => decimalUnits(amount, 2);
 const lineCostCents = (costUnit, quantity) => {
@@ -32,7 +47,7 @@ export const shiftDay = (day, offset) => {
   return date.toISOString().slice(0, 10);
 };
 export const paymentLabel = sale => methods[sale.method ?? sale.condition] ?? methods.desconocido;
-export const salesTotal = rows => money(rows.reduce((sum, row) => sum + cents(row.total), 0n));
+export const salesTotal = rows => money(rows.reduce((sum, row) => sum + netSaleCents(row), 0n));
 export const sumAmounts = amounts => money(amounts.reduce((sum, amount) => sum + cents(amount), 0n));
 
 export function paymentGroups(rows, byCondition) {
@@ -44,7 +59,7 @@ export function paymentGroups(rows, byCondition) {
     const key = (useCondition ? row.condition : row.method ?? row.condition) ?? "desconocido";
     const group = groups.get(key) ?? { key, label: methods[key] ?? methods.desconocido, cents: 0n, count: 0 };
     group.count++;
-    group.cents += cents(row.total);
+    group.cents += netSaleCents(row);
     groups.set(key, group);
   }
   return [...groups.values()].map(group => ({ ...group, total: money(group.cents) }));
@@ -56,7 +71,7 @@ export function monthlyActivity(sales, today) {
     const day = businessDay(sale.date);
     if (day > today || sale.status === "anulada") continue;
     const month = day.slice(0, 7);
-    totals.set(month, (totals.get(month) ?? 0n) + cents(sale.total));
+    totals.set(month, (totals.get(month) ?? 0n) + netSaleCents(sale));
   }
   const year = Number(today.slice(0, 4));
   const currentIndex = Number(today.slice(5, 7)) - 1;
@@ -127,9 +142,7 @@ export function reportData(sales, products, period, end, operational) {
     .map(type => [type, { type, count: 0, base: 0n, itbis: 0n }]));
   let net = 0n, tax = 0n, cost = 0n, costedNet = 0n, costedSales = 0;
   for (const sale of valid) {
-    const base = sale.netBase !== undefined ? cents(sale.netBase) : cents(sale.subtotal) - cents(sale.discount ?? 0);
-    const itbis = cents(sale.itbis);
-    const amount = cents(sale.total);
+    const { base, itbis, amount, hasReturns } = netSaleBreakdown(sale);
     net += base;
     tax += itbis;
     const day = businessDay(sale.date);
@@ -143,30 +156,47 @@ export function reportData(sales, products, period, end, operational) {
     group.base += base;
     group.itbis += itbis;
     fiscalGroups.set(type, group);
-    const rawLineBases = sale.lines.map(line => cents(line.base ?? line.subtotal));
+    const lineNetQtys = sale.lines.map(line => {
+      const sold = cents(line.quantity);
+      const ret = cents(line.returned ?? 0);
+      return sold > ret ? sold - ret : 0n;
+    });
+    const rawLineBases = sale.lines.map((line, idx) => {
+      const origLineBase = cents(line.base ?? line.subtotal);
+      if (!hasReturns) return origLineBase;
+      const sold = cents(line.quantity);
+      const kept = lineNetQtys[idx];
+      if (sold <= 0n || kept <= 0n) return 0n;
+      return kept === sold ? origLineBase : (origLineBase * kept + sold / 2n) / sold;
+    });
     const rawLinesTotal = rawLineBases.reduce((sum, val) => sum + val, 0n);
-    const hasDiscount = cents(sale.discount ?? 0) > 0n && rawLinesTotal > 0n && rawLinesTotal !== base;
+    const needsAllocation = (cents(sale.discount ?? 0) > 0n || hasReturns) && rawLinesTotal > 0n && rawLinesTotal !== base;
     let allocated = 0n;
     let saleCost = 0n;
     let saleHasAllCosts = sale.lines.length > 0;
     for (let idx = 0; idx < sale.lines.length; idx++) {
       const line = sale.lines[idx];
+      const netQty = lineNetQtys[idx];
+      if (hasReturns && netQty <= 0n) continue;
       const product = catalog.get(line.productId);
       const row = articles.get(line.productId) ?? { id: line.productId, name: line.name, code: line.code, qty: 0n, revenue: 0n, cost: 0n, costCount: 0, lineCount: 0 };
-      row.qty += cents(line.quantity);
+      row.qty += netQty;
       row.lineCount += 1;
-      const revenue = hasDiscount
-        ? (idx === sale.lines.length - 1 ? base - allocated : (base * rawLineBases[idx] + rawLinesTotal / 2n) / rawLinesTotal)
-        : rawLineBases[idx];
+      const isLastActive = !sale.lines.slice(idx + 1).some((_, offset) => !hasReturns || lineNetQtys[idx + 1 + offset] > 0n);
+      const revenue = rawLinesTotal === 0n
+        ? 0n
+        : needsAllocation
+          ? (isLastActive ? base - allocated : (base * rawLineBases[idx] + rawLinesTotal / 2n) / rawLinesTotal)
+          : rawLineBases[idx];
       allocated += revenue;
       row.revenue += revenue;
       if (!operational) {
-        const lineCost = cents(((product?.cost ?? 0) * line.quantity).toFixed(2));
+        const lineCost = cents(((product?.cost ?? 0) * Number(money(netQty))).toFixed(2));
         row.cost += lineCost;
         row.costCount += 1;
         cost += lineCost;
       } else if (line.costUnit !== null && line.costUnit !== undefined && line.costUnit !== "") {
-        const lineCost = lineCostCents(line.costUnit, line.quantity);
+        const lineCost = lineCostCents(line.costUnit, money(netQty));
         row.cost += lineCost;
         row.costCount += 1;
         saleCost += lineCost;
@@ -230,8 +260,11 @@ export function salesCsv(sales) {
     return '"' + text.replaceAll('"', '""') + '"';
   };
   const header = ["Registro", "Fecha", "Cliente", "Tipo", "NCF", "Pago", "Base (RD$)", "ITBIS (RD$)", "Total (RD$)", "Estado"];
-  const rows = sales.map(s => [s.number, businessDay(s.date), s.customerName, s.comprobante, s.ncf, paymentLabel(s),
-    s.netBase !== undefined ? money(cents(s.netBase)) : money(cents(s.subtotal) - cents(s.discount ?? 0)), s.itbis.toFixed(2), s.total.toFixed(2), s.status ?? "Registrada"]);
+  const rows = sales.map(s => {
+    const { base, itbis, amount } = netSaleBreakdown(s);
+    return [s.number, businessDay(s.date), s.customerName, s.comprobante, s.ncf, paymentLabel(s),
+      money(base), money(itbis), money(amount), s.status ?? "Registrada"];
+  });
   return "\uFEFF" + [header, ...rows].map(row => row.map(cell).join(",")).join("\r\n");
 }
 

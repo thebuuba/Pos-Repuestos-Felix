@@ -15,6 +15,7 @@ import { Field, inputClass } from "./form-field.jsx";
 import { formatMoney, formatNumber, formatUnitMoney } from "../../lib/format.js";
 import { cn } from "../../lib/utils.js";
 import { cents, decimalUnits, money, quantityUnits } from "../../../../src/pos/operation-fields.js";
+import { reconcileReturnAmounts } from "../../../../src/domain/sale-pricing.js";
 
 const RETURN_REASONS = [
   "Pieza no le sirvió",
@@ -74,19 +75,7 @@ function computeReturnPreview(sale, qtyByDetailId) {
     const req = reqMap.get(d.id) ?? 0n;
     return already + req === sold;
   });
-  let totalCents = selected.reduce((s, r) => s + r.refundCents, 0n);
-  if (allRemaining) {
-    const diff = remainingPool - totalCents;
-    selected[selected.length - 1].refundCents += diff;
-    if (selected[selected.length - 1].refundCents < 0n) selected[selected.length - 1].refundCents = 0n;
-    totalCents = selected.reduce((s, r) => s + r.refundCents, 0n);
-  } else if (totalCents > remainingPool) {
-    const excess = totalCents - remainingPool;
-    selected[selected.length - 1].refundCents = selected[selected.length - 1].refundCents > excess
-      ? selected[selected.length - 1].refundCents - excess
-      : 0n;
-    totalCents = selected.reduce((s, r) => s + r.refundCents, 0n);
-  }
+  const totalCents = reconcileReturnAmounts(selected, remainingPool, allRemaining);
   return { items: selected, totalCents, hasError: Boolean(error), error };
 }
 

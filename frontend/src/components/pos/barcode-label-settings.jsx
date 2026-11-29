@@ -27,43 +27,79 @@ const SAMPLE_ITEM = {
 
 export function BarcodeLabelSettings({ businessName = "Repuestos Félix" }) {
   const [config, setConfig] = useState(() => readBarcodeLabelSettings());
+  const [dimDraft, setDimDraft] = useState(() => ({
+    widthMm: String(config.widthMm),
+    heightMm: String(config.heightMm),
+    columns: String(config.columns),
+  }));
+
+  const syncDraftFrom = (next) => {
+    setDimDraft({
+      widthMm: String(next.widthMm),
+      heightMm: String(next.heightMm),
+      columns: String(next.columns),
+    });
+  };
 
   const update = (patch) => {
     setConfig((prev) => normalizeBarcodeLabelSettings({ ...prev, ...patch }));
   };
 
+  const handleDimChange = (field, raw) => {
+    setDimDraft((prev) => ({ ...prev, [field]: raw }));
+    const num = Number(raw);
+    if (!Number.isFinite(num) || raw.trim() === "") return;
+    if (field === "widthMm" && num >= 20 && num <= 120) update({ widthMm: num });
+    if (field === "heightMm" && num >= 12 && num <= 100) update({ heightMm: num });
+    if (field === "columns" && num >= 1 && num <= 6) update({ columns: Math.round(num) });
+  };
+
+  const commitDims = () => {
+    const next = normalizeBarcodeLabelSettings({
+      ...config,
+      widthMm: dimDraft.widthMm === "" ? config.widthMm : dimDraft.widthMm,
+      heightMm: dimDraft.heightMm === "" ? config.heightMm : dimDraft.heightMm,
+      columns: dimDraft.columns === "" ? config.columns : dimDraft.columns,
+    });
+    setConfig(next);
+    syncDraftFrom(next);
+    return next;
+  };
+
   const handlePresetChange = (presetId) => {
     const found = BARCODE_LABEL_PRESETS.find((p) => p.id === presetId);
     if (!found) return;
-    if (presetId === "custom") {
-      setConfig((prev) => normalizeBarcodeLabelSettings({ ...prev, preset: "custom" }));
-      return;
-    }
-    setConfig((prev) =>
-      normalizeBarcodeLabelSettings({
-        ...prev,
-        preset: found.id,
-        mode: found.mode,
-        widthMm: found.widthMm,
-        heightMm: found.heightMm,
-        columns: found.columns,
-        gapXMm: found.gapXMm,
-        gapYMm: found.gapYMm,
-        marginTopMm: found.marginTopMm,
-        marginLeftMm: found.marginLeftMm,
-      }),
-    );
+    const next = presetId === "custom"
+      ? normalizeBarcodeLabelSettings({ ...config, preset: "custom" })
+      : normalizeBarcodeLabelSettings({
+          ...config,
+          preset: found.id,
+          mode: found.mode,
+          widthMm: found.widthMm,
+          heightMm: found.heightMm,
+          columns: found.columns,
+          gapXMm: found.gapXMm,
+          gapYMm: found.gapYMm,
+          marginTopMm: found.marginTopMm,
+          marginLeftMm: found.marginLeftMm,
+        });
+    setConfig(next);
+    syncDraftFrom(next);
   };
 
   const handleSave = () => {
-    const saved = writeBarcodeLabelSettings(config);
+    const committed = commitDims();
+    const saved = writeBarcodeLabelSettings(committed);
     setConfig(saved);
+    syncDraftFrom(saved);
     ue.success("Configuración de etiquetas guardada en este equipo");
   };
 
   const handleTestPrint = () => {
-    const saved = writeBarcodeLabelSettings(config);
+    const committed = commitDims();
+    const saved = writeBarcodeLabelSettings(committed);
     setConfig(saved);
+    syncDraftFrom(saved);
     try {
       printBarcodeLabels({
         entries: [SAMPLE_ITEM],
@@ -129,8 +165,9 @@ export function BarcodeLabelSettings({ businessName = "Repuestos Félix" }) {
                     max="120"
                     step="0.5"
                     className={inputClass}
-                    value={config.widthMm}
-                    onChange={(e) => update({ widthMm: e.target.value })}
+                    value={dimDraft.widthMm}
+                    onChange={(e) => handleDimChange("widthMm", e.target.value)}
+                    onBlur={commitDims}
                   />
                 </Field>
                 <Field label="Alto (mm)" htmlFor="barcode-height-mm">
@@ -141,8 +178,9 @@ export function BarcodeLabelSettings({ businessName = "Repuestos Félix" }) {
                     max="100"
                     step="0.5"
                     className={inputClass}
-                    value={config.heightMm}
-                    onChange={(e) => update({ heightMm: e.target.value })}
+                    value={dimDraft.heightMm}
+                    onChange={(e) => handleDimChange("heightMm", e.target.value)}
+                    onBlur={commitDims}
                   />
                 </Field>
                 {config.mode === "sheet" && (
@@ -154,8 +192,9 @@ export function BarcodeLabelSettings({ businessName = "Repuestos Félix" }) {
                       max="6"
                       step="1"
                       className={inputClass}
-                      value={config.columns}
-                      onChange={(e) => update({ columns: e.target.value })}
+                      value={dimDraft.columns}
+                      onChange={(e) => handleDimChange("columns", e.target.value)}
+                      onBlur={commitDims}
                     />
                   </Field>
                 )}

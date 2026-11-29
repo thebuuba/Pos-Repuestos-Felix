@@ -1,5 +1,6 @@
 import { cents, decimalUnits, fail, id, money, quantityUnits, text, wholePesos } from './operation-fields.js';
 import { lockCash, turnTotals } from './cash-operations.js';
+import { reconcileReturnAmounts } from '../domain/sale-pricing.js';
 
 const quantityText = value => decimalUnits(value, 2);
 
@@ -185,20 +186,9 @@ export async function returnSaleItems(client, saleId, body, actor, occurredAt = 
     return already + req === soldQty;
   });
 
-  let refundTotalCents = resolved.reduce((sum, r) => sum + r.refundCents, 0n);
-  if (returningAllRemaining) {
-    const diff = remainingTotalPool - refundTotalCents;
-    resolved[resolved.length - 1].refundCents += diff;
-    if (resolved[resolved.length - 1].refundCents < 0n) resolved[resolved.length - 1].refundCents = 0n;
-    refundTotalCents = resolved.reduce((sum, r) => sum + r.refundCents, 0n);
-  } else if (refundTotalCents > remainingTotalPool) {
-    const excess = refundTotalCents - remainingTotalPool;
-    resolved[resolved.length - 1].refundCents = resolved[resolved.length - 1].refundCents > excess
-      ? resolved[resolved.length - 1].refundCents - excess
-      : 0n;
-    refundTotalCents = resolved.reduce((sum, r) => sum + r.refundCents, 0n);
-  }
+  const refundTotalCents = reconcileReturnAmounts(resolved, remainingTotalPool, returningAllRemaining);
   if (refundTotalCents <= 0n) fail('El monto a devolver debe ser mayor que cero.', 409);
+  if (refundTotalCents > remainingTotalPool) fail('El monto a devolver supera el saldo restante de la factura.', 409);
 
   if (metodo === 'credito') {
     const unpaidBalance = saleTotalCents - paidCents - prevReturnedCreditCents;

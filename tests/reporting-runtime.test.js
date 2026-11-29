@@ -109,7 +109,7 @@ test('real reports export a confirmed sale and versioned settings and formulas s
   const [tax] = await Promise.all([waitSave('configuracion', 'PUT'), save.click()]);
   assert.equal(tax.status(), 200);
   assert.equal((await snapshot()).state.configuracion.itbisPorcentaje, 18.125);
-  assert.equal(await page.getByRole('switch').isDisabled(), true);
+  assert.equal(await page.getByRole('switch', { name: /Permitir vender sin/i }).isDisabled(), true);
   await page.getByRole('tab', { name: 'Fórmulas de precios' }).click();
   await page.getByRole('button', { name: 'Agregar fórmula' }).click();
   const formulaName = page.getByLabel('Nombre de la fórmula').last();

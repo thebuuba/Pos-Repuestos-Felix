@@ -88,6 +88,20 @@ function PurchasesPage() {
       altCodes: product.altCodes ?? [],
     });
   } : null;
+  const productsByCode = useMemo(
+    () => new Map(products.map((p) => [String(p.code || "").toLowerCase(), p])),
+    [products],
+  );
+  const toBarcodeEntry = (line) => {
+    const matched = productsByCode.get(String(line.code || "").toLowerCase());
+    return {
+      code: line.code,
+      name: line.name,
+      reference: line.reference || matched?.reference || "",
+      price: line.pricesExact?.p1 ?? line.prices?.p1 ?? matched?.pricesExact?.p1 ?? matched?.prices?.p1 ?? null,
+      copies: Math.max(1, Math.round(Number(line.quantity) || 1)),
+    };
+  };
   return (
     <div className="space-y-6">
       <PageHeader
@@ -153,16 +167,11 @@ function PurchasesPage() {
         restockOpen={restockOpen}
         onRestockOpenChange={setRestockOpen}
         onApplySuggestedMin={handleApplySuggestedMin}
+        onPrintLineBarcode={(line) => setBarcodeItems([toBarcodeEntry(line)])}
         onSubmit={async (input) => {
           const result = await registerPurchase(input);
           const purchase = runtime ? result.state.compras.find(row => row.id === result.result.id) : result;
-          const labelBatch = (input.lines || []).map((line) => ({
-            code: line.code,
-            name: line.name,
-            reference: line.reference || "",
-            price: line.pricesExact?.p1 ?? line.prices?.p1 ?? null,
-            copies: Math.max(1, Math.round(Number(line.quantity) || 1)),
-          }));
+          const labelBatch = (input.lines || []).map(toBarcodeEntry);
           ue.success(`Compra ${runtime ? purchase.numero : purchase.number} subida al inventario`, {
             description: `${input.lines.length} artículos · ${formatMoney(purchase.total)}`,
             action: labelBatch.length > 0 ? {
@@ -177,14 +186,9 @@ function PurchasesPage() {
         suppliers={suppliers}
         business={settings.business}
         canVoid={Boolean(runtime?.isOwner && voidPurchase)}
-        onPrintBarcodes={(purchase) => {
-          const batch = (purchase.lines || []).map((line) => ({
-            code: line.code,
-            name: line.name,
-            price: line.pricesExact?.p1 ?? line.prices?.p1 ?? null,
-            copies: Math.max(1, Math.round(Number(line.quantity) || 1)),
-          }));
-          setBarcodeItems(batch);
+        onPrintBarcodes={(purchase, singleLine) => {
+          const sourceLines = singleLine ? [singleLine] : (purchase.lines || []);
+          setBarcodeItems(sourceLines.map(toBarcodeEntry));
         }}
         onVoidPurchase={voidPurchase ? async (purchase, reason, retryAction) => {
           if (retryAction) await retryAction();

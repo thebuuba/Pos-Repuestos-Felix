@@ -52,6 +52,10 @@ export function businessMonthIso(now = new Date()) {
 
 export function formatBusinessDateTime(value, fallback = "No registrada") {
   if (!value) return fallback;
+  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const [y, m, d] = value.split("-");
+    return `${d}/${m}/${y}`;
+  }
   const date = value instanceof Date ? value : new Date(value);
   return Number.isFinite(date.getTime()) ? shortDateTimeFormatter.format(date) : fallback;
 }

@@ -426,7 +426,9 @@ export async function writeSyncOperation(pool, envelope, databaseLabel, actor, {
       if (path === '/api/ventas' || ((resource === 'taller' || resource === 'taller/despachar') && Array.isArray(body.items) && body.items.length)) {
         const versions = new Map((await client.query('SELECT id,version FROM productos WHERE id=ANY($1::bigint[]) ORDER BY id FOR UPDATE',
           [body.items.map(line => line.productoId)])).rows.map(row => [Number(row.id), Number(row.version)]));
-        executionBody.items.forEach(line => { if (versions.has(line.productoId)) line.versionProducto = versions.get(line.productoId); });
+        executionBody.items.forEach(line => {
+          if (!line.actualizarPrecioCatalogo && versions.has(line.productoId)) line.versionProducto = versions.get(line.productoId);
+        });
       }
       if (path === '/api/compras') priorProducts = new Set((await client.query('SELECT id FROM productos WHERE codigo=ANY($1::text[])',
         [body.items.map(line => line.codigo)])).rows.map(row => String(row.id)));

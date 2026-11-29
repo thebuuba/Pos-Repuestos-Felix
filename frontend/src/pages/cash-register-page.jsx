@@ -26,7 +26,7 @@ import { History } from "lucide-react";
 import { formatDateTime } from "../lib/accounts.js";
 import { CashCountDialog } from "../components/pos/cash-count-dialog.jsx";
 import { CashMovementDialog } from "../components/pos/cash-movement-dialog.jsx";
-import { isTouchMobile } from "../data/keyboard-shortcuts.js";
+import { isEditableElement, isTouchMobile } from "../data/keyboard-shortcuts.js";
 import { isDesktopHardware, openPhysicalCashDrawer } from "../data/cash-drawer.js";
 import { Inbox } from "lucide-react";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
@@ -96,11 +96,9 @@ function CashRegisterPage() {
   const openingInputRef = useRef(null);
   const updateDenomCount = (denomValue, rawValue) => {
     const clean = rawValue.replace(/[^\d]/g, "").slice(0, 5);
-    setDenomCounts((prev) => {
-      const next = { ...prev, [denomValue]: clean };
-      setOpening(String(sumDenomCounts(next)));
-      return next;
-    });
+    const next = { ...denomCounts, [denomValue]: clean };
+    setDenomCounts(next);
+    setOpening(String(sumDenomCounts(next)));
   };
   const applyDefaultDenoms = () => {
     const next = defaultDenomCounts();
@@ -127,14 +125,16 @@ function CashRegisterPage() {
   const hasPending = Boolean(runtime?.pending && runtime.inFlightOperationId !== runtime.pending.id);
   const unavailable = !!runtime && (runtime.connection !== "connected" || hasPending || (runtime.busy && !sending));
   const disabled = locked || unavailable;
+  const operational = Boolean(runtime);
   useEffect(() => {
-    if (!runtime || cashSession.open || disabled || isTouchMobile()) return undefined;
+    if (!operational || cashSession.open || disabled || isTouchMobile()) return undefined;
     const raf = window.requestAnimationFrame(() => {
+      if (isEditableElement(document.activeElement)) return;
       openingInputRef.current?.focus();
       openingInputRef.current?.select();
     });
     return () => window.cancelAnimationFrame(raf);
-  }, [runtime, cashSession.open, disabled]);
+  }, [operational, cashSession.open, disabled]);
   const openingTrimmed = String(opening).trim();
   const validOpening = /^\d{1,12}$/.test(openingTrimmed) && Number.isSafeInteger(Number(openingTrimmed));
   const openingHasDecimals = openingTrimmed !== "" && !validOpening;

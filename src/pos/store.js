@@ -934,7 +934,11 @@ async function sale(client, body, occurredAt, allowNcf = true, actor = null) {
     const p = products.get(item.productoId);
     if (item.versionProducto !== undefined && id(item.versionProducto) !== number(p.version)) fail('El artículo cambió. Actualiza el carrito para confirmar su precio y existencia.', 409);
     const price = item.customPrice !== null ? item.customPrice : costUnits(p[item.nivelPrecio], 'el precio');
-    return { item, p, price, taxable: p.gravado, ...saleLineAmounts(price, item.quantity, p.gravado ? rate : 0n) };
+    const amounts = saleLineAmounts(price, item.quantity, p.gravado ? rate : 0n);
+    if (item.customPrice !== null && amounts.total <= 0n) {
+      fail('El precio unitario debe generar un importe de al menos RD$ 0.01.');
+    }
+    return { item, p, price, taxable: p.gravado, ...amounts };
   });
   let totals;
   try {
@@ -1120,7 +1124,12 @@ async function restore(client, body, context = {}) {
       UNION ALL SELECT 1 FROM ventas v JOIN (SELECT venta_id,sum(monto) AS pagado FROM abonos_cuentas WHERE venta_id IS NOT NULL GROUP BY venta_id) a ON a.venta_id=v.id WHERE v.condicion<>'Credito' OR v.estado<>'activa' OR a.pagado>v.total
       UNION ALL SELECT 1 FROM compras c JOIN (SELECT compra_id,sum(monto) AS pagado FROM abonos_cuentas WHERE compra_id IS NOT NULL GROUP BY compra_id) a ON a.compra_id=c.id WHERE c.condicion<>'Credito' OR c.estado<>'activa' OR a.pagado>c.total
       UNION ALL SELECT 1 FROM devoluciones_venta d LEFT JOIN devoluciones_venta_items i ON i.devolucion_id=d.id GROUP BY d.id HAVING count(i.id)=0 OR d.total<>sum(i.total)
+      UNION ALL SELECT 1 FROM devoluciones_venta_items i JOIN devoluciones_venta d ON d.id=i.devolucion_id JOIN venta_detalles vd ON vd.id=i.venta_detalle_id WHERE vd.venta_id<>d.venta_id OR i.producto_id<>vd.producto_id
+      UNION ALL SELECT 1 FROM devoluciones_venta_items GROUP BY devolucion_id, venta_detalle_id HAVING count(*)>1
       UNION ALL SELECT 1 FROM devoluciones_venta_items i JOIN venta_detalles vd ON vd.id=i.venta_detalle_id GROUP BY vd.id, vd.cantidad HAVING sum(i.cantidad)>vd.cantidad
+      UNION ALL SELECT 1 FROM devoluciones_venta d JOIN ventas v ON v.id=d.venta_id WHERE d.metodo_reembolso='credito' AND v.condicion<>'Credito'
+      UNION ALL SELECT 1 FROM devoluciones_venta d LEFT JOIN movimientos_caja m ON m.id=d.movimiento_caja_id WHERE d.metodo_reembolso='efectivo' AND (m.id IS NULL OR m.caja_id<>d.caja_id OR m.tipo<>'salida' OR m.monto<>d.total)
+      UNION ALL SELECT 1 FROM devoluciones_venta WHERE movimiento_caja_id IS NOT NULL GROUP BY movimiento_caja_id HAVING count(*)>1
       UNION ALL SELECT 1 FROM ventas v JOIN (SELECT venta_id, sum(total) AS dev FROM devoluciones_venta GROUP BY venta_id) d ON d.venta_id=v.id WHERE v.estado<>'activa' OR d.dev>v.total
       UNION ALL SELECT 1 FROM ventas v WHERE v.condicion='Credito' AND v.estado='activa' AND (
         COALESCE((SELECT sum(a.monto) FROM abonos_cuentas a WHERE a.venta_id=v.id),0)

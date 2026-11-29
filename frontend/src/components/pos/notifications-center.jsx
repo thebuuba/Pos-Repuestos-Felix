@@ -315,10 +315,9 @@ export function NotificationsCenter({ onNavigate }) {
   );
 
   const toggleOpen = () => {
-    setOpen((prev) => {
-      if (!prev) setTick(Date.now());
-      return !prev;
-    });
+    const next = !open;
+    setOpen(next);
+    if (next) setTick(Date.now());
   };
 
   const goTo = (alert, targetPath) => {

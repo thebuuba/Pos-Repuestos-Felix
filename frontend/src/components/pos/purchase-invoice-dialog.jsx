@@ -181,6 +181,7 @@ export function PurchaseInvoiceDialog({
                     <th className="px-2.5 py-2 text-right font-medium">Costo unit.</th>
                     <th className="px-2.5 py-2 text-right font-medium">P/Mayor / Detalle</th>
                     <th className="px-3 py-2 text-right font-medium">Subtotal</th>
+                    {onPrintBarcodes && <th className="w-10 px-2 py-2 text-right font-medium print:hidden" aria-label="Etiqueta" />}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
@@ -203,6 +204,21 @@ export function PurchaseInvoiceDialog({
                       <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-foreground">
                         {formatMoney(line.subtotal)}
                       </td>
+                      {onPrintBarcodes && (
+                        <td className="px-2 py-2.5 text-right print:hidden">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="h-8 w-8 text-muted-foreground hover:bg-accent hover:text-foreground"
+                            onClick={() => onPrintBarcodes(purchase, line)}
+                            aria-label={`Etiqueta de ${line.code}`}
+                            title="Imprimir etiqueta individual"
+                          >
+                            <Barcode className="h-4 w-4" />
+                          </Button>
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>

@@ -76,7 +76,7 @@ test('el POS abre caja, recupera una venta confirmada, registra movimientos y co
     await search.fill('sint-7681 ');
     await search.press('Enter');
     const row = page.getByRole('row').filter({ hasText: 'Artículo sintético 7681' });
-    assert.match(await row.innerText(), /10\.003/);
+    assert.match(await row.getByLabel('Precio unitario de Artículo sintético 7681').inputValue(), /10\.003/);
     assert.match(await row.innerText(), /25\.01/);
     const checkout = page.getByRole('button', { name: /Registrar venta/ });
     await page.getByRole('button', { name: 'Tarjeta', exact: true }).click();

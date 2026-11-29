@@ -33,6 +33,8 @@ function normalizeQueueEntry(raw) {
     reference: raw?.reference ?? raw?.referencia ?? "",
     price: raw?.price ?? raw?.pricesExact?.p1 ?? raw?.prices?.p1 ?? raw?.precio1 ?? null,
     copies: qty,
+    copiesText: String(qty),
+    selected: raw?.selected !== false,
   };
 }
 
@@ -46,6 +48,7 @@ export function BarcodeLabelsDialog({
 }) {
   const [config, setConfig] = useState(() => readBarcodeLabelSettings());
   const [queue, setQueue] = useState([]);
+  const [previewCode, setPreviewCode] = useState("");
   const [search, setSearch] = useState("");
 
   useEffect(() => {
@@ -60,13 +63,17 @@ export function BarcodeLabelsDialog({
       const key = entry.code.toLowerCase();
       if (seen.has(key)) {
         const existing = normalized.find((row) => row.code.toLowerCase() === key);
-        if (existing) existing.copies = Math.min(500, existing.copies + entry.copies);
+        if (existing) {
+          existing.copies = Math.min(500, existing.copies + entry.copies);
+          existing.copiesText = String(existing.copies);
+        }
       } else {
         seen.add(key);
         normalized.push(entry);
       }
     }
     setQueue(normalized);
+    setPreviewCode(normalized[0]?.code ?? "");
   }, [open, initialItems]);
 
   const matches = useMemo(() => {
@@ -90,16 +97,54 @@ export function BarcodeLabelsDialog({
     setQueue((prev) => {
       const idx = prev.findIndex((row) => row.code.toLowerCase() === entry.code.toLowerCase());
       if (idx >= 0) {
-        return prev.map((row, i) => (i === idx ? { ...row, copies: Math.min(500, row.copies + 1) } : row));
+        return prev.map((row, i) => {
+          if (i !== idx) return row;
+          const nextCopies = Math.min(500, row.copies + 1);
+          return { ...row, copies: nextCopies, copiesText: String(nextCopies), selected: true };
+        });
       }
       return [entry, ...prev];
     });
+    setPreviewCode(entry.code);
     setSearch("");
+  };
+
+  const toggleSelected = (code) => {
+    setQueue((prev) =>
+      prev.map((row) => (row.code === code ? { ...row, selected: !row.selected } : row)),
+    );
+    setPreviewCode(code);
+  };
+
+  const setAllSelected = (checked) => {
+    setQueue((prev) => prev.map((row) => ({ ...row, selected: checked })));
   };
 
   const setCopies = (code, nextCopies) => {
     const num = Math.max(1, Math.min(500, Math.floor(Number(nextCopies) || 1)));
-    setQueue((prev) => prev.map((row) => (row.code === code ? { ...row, copies: num } : row)));
+    setQueue((prev) => prev.map((row) => (row.code === code ? { ...row, copies: num, copiesText: String(num) } : row)));
+  };
+
+  const handleCopiesInput = (code, raw) => {
+    const clean = String(raw).replace(/[^\d]/g, "").slice(0, 3);
+    setQueue((prev) =>
+      prev.map((row) => {
+        if (row.code !== code) return row;
+        if (clean === "") return { ...row, copiesText: "" };
+        const parsed = Math.max(1, Math.min(500, Number(clean)));
+        return { ...row, copies: parsed, copiesText: clean };
+      }),
+    );
+  };
+
+  const commitCopiesInput = (code) => {
+    setQueue((prev) =>
+      prev.map((row) => {
+        if (row.code !== code) return row;
+        const parsed = Math.max(1, Math.min(500, Math.floor(Number(row.copiesText) || row.copies || 1)));
+        return { ...row, copies: parsed, copiesText: String(parsed) };
+      }),
+    );
   };
 
   const removeEntry = (code) => {
@@ -126,31 +171,49 @@ export function BarcodeLabelsDialog({
     setConfig(writeBarcodeLabelSettings(next));
   };
 
-  const totalLabels = useMemo(
-    () => queue.reduce((sum, item) => sum + (Number(item.copies) || 0), 0),
+  const selectedEntries = useMemo(
+    () => queue.filter((item) => item.selected),
     [queue],
   );
 
-  const previewItem = queue[0] ?? null;
+  const totalLabels = useMemo(
+    () => selectedEntries.reduce((sum, item) => sum + (Number(item.copies) || 0), 0),
+    [selectedEntries],
+  );
+
+  const previewItem = useMemo(
+    () => queue.find((item) => item.code === previewCode) ?? selectedEntries[0] ?? queue[0] ?? null,
+    [queue, previewCode, selectedEntries],
+  );
   const previewSvg = useMemo(
     () => (previewItem ? renderCode128Svg(previewItem.code, { height: 44, quietZone: 10, className: "barcode-preview-svg" }) : ""),
     [previewItem],
   );
 
-  const handlePrint = () => {
-    if (!queue.length || totalLabels <= 0) {
-      ue.warning("Agrega al menos un artículo para imprimir etiquetas.");
+  const printEntries = (entriesToPrint) => {
+    const normalized = entriesToPrint
+      .map((entry) => ({
+        ...entry,
+        copies: Math.max(1, Math.min(500, Math.floor(Number(entry.copiesText) || entry.copies || 1))),
+      }))
+      .filter((entry) => entry.copies > 0);
+    if (!normalized.length) {
+      ue.warning("Selecciona al menos un artículo para imprimir etiquetas.");
       return;
     }
     try {
       printBarcodeLabels({
-        entries: queue,
+        entries: normalized,
         config,
         businessName,
       });
     } catch (err) {
       ue.error(err?.message || "No se pudo abrir la impresión de etiquetas.");
     }
+  };
+
+  const handlePrint = () => {
+    printEntries(selectedEntries);
   };
 
   return (
@@ -273,17 +336,63 @@ export function BarcodeLabelsDialog({
             </div>
           ) : (
             <div className="overflow-hidden rounded-xl border border-border">
+              {queue.length > 1 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/40 px-3.5 py-2 text-xs">
+                  <span className="font-medium text-muted-foreground tabular-nums">
+                    {`${selectedEntries.length} de ${queue.length} seleccionados`}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 rounded-lg px-2 text-xs"
+                      onClick={() => setAllSelected(true)}
+                      disabled={selectedEntries.length === queue.length}
+                    >
+                      {"Todos"}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 rounded-lg px-2 text-xs"
+                      onClick={() => setAllSelected(false)}
+                      disabled={selectedEntries.length === 0}
+                    >
+                      {"Ninguno"}
+                    </Button>
+                  </div>
+                </div>
+              )}
               <ul className="divide-y divide-border">
                 {queue.map((entry) => (
-                  <li key={entry.code} className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium text-foreground">{entry.name}</p>
-                      <p className="font-mono text-xs text-muted-foreground">
-                        {entry.code}
-                        {entry.reference ? ` · Ref. ${entry.reference}` : ""}
-                      </p>
+                  <li
+                    key={entry.code}
+                    className={`flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 transition-opacity ${entry.selected ? "" : "opacity-60"}`}
+                  >
+                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                      <input
+                        type="checkbox"
+                        checked={entry.selected}
+                        onChange={() => toggleSelected(entry.code)}
+                        aria-label={`Seleccionar ${entry.code}`}
+                        className="h-4 w-4 shrink-0 cursor-pointer rounded border-border"
+                        style={{ accentColor: "hsl(var(--primary))" }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setPreviewCode(entry.code)}
+                        className="min-w-0 flex-1 text-left"
+                      >
+                        <p className="truncate text-sm font-medium text-foreground">{entry.name}</p>
+                        <p className="font-mono text-xs text-muted-foreground">
+                          {entry.code}
+                          {entry.reference ? ` · Ref. ${entry.reference}` : ""}
+                        </p>
+                      </button>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5">
                       <div className="flex h-9 items-center overflow-hidden rounded-lg border border-border bg-card">
                         <button
                           type="button"
@@ -298,8 +407,9 @@ export function BarcodeLabelsDialog({
                           min="1"
                           max="500"
                           aria-label={`Copias de ${entry.code}`}
-                          value={entry.copies}
-                          onChange={(e) => setCopies(entry.code, e.target.value)}
+                          value={entry.copiesText ?? String(entry.copies)}
+                          onChange={(e) => handleCopiesInput(entry.code, e.target.value)}
+                          onBlur={() => commitCopiesInput(entry.code)}
                           className="h-full w-12 bg-transparent text-center text-sm font-semibold tabular-nums outline-none"
                         />
                         <button
@@ -311,6 +421,17 @@ export function BarcodeLabelsDialog({
                           <Plus className="h-3.5 w-3.5" />
                         </button>
                       </div>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8 text-muted-foreground hover:bg-accent hover:text-foreground"
+                        onClick={() => printEntries([entry])}
+                        aria-label={`Imprimir solo ${entry.code}`}
+                        title="Imprimir solo este artículo"
+                      >
+                        <Printer className="h-4 w-4" />
+                      </Button>
                       <Button
                         type="button"
                         variant="ghost"
@@ -345,7 +466,7 @@ export function BarcodeLabelsDialog({
             <Button
               type="button"
               className="h-10 rounded-xl"
-              disabled={!queue.length || totalLabels <= 0}
+              disabled={!selectedEntries.length || totalLabels <= 0}
               onClick={handlePrint}
             >
               <Printer className="h-4 w-4" />

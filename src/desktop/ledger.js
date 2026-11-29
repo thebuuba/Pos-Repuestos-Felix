@@ -180,9 +180,12 @@ export class DesktopLedger {
       const previous = new Map(this.database.prepare(`SELECT * FROM local_${table}`).all().map(row => [String(row.id), row]));
       const upsert = this.database.prepare(`INSERT INTO local_${table}(${columns}) VALUES(${columns.map(() => '?')})
         ON CONFLICT(id) DO UPDATE SET ${columns.filter(column => column !== 'id').map(column => `${column}=excluded.${column}`)}`);
-      for (const row of backup.tables[table]) {
+      for (const row of backup.tables[table] || []) {
         const old = previous.get(String(row.id));
-        const values = columns.map(column => column === 'id' || column.endsWith('_id') && row[column] !== null ? String(row[column]) : encoded(row[column]));
+        const values = columns.map(column => {
+          const raw = row[column] === undefined ? (columnDefaults[table]?.[column] ?? null) : row[column];
+          return column === 'id' || column.endsWith('_id') && raw !== null ? String(raw) : encoded(raw);
+        });
         if (!old || columns.some((column, index) => old[column] !== values[index])) upsert.run(...values);
         previous.delete(String(row.id));
       }

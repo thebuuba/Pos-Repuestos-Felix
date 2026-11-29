@@ -65,7 +65,7 @@ function presentationDocsAndCash(state, databaseId) {
     number: formatSaleNumber(s.id), date: s.fechaISO, createdAt: s.creadoEn ?? null, dueDate: s.vencimiento ?? null,
     ncf: s.ncf, comprobante: s.tipoComprobante, condition: s.condicion === 'Credito' ? 'credito' : 'contado',
     method: s.metodoPago, paymentMethod: s.metodoPago, cashSessionId: s.cajaId,
-    status: s.estado === 'anulada' ? 'anulada' : s.condicion === 'Credito' ? ((s.pagado ?? 0) + (s.devueltoCredito ?? 0) >= s.total ? 'pagada' : 'pendiente') : 'pagada',
+    status: s.estado === 'anulada' ? 'anulada' : s.condicion === 'Credito' ? (Math.round(((s.pagado ?? 0) + (s.devueltoCredito ?? 0)) * 100) >= Math.round((s.total ?? 0) * 100) ? 'pagada' : 'pendiente') : 'pagada',
     voidedAt: s.anuladaEn ?? null, voidedBy: s.anuladaPor ?? null, voidReason: s.motivoAnulacion ?? null,
     discountPercent: s.descuentoPorcentaje ?? 0, discount: s.descuento ?? 0,
     subtotal: s.base, netBase: s.base, itbis: s.itbis, total: s.total, paid: s.pagado ?? 0,

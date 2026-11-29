@@ -216,9 +216,9 @@ label {
 @media (min-width: 1024px) {
   .pos-sale .sale-cart table { table-layout: fixed; width: 100%; }
   .pos-sale .sale-cart th:nth-child(2) { width: 120px; }
-  .pos-sale .sale-cart th:nth-child(3) { width: 112px; }
-  .pos-sale .sale-cart th:nth-child(4) { width: 102px; }
-  .pos-sale .sale-cart th:nth-child(5) { width: 122px; }
+  .pos-sale .sale-cart th:nth-child(3) { width: 130px; }
+  .pos-sale .sale-cart th:nth-child(4) { width: 96px; }
+  .pos-sale .sale-cart th:nth-child(5) { width: 116px; }
   .pos-sale .sale-cart th:nth-child(6) { width: 44px; }
 }
 .pos-sale .sale-cart tbody tr:nth-child(odd) { background-color: hsl(var(--card)); }
@@ -2213,11 +2213,11 @@ label {
   align-items: flex-end;
   gap: 3px;
   width: 100%;
-  max-width: 112px;
+  max-width: 126px;
 }
 .sale-cart-price-input {
   width: 100%;
-  max-width: 112px;
+  max-width: 126px;
   min-width: 0;
   height: 30px;
   padding: 0 7px;
@@ -2230,6 +2230,15 @@ label {
   color: hsl(var(--foreground));
   outline: none;
   transition: border-color 140ms ease, background-color 140ms ease;
+}
+@media (max-width: 1023px) {
+  .sale-cart-price-wrap,
+  .sale-cart-price-input {
+    max-width: 168px;
+  }
+  .sale-cart-price-input {
+    height: 44px;
+  }
 }
 .sale-cart-price-input:hover {
   border-color: hsl(var(--border));
