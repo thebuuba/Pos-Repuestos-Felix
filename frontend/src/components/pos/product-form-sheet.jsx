@@ -16,7 +16,7 @@ import { SelectContent } from "../ui/select.jsx";
 import { SelectItem } from "../ui/select.jsx";
 import { Button } from "../ui/button.jsx";
 import { Sparkles } from "lucide-react";
-import { formatMoney } from "../../lib/format.js";
+import { formatMoney, formatNumber } from "../../lib/format.js";
 import { Switch } from "../ui/switch.jsx";
 import { SheetFooter } from "../ui/sheet.jsx";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
@@ -93,6 +93,7 @@ function ProductFormSheet({
   draft,
   formulas,
   rounding,
+  restockInsight = null,
   onSave,
 }) {
   const product = draft?.product;
@@ -495,7 +496,7 @@ function ProductFormSheet({
             <Field
               label="Mínimo"
               htmlFor={fieldId("minStock")}
-              hint="Avisa al bajar"
+              hint="Por producto · 0 sin fijo"
               error={submitted ? errors.minStock : undefined}
             >
               <Input
@@ -519,6 +520,36 @@ function ProductFormSheet({
               />
             </Field>
           </div>
+          {restockInsight && restockInsight.suggestedMin !== null && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-3.5 py-2.5 text-xs">
+              <div className="min-w-0">
+                <p className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                  <Sparkles className="h-3.5 w-3.5 shrink-0 text-primary" />
+                  <span>
+                    {`Mínimo inteligente sugerido: ${formatNumber(restockInsight.suggestedMin)} uds.`}
+                  </span>
+                </p>
+                <p className="text-muted-foreground">
+                  {`Basado en ${formatNumber(restockInsight.sold30)} uds. vendidas en los últimos 30 días (cobertura 7 días).`}
+                </p>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={locked || Number(form.minStock) === restockInsight.suggestedMin}
+                onClick={() => {
+                  set("minStock", String(restockInsight.suggestedMin));
+                  set("notifyMinStock", true);
+                }}
+                className="h-8 rounded-lg text-xs"
+              >
+                {Number(form.minStock) === restockInsight.suggestedMin
+                  ? "Aplicado"
+                  : `Usar ${formatNumber(restockInsight.suggestedMin)}`}
+              </Button>
+            </div>
+          )}
           {product && stockDelta !== 0 && (
             <div className="space-y-2.5 rounded-xl border border-border bg-card p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">

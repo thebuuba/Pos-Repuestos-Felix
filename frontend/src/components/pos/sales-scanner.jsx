@@ -34,7 +34,7 @@ export function SalesScanner() {
     const onKey = event => {
       const current = latest.current;
       if (!event.repeat) cancelSpace();
-      if (!current.enabled || event.defaultPrevented || document.hidden || !document.hasFocus() ||
+      if (!current.enabled || current.pathname === '/compras' || event.defaultPrevented || document.hidden || !document.hasFocus() ||
           blockedTarget(event.target) || blockedTarget(document.activeElement)) {
         reset(); return;
       }

@@ -1,6 +1,10 @@
 // Recovered from the approved Polymet reference; see docs/design/polymet-reference.json.
 import {
+  analyzePurchaseDuplicates,
   cleanPurchaseDecimal,
+  computePaperInvoiceComparison,
+  evaluatePurchaseDivision,
+  evaluatePurchaseQuantity,
   purchaseCostFromList,
   purchaseDecimal,
   purchaseLineAmounts,
@@ -8,6 +12,8 @@ import {
   purchasePrices,
   purchaseSuggestedPrices,
   purchaseTotals,
+  resolvePurchaseMoneyInput,
+  resolvePurchaseQuantityInput,
 } from "../../data/operational-purchases.js";
 import { costUnits, decimalUnits, quantityUnits } from "../../../../src/pos/operation-fields.js";
 import { Field } from "./form-field.jsx";
@@ -20,8 +26,9 @@ import { SelectItem } from "../ui/select.jsx";
 import { Input } from "../ui/input.jsx";
 import { cn } from "../../lib/utils.js";
 import { Button } from "../ui/button.jsx";
-import { BookOpen, Check, ChevronDown, Plus, Search, X } from "lucide-react";
+import { AlertTriangle, BookOpen, Check, ChevronDown, Merge, Plus, Scale, Search, Sparkles, X } from "lucide-react";
 import { CircleCheck } from "lucide-react";
+import { toast as ue } from "sonner";
 import { formatMoney, formatNumber, formatUnitMoney } from "../../lib/format.js";
 import { CATEGORIES } from "../../data/catalog-options.js";
 import { EmptyState } from "./section-card.jsx";
@@ -34,7 +41,8 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { businessTodayIso } from "../../lib/dates.js";
 import { countMatchingProducts, searchTopProducts } from "../../data/product-search.js";
 import { CatalogBrowserDialog } from "./catalog-browser-dialog.jsx";
-import { hasOpenModal, isPlainAlt, isPrimaryMod, isTouchMobile } from "../../data/keyboard-shortcuts.js";
+import { RestockRecommendationsDialog } from "./restock-recommendations-dialog.jsx";
+import { hasOpenModal, isEditableElement, isPlainAlt, isPrimaryMod, isTouchMobile } from "../../data/keyboard-shortcuts.js";
 const PURCHASE_PRICE_COLUMNS = [
   { key: "p2", label: "P/Mayor" },
   { key: "p1", label: "Detalle" },
@@ -69,6 +77,12 @@ function defaultDueDate(days, baseIso = businessTodayIso()) {
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
 }
+function normalizeFilterText(value) {
+  return String(value || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
 function PurchaseEntryForm({
   suppliers,
   formulas,
@@ -77,6 +91,10 @@ function PurchaseEntryForm({
   runtime,
   initialSupplierId = "",
   initialSearch = "",
+  restockInsights = null,
+  restockOpen = false,
+  onRestockOpenChange = null,
+  onApplySuggestedMin = null,
   onSubmit,
 }) {
   const initialMatchedSupplier = initialSupplierId
@@ -90,8 +108,17 @@ function PurchaseEntryForm({
   const [dueDateManual, setDueDateManual] = useState(false);
   const appliedInitialSupplierRef = useRef(initialMatchedSupplier ? String(initialSupplierId) : "");
   const [entry, setEntry] = useState(EMPTY_ENTRY);
+  const entryCodeRef = useRef(entry.code);
+  entryCodeRef.current = entry.code;
   const [lines, setLines] = useState([]);
   const [tried, setTried] = useState(false);
+  const [listFilter, setListFilter] = useState("");
+  const [onlyDuplicates, setOnlyDuplicates] = useState(false);
+  const [activeRowKey, setActiveRowKey] = useState(null);
+  const [paperTotal, setPaperTotal] = useState("");
+  const [localRestockOpen, setLocalRestockOpen] = useState(false);
+  const isRestockDialogOpen = onRestockOpenChange ? restockOpen : localRestockOpen;
+  const setRestockDialogOpen = onRestockOpenChange || setLocalRestockOpen;
   const codeRef = useRef(null);
   const qtyRef = useRef(null);
   const listPriceRef = useRef(null);
@@ -99,6 +126,7 @@ function PurchaseEntryForm({
   const nameRef = useRef(null);
   const tableRef = useRef(null);
   const submitRef = useRef(null);
+  const typeSearchRef = useRef(null);
   const supplierBoxRef = useRef(null);
   const supplierSearchRef = useRef(null);
   const [supplierOpen, setSupplierOpen] = useState(false);
@@ -356,25 +384,32 @@ function PurchaseEntryForm({
       codeRef.current?.select();
       return;
     }
+    setActiveRowKey(lineKey);
     const target = tableRef.current?.querySelector(
       `input[data-row-key="${lineKey}"][data-row-field="${field}"]`,
     );
     if (target) {
       target.focus();
       target.select();
+      target.closest("tr")?.scrollIntoView({ block: "nearest" });
     }
   };
   const searchingMatches = productMenuOpen && productResults.length > 0;
   const showNewDescription = Boolean(entry.code.trim() && !match && !altCodeOwner && !searchingMatches);
+  const entryQtyEval = useMemo(() => evaluatePurchaseQuantity(entry.quantity), [entry.quantity]);
+  const entryListEval = useMemo(() => evaluatePurchaseDivision(entry.listPrice), [entry.listPrice]);
+  const entryCostEval = useMemo(() => evaluatePurchaseDivision(entry.cost), [entry.cost]);
   const evaluate = (line, catalogPrices) => {
     let prices = {}, amounts = {}, suggested = null;
     try {
       if (line.listPrice !== undefined && String(line.listPrice).trim() !== "") {
-        costUnits(purchaseDecimal(line.listPrice), "el precio de lista");
+        costUnits(resolvePurchaseMoneyInput(line.listPrice), "el precio de lista");
       }
-      prices = { ...purchasePrices(line.cost, formula, rounding, catalogPrices), ...line.overrides };
-      amounts = purchaseLineAmounts(line.cost, line.quantity);
-      suggested = purchaseSuggestedPrices(line.cost, formula, rounding);
+      const resolvedCost = resolvePurchaseMoneyInput(line.cost);
+      const resolvedQty = resolvePurchaseQuantityInput(line.quantity);
+      prices = { ...purchasePrices(resolvedCost, formula, rounding, catalogPrices), ...line.overrides };
+      amounts = purchaseLineAmounts(resolvedCost, resolvedQty);
+      suggested = purchaseSuggestedPrices(resolvedCost, formula, rounding);
       if (line.overrides) {
         for (const { key, label } of PURCHASE_PRICE_COLUMNS) {
           if (prices[key] === undefined || prices[key] === "") throw new Error(`Completa el precio ${label}.`);
@@ -392,7 +427,7 @@ function PurchaseEntryForm({
   const entryResult = entry.cost === "" ? {} : evaluate(entry, match?.pricesExact ?? match?.prices);
   const entryError = altCodeOwner
     ? `Este código es alternativo de «${altCodeOwner.name}» (${altCodeOwner.code}). Usa el código principal.`
-    : !runtime && entryResult.prices && Number(entry.cost) === 0
+    : !runtime && entryResult.prices && Number(evaluatePurchaseDivision(entry.cost).exactValue || entry.cost) === 0
       ? "Indica un costo unitario mayor que cero." : entryResult.error;
   const entrySuggested = !entryError ? entryResult.suggested : null;
   const canAddLine = !locked && !entryChanged && !altCodeOwner && !entryError && entryResult.units && entry.code.trim() && entry.name.trim() && lines.length < 1000;
@@ -415,6 +450,95 @@ function PurchaseEntryForm({
     });
     return { pricedLines: evaluated, ...purchaseTotals(evaluated) };
   }, [lines, formula, rounding, productsByCode, runtime]);
+  const duplicateInfo = useMemo(() => analyzePurchaseDuplicates(lines), [lines]);
+  const entryDuplicateMatch = useMemo(() => {
+    const cleanCode = entry.code.trim().toLowerCase();
+    if (!cleanCode && !match) return null;
+    const key = match ? `id:${match.id}` : `code:${cleanCode}`;
+    return duplicateInfo.byProductKey.get(key) ?? null;
+  }, [entry.code, match, duplicateInfo]);
+  const visibleLines = useMemo(() => {
+    const q = normalizeFilterText(listFilter.trim());
+    return pricedLines.filter((l) => {
+      if (onlyDuplicates && !duplicateInfo.byLineKey.has(l.key)) return false;
+      if (!q) return true;
+      return (
+        normalizeFilterText(l.code).includes(q) ||
+        normalizeFilterText(l.reference).includes(q) ||
+        normalizeFilterText(l.name).includes(q)
+      );
+    });
+  }, [pricedLines, listFilter, onlyDuplicates, duplicateInfo]);
+  useEffect(() => {
+    if (onlyDuplicates && duplicateInfo.groups.length === 0) {
+      setOnlyDuplicates(false);
+    }
+  }, [onlyDuplicates, duplicateInfo.groups.length]);
+  const paperComparison = useMemo(
+    () => computePaperInvoiceComparison(pricedLines, total, paperTotal),
+    [pricedLines, total, paperTotal],
+  );
+  const moveRowFocus = (currentKey, direction, field = null) => {
+    const idx = visibleLines.findIndex((row) => row.key === currentKey);
+    if (idx < 0) return;
+    const nextIdx = Math.max(0, Math.min(visibleLines.length - 1, idx + direction));
+    const nextRow = visibleLines[nextIdx];
+    if (!nextRow) return;
+    setActiveRowKey(nextRow.key);
+    if (field) {
+      const target = tableRef.current?.querySelector(
+        `input[data-row-key="${nextRow.key}"][data-row-field="${field}"]`,
+      );
+      if (target) {
+        target.focus();
+        target.select();
+        target.closest("tr")?.scrollIntoView({ block: "nearest" });
+        return;
+      }
+    }
+    const rowEl = tableRef.current?.querySelector(`tr[data-row-key="${nextRow.key}"]`);
+    if (rowEl instanceof HTMLElement) {
+      rowEl.focus();
+      rowEl.scrollIntoView({ block: "nearest" });
+    }
+  };
+  const mergeDuplicateGroup = (group) => {
+    if (!group || group.keys.length < 2 || !group.allSameCost || locked) return;
+    const keySet = new Set(group.keys);
+    const keepKey = group.keys[0];
+    setLines((prev) => {
+      let sumQtyUnits = 0n;
+      for (const l of prev) {
+        if (!keySet.has(l.key)) continue;
+        try {
+          sumQtyUnits += quantityUnits(resolvePurchaseQuantityInput(l.quantity), "la cantidad", 0.01);
+        } catch {
+          return prev;
+        }
+      }
+      const sumText = decimalUnits(sumQtyUnits, 2).replace(/\.00$/, "").replace(/(\.\d)0$/, "$1");
+      return prev
+        .filter((l) => !keySet.has(l.key) || l.key === keepKey)
+        .map((l) => (l.key === keepKey ? { ...l, quantity: sumText } : l));
+    });
+    setActiveRowKey(keepKey);
+    ue.success("Artículos duplicados combinados", {
+      description: `${group.name} · ${formatNumber(group.totalQuantity)} uds. en 1 línea`,
+    });
+  };
+  const applyPaperAdjustment = () => {
+    const adj = paperComparison?.adjustment;
+    if (!adj || locked) return;
+    updateLine(adj.lineKey, {
+      cost: adj.newCostExact,
+      costManual: true,
+      listPriceAuto: false,
+    });
+    setActiveRowKey(adj.lineKey);
+    ue.success("Diferencia ajustada al centavo", {
+      description: `${adj.lineName}: costo ${formatUnitMoney(adj.oldCost)} → ${formatUnitMoney(adj.newCostExact)}`,
+    });
+  };
   const invalidInvoiceDate = !/^\d{4}-\d{2}-\d{2}$/.test(invoiceDate);
   const invalidDueDate = condition === "credito" && Boolean(dueDate && invoiceDate && dueDate < invoiceDate);
   const hasInvalidLine = !!totalError || invalidInvoiceDate || invalidDueDate || pricedLines.some(line => line.error || line.changed);
@@ -452,6 +576,32 @@ function PurchaseEntryForm({
       }
     });
   };
+  const commitEntryListPrice = () => {
+    setEntry((e) => {
+      const parsed = evaluatePurchaseDivision(e.listPrice);
+      if (!parsed.isExpression || parsed.error) return e;
+      try {
+        const computed = purchaseCostFromList(parsed.exactValue, formula);
+        return { ...e, listPrice: parsed.value, listPriceAuto: false, cost: computed, costManual: false };
+      } catch {
+        return { ...e, listPrice: parsed.value, listPriceAuto: false };
+      }
+    });
+  };
+  const commitEntryCost = () => {
+    setEntry((e) => {
+      const parsed = evaluatePurchaseDivision(e.cost);
+      if (!parsed.isExpression || parsed.error) return e;
+      return { ...e, cost: parsed.value, costManual: true, listPriceAuto: false };
+    });
+  };
+  const commitEntryQuantity = () => {
+    setEntry((e) => {
+      const parsed = evaluatePurchaseQuantity(e.quantity);
+      if (!parsed.isExpression || parsed.error) return e;
+      return { ...e, quantity: parsed.value };
+    });
+  };
   const onLineListPriceChange = (lineKey, raw) => {
     const trimmed = raw.trim();
     if (!trimmed) {
@@ -465,19 +615,52 @@ function PurchaseEntryForm({
       updateLine(lineKey, { listPrice: raw, listPriceAuto: false, costManual: false });
     }
   };
+  const commitLineExpression = (lineKey, field, raw) => {
+    if (field === "qty") {
+      const parsed = evaluatePurchaseQuantity(raw);
+      if (parsed.isExpression && !parsed.error) updateLine(lineKey, { quantity: parsed.value });
+    } else if (field === "list") {
+      const parsed = evaluatePurchaseDivision(raw);
+      if (parsed.isExpression && !parsed.error) {
+        try {
+          const computed = purchaseCostFromList(parsed.exactValue, formula);
+          updateLine(lineKey, { listPrice: parsed.value, listPriceAuto: false, cost: computed, costManual: false });
+        } catch {
+          updateLine(lineKey, { listPrice: parsed.value, listPriceAuto: false });
+        }
+      }
+    } else if (field === "cost") {
+      const parsed = evaluatePurchaseDivision(raw);
+      if (parsed.isExpression && !parsed.error) {
+        updateLine(lineKey, { cost: parsed.value, costManual: true, listPriceAuto: false });
+      }
+    }
+  };
   const addLine = () => {
     if (!canAddLine) return;
+    const resolvedQty = resolvePurchaseQuantityInput(entry.quantity);
+    const resolvedCost = cleanPurchaseDecimal(resolvePurchaseMoneyInput(entry.cost));
+    const resolvedList = entry.listPrice.trim() ? cleanPurchaseDecimal(resolvePurchaseMoneyInput(entry.listPrice)) : "";
+    const newKey = crypto.randomUUID();
+    const existingDup = entryDuplicateMatch;
     // Each receipt line keeps its own unit cost and rounded subtotal.
     setLines(prev => [...prev, {
-      key: crypto.randomUUID(), ...catalogFields(match), code: runtime ? entry.code : entry.code.trim().toUpperCase(),
+      key: newKey, ...catalogFields(match), code: runtime ? entry.code : entry.code.trim().toUpperCase(),
       reference: entry.reference.trim(),
-      name: entry.name.trim(), category: entry.category, quantity: purchaseDecimal(entry.quantity),
-      listPrice: entry.listPrice.trim() ? purchaseDecimal(entry.listPrice) : "",
+      name: entry.name.trim(), category: entry.category, quantity: resolvedQty,
+      listPrice: resolvedList,
       listPriceAuto: entry.listPriceAuto,
-      cost: purchaseDecimal(entry.cost),
+      cost: resolvedCost,
       costManual: entry.costManual,
       overrides: {},
     }]);
+    setActiveRowKey(newKey);
+    if (existingDup) {
+      const totalAfter = Math.round((existingDup.totalQuantity + (Number(resolvedQty) || 0)) * 100) / 100;
+      ue.warning(`Artículo repetido (×${existingDup.count + 1})`, {
+        description: `${entry.name.trim()} ya estaba en la compra · acumulado: ${formatNumber(totalAfter)} uds.`,
+      });
+    }
     setEntry(EMPTY_ENTRY);
     codeRef.current?.focus();
   };
@@ -499,14 +682,18 @@ function PurchaseEntryForm({
     const input = retryInput ?? {
       databaseId, supplierId: supplier.id, supplierInvoice: invoice.trim(), date: invoiceDate, formulaId: formula?.id, condition,
       dueDate: condition === "credito" ? dueDate || null : null,
-      lines: pricedLines.map(l => ({
-        productId: l.productId, productVersion: l.productVersion, code: l.code, reference: l.reference ?? "", name: l.name, category: l.category,
-        quantity: runtime ? l.quantity : Number(l.quantity),
-        cost: runtime ? l.cost : Number(l.cost),
-        prices: runtime
-          ? { p1: l.prices.p1, p2: l.prices.p2, p3: l.prices.p2 }
-          : { p1: Number(l.prices.p1), p2: Number(l.prices.p2), p3: Number(l.prices.p2) },
-      })),
+      lines: pricedLines.map(l => {
+        const cleanQty = resolvePurchaseQuantityInput(l.quantity);
+        const cleanCost = resolvePurchaseMoneyInput(l.cost);
+        return {
+          productId: l.productId, productVersion: l.productVersion, code: l.code, reference: l.reference ?? "", name: l.name, category: l.category,
+          quantity: runtime ? cleanQty : Number(cleanQty),
+          cost: runtime ? cleanCost : Number(cleanCost),
+          prices: runtime
+            ? { p1: l.prices.p1, p2: l.prices.p2, p3: l.prices.p2 }
+            : { p1: Number(l.prices.p1), p2: Number(l.prices.p2), p3: Number(l.prices.p2) },
+        };
+      }),
     };
     setError(null);
     inFlight.current = true;
@@ -515,6 +702,10 @@ function PurchaseEntryForm({
       await onSubmit(input);
       const today = businessTodayIso();
       setLines([]);
+      setListFilter("");
+      setOnlyDuplicates(false);
+      setActiveRowKey(null);
+      setPaperTotal("");
       setInvoice("");
       setInvoiceDate(today);
       setCondition("credito");
@@ -533,6 +724,39 @@ function PurchaseEntryForm({
   };
   const submitDisabled = sending || databaseChanged || (!retryInput && (hasInvalidLine || !!runtime?.pending || runtime?.connection === "unavailable"));
   submitRef.current = { submit, submitDisabled, locked, linesCount: lines.length };
+  typeSearchRef.current = {
+    locked,
+    supplierOpen,
+    catalogOpen,
+    restockOpen: isRestockDialogOpen,
+    onCodeChange,
+  };
+  useEffect(() => {
+    const onTypeToSearch = (event) => {
+      const st = typeSearchRef.current;
+      if (!st || st.locked || st.supplierOpen || st.catalogOpen || st.restockOpen) return;
+      if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey || event.metaKey) return;
+      if (hasOpenModal()) return;
+      if (isEditableElement(event.target) || isEditableElement(document.activeElement)) return;
+      if (event.key.length !== 1 || !/^[0-9a-zA-Z\-_.\/]$/.test(event.key)) return;
+      const input = codeRef.current;
+      if (!input || input.disabled) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const next = (entryCodeRef.current || "") + event.key;
+      entryCodeRef.current = next;
+      st.onCodeChange(next);
+      setProductMenuOpen(true);
+      setProductHighlight(0);
+      setProductSelected(false);
+      input.focus();
+      window.requestAnimationFrame(() => {
+        try { input.setSelectionRange(next.length, next.length); } catch { /* ignore */ }
+      });
+    };
+    window.addEventListener("keydown", onTypeToSearch, true);
+    return () => window.removeEventListener("keydown", onTypeToSearch, true);
+  }, []);
   useEffect(() => {
     if (!runtime) return undefined;
     const onKeyDown = (event) => {
@@ -568,6 +792,10 @@ function PurchaseEntryForm({
     setDueDateManual(false);
     setEntry(EMPTY_ENTRY);
     setLines([]);
+    setListFilter("");
+    setOnlyDuplicates(false);
+    setActiveRowKey(null);
+    setPaperTotal("");
     setError(null);
     setRetryInput(null);
     setTried(false);
@@ -913,14 +1141,33 @@ function PurchaseEntryForm({
                 {"F2"}
               </kbd>
             </Button>
+            {restockInsights && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={locked}
+                onClick={() => setRestockDialogOpen(true)}
+                className="h-10 shrink-0 rounded-xl bg-card px-3 text-xs font-medium"
+                title="Ver artículos recomendados para comprar por mínimo y rotación"
+              >
+                <Sparkles className="h-4 w-4 text-primary" />
+                <span>{"Sugeridos"}</span>
+                {restockInsights.counts.total > 0 && (
+                  <span className="rounded-full bg-accent px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-primary">
+                    {restockInsights.counts.total}
+                  </span>
+                )}
+              </Button>
+            )}
           </div>
           <div className="purchase-entry-metrics">
             <Field label="Cantidad" className="purchase-entry-qty">
               <Input
                 ref={qtyRef}
-                type="number"
+                type="text"
                 inputMode="decimal"
-                min="0.01" step="any" aria-label="Cantidad"
+                autoComplete="off"
+                aria-label="Cantidad"
                 value={entry.quantity}
                 onChange={(e) =>
                   setEntry({
@@ -928,34 +1175,50 @@ function PurchaseEntryForm({
                     quantity: e.target.value,
                   })
                 }
+                onBlur={commitEntryQuantity}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter") {
+                  if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+                    const parsed = evaluatePurchaseQuantity(e.currentTarget.value);
+                    if (!parsed.error) {
+                      const current = Number(parsed.value || "0");
+                      if (Number.isFinite(current)) {
+                        e.preventDefault();
+                        const next = e.key === "ArrowUp"
+                          ? Math.round((current + 1) * 100) / 100
+                          : Math.max(1, Math.round((current - 1) * 100) / 100);
+                        setEntry((prev) => ({ ...prev, quantity: String(next) }));
+                      }
+                    }
+                  } else if (e.key === "Enter") {
                     e.preventDefault();
+                    commitEntryQuantity();
                     listPriceRef.current?.focus();
                     listPriceRef.current?.select();
                   }
                 }}
+                placeholder="Ej. 12 o 1*144"
                 className={cn(inputClass, "tabular-nums")}
               />
             </Field>
             <Field label="P/Lista" className="purchase-entry-list">
               <Input
                 ref={listPriceRef}
-                type="number"
+                type="text"
                 inputMode="decimal"
-                step="0.0001"
-                min="0"
+                autoComplete="off"
                 aria-label="Precio de lista"
                 value={entry.listPrice}
                 onChange={(e) => onEntryListPriceChange(e.target.value)}
+                onBlur={commitEntryListPrice}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
+                    commitEntryListPrice();
                     costRef.current?.focus();
                     costRef.current?.select();
                   }
                 }}
-                placeholder="0.00"
+                placeholder="0.00 o 1440/144"
                 className={cn(inputClass, "tabular-nums")}
               />
             </Field>
@@ -965,8 +1228,10 @@ function PurchaseEntryForm({
             >
               <Input
                 ref={costRef}
-                type="number"
-                inputMode="decimal" step="0.0001" min="0" aria-label="Costo unitario"
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                aria-label="Costo unitario"
                 aria-invalid={Boolean(entryError)}
                 value={entry.cost}
                 onChange={(e) =>
@@ -977,9 +1242,11 @@ function PurchaseEntryForm({
                     listPriceAuto: false,
                   })
                 }
+                onBlur={commitEntryCost}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
+                    commitEntryCost();
                     if (!entry.name.trim() && showNewDescription) {
                       nameRef.current?.focus();
                       nameRef.current?.select();
@@ -988,7 +1255,7 @@ function PurchaseEntryForm({
                     }
                   }
                 }}
-                placeholder="0.00"
+                placeholder="0.00 o 1440/144"
                 className={cn(inputClass, "tabular-nums")}
               />
             </Field>
@@ -1001,6 +1268,25 @@ function PurchaseEntryForm({
               {"Agregar"}
             </Button>
           </div>
+          {(entryListEval.isExpression && !entryListEval.error) || (entryCostEval.isExpression && !entryCostEval.error) || (entryQtyEval.isExpression && !entryQtyEval.error) ? (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {entryQtyEval.isExpression && !entryQtyEval.error && (
+                <span className="inline-flex items-center gap-1 rounded-md bg-accent px-2 py-1 font-medium text-accent-foreground tabular-nums">
+                  {`Paquete: ${entryQtyEval.left} × ${entryQtyEval.right} = ${formatNumber(entryQtyEval.value)} uds.`}
+                </span>
+              )}
+              {entryListEval.isExpression && !entryListEval.error && (
+                <span className="inline-flex items-center gap-1 rounded-md bg-accent px-2 py-1 font-medium text-accent-foreground tabular-nums">
+                  {`P/Lista c/u: ${entryListEval.numerator} ÷ ${entryListEval.divisor} = ${formatUnitMoney(entryListEval.exactValue)}`}
+                </span>
+              )}
+              {entryCostEval.isExpression && !entryCostEval.error && (
+                <span className="inline-flex items-center gap-1 rounded-md bg-accent px-2 py-1 font-medium text-accent-foreground tabular-nums">
+                  {`Costo c/u: ${entryCostEval.numerator} ÷ ${entryCostEval.divisor} = ${formatUnitMoney(entryCostEval.exactValue)}`}
+                </span>
+              )}
+            </div>
+          ) : null}
           {showNewDescription && (
             <div className="grid gap-3 border-t border-border/60 pt-2.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
               <Field label="Nombre del artículo nuevo">
@@ -1071,6 +1357,14 @@ function PurchaseEntryForm({
                   {"Artículo nuevo · escribe su nombre arriba"}
                 </span>
               ) : null)}
+            {entryDuplicateMatch && (
+              <span className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 font-medium text-amber-700 dark:text-amber-400">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  {`Ya en esta compra (${entryDuplicateMatch.count === 1 ? "1 vez" : `${entryDuplicateMatch.count} veces`} · ${formatNumber(entryDuplicateMatch.totalQuantity)} uds.)`}
+                </span>
+              </span>
+            )}
             {entryError && (
               <span role="alert" className="font-medium text-primary">
                 {entryError}
@@ -1108,11 +1402,72 @@ function PurchaseEntryForm({
             />
           </div>
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-border">
+          <div
+            className="purchase-lines-scroll rounded-xl border border-border"
+            data-scrollable={visibleLines.length > 3 ? "true" : "false"}
+          >
             <table ref={tableRef} className="purchase-lines-table text-sm">
               <thead>
                 <tr className="border-b border-border bg-muted/50 text-left text-xs text-muted-foreground">
-                  <th className="purchase-col-article px-3 py-2.5 font-medium">{"Artículo"}</th>
+                  <th className="purchase-col-article px-3 py-2 font-medium">
+                    <div className="purchase-article-header">
+                      <span>{"Artículo"}</span>
+                      <div className="purchase-list-search">
+                        <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                        <Input
+                          type="text"
+                          value={listFilter}
+                          onChange={(e) => setListFilter(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Escape" && listFilter) {
+                              e.preventDefault();
+                              setListFilter("");
+                            } else if (e.key === "ArrowDown" && visibleLines.length > 0) {
+                              e.preventDefault();
+                              const firstKey = visibleLines[0].key;
+                              setActiveRowKey(firstKey);
+                              const rowEl = tableRef.current?.querySelector(`tr[data-row-key="${firstKey}"]`);
+                              if (rowEl instanceof HTMLElement) rowEl.focus();
+                            }
+                          }}
+                          aria-label="Filtrar artículos en esta compra"
+                          placeholder="Buscar en la lista…"
+                          className="rounded-lg bg-card font-normal"
+                        />
+                        {listFilter && (
+                          <button
+                            type="button"
+                            aria-label="Limpiar filtro de lista"
+                            onClick={() => setListFilter("")}
+                            className="absolute right-1.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                      {duplicateInfo.groups.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setOnlyDuplicates((v) => !v)}
+                          aria-pressed={onlyDuplicates}
+                          className={cn(
+                            "inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-semibold transition-colors",
+                            onlyDuplicates
+                              ? "border-amber-500/60 bg-amber-500/15 text-amber-700 dark:text-amber-400"
+                              : "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400 hover:bg-amber-500/15",
+                          )}
+                        >
+                          <AlertTriangle className="h-3 w-3" />
+                          <span>{`Duplicados (${duplicateInfo.groups.length})`}</span>
+                        </button>
+                      )}
+                      {(listFilter.trim() || onlyDuplicates) && (
+                        <span className="text-[11px] font-normal text-muted-foreground tabular-nums">
+                          {`${visibleLines.length} de ${pricedLines.length}`}
+                        </span>
+                      )}
+                    </div>
+                  </th>
                   <th className="px-1.5 py-2.5 text-center font-medium">
                     {"Cantidad"}
                   </th>
@@ -1150,15 +1505,69 @@ function PurchaseEntryForm({
                 </tr>
               </thead>
               <tbody>
-                {pricedLines.map((l) => {
+                {visibleLines.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="px-4 py-6 text-center text-xs text-muted-foreground">
+                      {"Ningún artículo en esta compra coincide con el filtro."}
+                    </td>
+                  </tr>
+                ) : visibleLines.map((l) => {
                   const existing = l.existing;
+                  const dupGroup = duplicateInfo.byLineKey.get(l.key) ?? null;
+                  const isActiveRow = activeRowKey === l.key;
                   return (
                     <tr
-                      className="border-b border-border last:border-0"
+                      tabIndex={0}
+                      data-row-key={l.key}
+                      data-active-row={isActiveRow ? "true" : "false"}
+                      data-dup-row={dupGroup ? "true" : "false"}
+                      onClick={(e) => {
+                        setActiveRowKey(l.key);
+                        if (!(e.target instanceof Element && e.target.closest("input, button, a, select, textarea"))) {
+                          e.currentTarget.focus();
+                        }
+                      }}
+                      onFocus={() => setActiveRowKey(l.key)}
+                      onKeyDown={(e) => {
+                        if (e.target !== e.currentTarget) return;
+                        if (e.key === "ArrowDown") {
+                          e.preventDefault();
+                          moveRowFocus(l.key, 1, null);
+                        } else if (e.key === "ArrowUp") {
+                          e.preventDefault();
+                          moveRowFocus(l.key, -1, null);
+                        } else if (e.key === "Enter") {
+                          e.preventDefault();
+                          focusRowCell(l.key, "qty");
+                        }
+                      }}
+                      className="border-b border-border last:border-0 transition-colors"
                       key={l.key}
                     >
                       <td className="purchase-col-article px-3 py-2.5">
-                        <p className="font-medium leading-snug">{l.name}</p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="font-medium leading-snug">{l.name}</p>
+                          {dupGroup && (
+                            <span className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-400 tabular-nums">
+                              <AlertTriangle className="h-3 w-3 shrink-0" />
+                              <span>{`Duplicado ×${dupGroup.count} · ${formatNumber(dupGroup.totalQuantity)} uds.`}</span>
+                            </span>
+                          )}
+                          {dupGroup && dupGroup.allSameCost && !locked && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                mergeDuplicateGroup(dupGroup);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent"
+                              title="Unir todas las filas repetidas de este artículo en una sola línea"
+                            >
+                              <Merge className="h-3 w-3" />
+                              <span>{"Combinar"}</span>
+                            </button>
+                          )}
+                        </div>
                         <p className="text-xs text-muted-foreground">
                           <span className="font-mono whitespace-pre-wrap">{l.code}</span>
                           {l.reference && (
@@ -1211,9 +1620,10 @@ function PurchaseEntryForm({
                       </td>
                       <td className="px-1.5 py-2.5">
                         <Input
-                          type="number"
+                          type="text"
                           inputMode="decimal"
-                          min="0.01" step="any" aria-label="Cantidad de la línea"
+                          autoComplete="off"
+                          aria-label="Cantidad de la línea"
                           data-row-key={l.key}
                           data-row-field="qty"
                           value={l.quantity}
@@ -1222,9 +1632,19 @@ function PurchaseEntryForm({
                               quantity: e.target.value,
                             })
                           }
+                          onBlur={(e) => commitLineExpression(l.key, "qty", e.target.value)}
                           onKeyDown={(e) => {
-                            if (e.key === "Enter") {
+                            if (e.key === "ArrowDown") {
                               e.preventDefault();
+                              commitLineExpression(l.key, "qty", e.currentTarget.value);
+                              moveRowFocus(l.key, 1, "qty");
+                            } else if (e.key === "ArrowUp") {
+                              e.preventDefault();
+                              commitLineExpression(l.key, "qty", e.currentTarget.value);
+                              moveRowFocus(l.key, -1, "qty");
+                            } else if (e.key === "Enter") {
+                              e.preventDefault();
+                              commitLineExpression(l.key, "qty", e.currentTarget.value);
                               focusRowCell(l.key, "list");
                             }
                           }}
@@ -1233,19 +1653,28 @@ function PurchaseEntryForm({
                       </td>
                       <td className="px-1.5 py-2.5">
                         <Input
-                          type="number"
+                          type="text"
                           inputMode="decimal"
-                          step="0.0001"
-                          min="0"
+                          autoComplete="off"
                           aria-label="P/Lista de la línea"
                           data-row-key={l.key}
                           data-row-field="list"
                           placeholder="—"
                           value={l.listPrice ?? ""}
                           onChange={(e) => onLineListPriceChange(l.key, e.target.value)}
+                          onBlur={(e) => commitLineExpression(l.key, "list", e.target.value)}
                           onKeyDown={(e) => {
-                            if (e.key === "Enter") {
+                            if (e.key === "ArrowDown") {
                               e.preventDefault();
+                              commitLineExpression(l.key, "list", e.currentTarget.value);
+                              moveRowFocus(l.key, 1, "list");
+                            } else if (e.key === "ArrowUp") {
+                              e.preventDefault();
+                              commitLineExpression(l.key, "list", e.currentTarget.value);
+                              moveRowFocus(l.key, -1, "list");
+                            } else if (e.key === "Enter") {
+                              e.preventDefault();
+                              commitLineExpression(l.key, "list", e.currentTarget.value);
                               focusRowCell(l.key, "cost");
                             }
                           }}
@@ -1254,8 +1683,10 @@ function PurchaseEntryForm({
                       </td>
                       <td className="px-1.5 py-2.5">
                         <Input
-                          type="number"
-                          step="0.0001" min="0" aria-label="Costo de la línea"
+                          type="text"
+                          inputMode="decimal"
+                          autoComplete="off"
+                          aria-label="Costo de la línea"
                           data-row-key={l.key}
                           data-row-field="cost"
                           value={l.cost}
@@ -1267,9 +1698,19 @@ function PurchaseEntryForm({
                               listPriceAuto: false,
                             })
                           }
+                          onBlur={(e) => commitLineExpression(l.key, "cost", e.target.value)}
                           onKeyDown={(e) => {
-                            if (e.key === "Enter") {
+                            if (e.key === "ArrowDown") {
                               e.preventDefault();
+                              commitLineExpression(l.key, "cost", e.currentTarget.value);
+                              moveRowFocus(l.key, 1, "cost");
+                            } else if (e.key === "ArrowUp") {
+                              e.preventDefault();
+                              commitLineExpression(l.key, "cost", e.currentTarget.value);
+                              moveRowFocus(l.key, -1, "cost");
+                            } else if (e.key === "Enter") {
+                              e.preventDefault();
+                              commitLineExpression(l.key, "cost", e.currentTarget.value);
                               focusRowCell(l.key, "p2");
                             }
                           }}
@@ -1328,7 +1769,13 @@ function PurchaseEntryForm({
                                   })
                                 }
                                 onKeyDown={(e) => {
-                                  if (e.key === "Enter") {
+                                  if (e.key === "ArrowDown") {
+                                    e.preventDefault();
+                                    moveRowFocus(l.key, 1, key);
+                                  } else if (e.key === "ArrowUp") {
+                                    e.preventDefault();
+                                    moveRowFocus(l.key, -1, key);
+                                  } else if (e.key === "Enter") {
                                     e.preventDefault();
                                     focusRowCell(l.key, nextField);
                                   }
@@ -1399,6 +1846,37 @@ function PurchaseEntryForm({
               </span>
             </div>
           </div>
+          {duplicateInfo.groups.length > 0 && (
+            <div role="status" className="space-y-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-400">
+              <div className="flex items-center justify-between gap-2 font-semibold">
+                <span className="inline-flex items-center gap-1.5">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    {duplicateInfo.groups.length === 1
+                      ? "1 artículo duplicado en la compra"
+                      : `${duplicateInfo.groups.length} artículos duplicados en la compra`}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setOnlyDuplicates((v) => !v)}
+                  className="underline hover:opacity-80"
+                >
+                  {onlyDuplicates ? "Ver todos" : "Ver"}
+                </button>
+              </div>
+              <p className="leading-snug text-foreground/80">
+                {"Revisa las filas repetidas: pueden afectar el cuadre exacto contra la factura física."}
+              </p>
+              <ul className="space-y-0.5 text-[11px] tabular-nums">
+                {duplicateInfo.groups.slice(0, 3).map((g) => (
+                  <li key={g.idKey} className="truncate">
+                    {`• ${g.name} (×${g.count} · ${formatNumber(g.totalQuantity)} uds.)`}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <p className="text-xs text-muted-foreground">
             {condition === "credito"
               ? "Se creará una cuenta por pagar al suplidor."
@@ -1422,6 +1900,80 @@ function PurchaseEntryForm({
               />
             )}
           </div>
+          {lines.length > 0 && (
+            <div className="space-y-2 rounded-xl border border-border bg-muted/40 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="purchase-paper-total" className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
+                  <Scale className="h-3.5 w-3.5 text-muted-foreground" />
+                  <span>{"Total factura en papel (RD$)"}</span>
+                </label>
+                {paperTotal && (
+                  <button
+                    type="button"
+                    onClick={() => setPaperTotal("")}
+                    className="text-[11px] text-muted-foreground hover:text-foreground"
+                  >
+                    {"Limpiar"}
+                  </button>
+                )}
+              </div>
+              <Input
+                id="purchase-paper-total"
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                disabled={locked}
+                value={paperTotal}
+                onChange={(e) => setPaperTotal(e.target.value)}
+                placeholder="Ej. 12450.00"
+                className="h-9 rounded-lg bg-card text-right font-mono text-sm tabular-nums"
+              />
+              {paperComparison.active && (
+                paperComparison.invalid ? (
+                  <p className="text-xs text-primary">{paperComparison.error}</p>
+                ) : paperComparison.status === "exact" ? (
+                  <p className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                    <CircleCheck className="h-3.5 w-3.5 shrink-0" />
+                    <span>{"Cuadrada exacta con la factura en papel"}</span>
+                  </p>
+                ) : (
+                  <div className="space-y-2 text-xs">
+                    <p className={cn(
+                      "font-medium tabular-nums",
+                      paperComparison.status === "small-diff"
+                        ? "text-amber-700 dark:text-amber-400"
+                        : "text-primary",
+                    )}>
+                      {paperComparison.diffCents > 0n
+                        ? `Faltan ${formatMoney(paperComparison.absDiffMoney)} respecto al papel`
+                        : `Sobran ${formatMoney(paperComparison.absDiffMoney)} respecto al papel`}
+                    </p>
+                    {paperComparison.status === "small-diff" && paperComparison.adjustment ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={locked}
+                        onClick={applyPaperAdjustment}
+                        className="h-8 w-full rounded-lg bg-card text-xs font-semibold"
+                      >
+                        <Scale className="h-3.5 w-3.5" />
+                        <span>{`Ajustar diferencia (${paperComparison.signedDiffMoney})`}</span>
+                      </Button>
+                    ) : paperComparison.status === "small-diff" ? (
+                      <p className="text-[11px] text-muted-foreground">
+                        {"Ajusta manualmente el costo de una línea para cuadrar esta diferencia."}
+                      </p>
+                    ) : (
+                      <p className="text-[11px] text-muted-foreground">
+                        {"Diferencia alta: revisa cantidades, costos o artículos duplicados antes de subir."}
+                      </p>
+                    )}
+                  </div>
+                )
+              )}
+            </div>
+          )}
           {tried && lines.length === 0 && (
             <p className="text-xs font-medium text-primary">
               {"Agrega al menos un artículo."}
@@ -1460,6 +2012,35 @@ function PurchaseEntryForm({
         onQuickAdd={quickAddFromCatalog}
         onSelect={pickProduct}
       />
+      {restockInsights && (
+        <RestockRecommendationsDialog
+          open={isRestockDialogOpen}
+          onOpenChange={(next) => {
+            setRestockDialogOpen(next);
+            if (!next && !isTouchMobile()) {
+              window.requestAnimationFrame(() => codeRef.current?.focus());
+            }
+          }}
+          insights={restockInsights}
+          existingQuantities={existingPurchaseQuantities}
+          onAddToPurchase={quickAddFromCatalog}
+          onApplySuggestedMin={onApplySuggestedMin ? async (product, suggestedMin) => {
+          const res = await onApplySuggestedMin(product, suggestedMin);
+          const fresh = res?.state?.productos?.find((p) => p.id === product.id);
+          const nextVersion = fresh?.version ?? (product.version != null ? product.version + 1 : null);
+          if (nextVersion != null) {
+            setLines((prev) =>
+              prev.map((l) =>
+                l.productId === product.id && l.productVersion === product.version
+                  ? { ...l, productVersion: nextVersion }
+                  : l,
+              ),
+            );
+          }
+          return res;
+        } : null}
+        />
+      )}
     </div>
   );
 }

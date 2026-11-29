@@ -15,12 +15,17 @@ import { ConfirmDialog } from "../components/pos/confirm-dialog.jsx";
 import { Fragment, useCallback, useMemo, useRef, useState } from "react";
 import { formatMoney, formatNumber } from "../lib/format.js";
 import { costUnits, decimalUnits, quantityUnits } from "../../../src/pos/operation-fields.js";
+import { buildRestockIntelligence } from "../data/restock-intelligence.js";
 const wholeMoney = new Intl.NumberFormat("es-DO", { maximumFractionDigits: 0 });
 const roundedValue = millionths => decimalUnits((millionths + 5000n) / 10000n, 2);
 function InventoryPage() {
-  const { products, categories, formulas, settings, saveProduct, deleteProduct, fetchProductMovements, runtime } =
+  const { products, sales = [], categories, formulas, settings, saveProduct, deleteProduct, fetchProductMovements, runtime } =
     usePosStore();
   const isOwner = !runtime || runtime.isOwner;
+  const restockInsights = useMemo(
+    () => (runtime ? buildRestockIntelligence({ products, sales }) : null),
+    [runtime, products, sales],
+  );
   const [sheetOpen, setSheetOpen] = useState(false);
   const [draft, setDraft] = useState(null);
   const [toDelete, setToDelete] = useState(null);
@@ -143,6 +148,7 @@ function InventoryPage() {
         draft={draft}
         formulas={formulas}
         rounding={settings.rounding}
+        restockInsight={draft?.product && restockInsights ? restockInsights.byProductId.get(draft.product.id) ?? null : null}
         onSave={async (p) => {
           await saveProduct(p);
           ue.success(

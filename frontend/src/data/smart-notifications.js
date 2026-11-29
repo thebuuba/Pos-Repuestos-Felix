@@ -249,6 +249,7 @@ export function buildSmartNotifications({
       const lines = sale.lines ?? [];
       for (let j = 0; j < lines.length; j++) {
         const line = lines[j];
+        if (!line || line.code === "CXC-NETPOS") continue;
         const qty = Number(line.quantity) || 0;
         if (qty <= 0 || line.productId == null) continue;
         sold30dByProduct.set(line.productId, (sold30dByProduct.get(line.productId) ?? 0) + qty);

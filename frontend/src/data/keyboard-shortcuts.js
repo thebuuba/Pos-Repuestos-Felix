@@ -143,6 +143,9 @@ export const SHORTCUT_SECTIONS = [
     paths: ["/compras", "/inventario", "/caja", "/clientes", "/suplidores", "/reportes", "/cuentas-por-cobrar", "/cuentas-por-pagar"],
     items: [
       { keys: "F2", label: "Abrir Catálogo completo en Compras o enfocar buscador de la pantalla" },
+      { keys: "Escribir directo", label: "En Compras busca por código o pieza sin clicar el cuadro", ownerOnly: true },
+      { keys: "↑ ↓ · Enter", label: "Moverse entre filas agregadas en Compras (Enter edita cantidad)", ownerOnly: true },
+      { keys: "Monto / N · C * N", label: "Dividir costo de paquete (ej. 1440/144) o multiplicar cajas en Compras", ownerOnly: true },
       { keys: "Alt+N", label: "Acción principal: nuevo artículo, cliente, suplidor o movimiento de caja" },
       { keys: "Alt+S", label: "Enfocar selector de suplidor en Compras", ownerOnly: true },
       { keys: "F9", label: "Confirmar factura de compra (en Compras)", ownerOnly: true },

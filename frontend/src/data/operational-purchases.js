@@ -3,6 +3,10 @@ import { costUnits, decimalUnits, money, quantityUnits } from '../../../src/pos/
 
 export const purchaseDecimal = value => String(value).replace(/^\./, '0.').replace(/^0+(?=\d)/, '');
 
+const MAX_COST_UNITS = 9_999_999_999_999_900n; // 999999999999.9900
+const DIVISION_RE = /^\s*(\d+(?:\.\d{1,4})?|\.\d{1,4})\s*\/\s*(\d+(?:\.\d{1,2})?|\.\d{1,2})\s*$/;
+const MULTIPLY_RE = /^\s*(\d+(?:\.\d{1,2})?|\.\d{1,2})\s*[*xX]\s*(\d+(?:\.\d{1,2})?|\.\d{1,2})\s*$/;
+
 export function cleanPurchaseDecimal(value) {
   if (value === null || value === undefined || value === '') return '';
   const text = String(value).trim();
@@ -13,19 +17,250 @@ export function cleanPurchaseDecimal(value) {
   return `${match[1]}.${fraction}`;
 }
 
+/**
+ * Evaluates a package division expression like "1440/144" or "500/10" using
+ * exact integer math (4 decimal places) so unit cost never suffers float drift.
+ */
+export function evaluatePurchaseDivision(raw) {
+  const text = raw === null || raw === undefined ? '' : String(raw).trim();
+  if (!text) return { isExpression: false, value: '', exactValue: '' };
+  if (!text.includes('/')) {
+    return { isExpression: false, value: text, exactValue: text };
+  }
+  const match = DIVISION_RE.exec(text);
+  if (!match) {
+    return { isExpression: true, incomplete: true, error: 'Escribe monto/unidades (ej. 1440/144).' };
+  }
+  try {
+    const left = purchaseDecimal(match[1]);
+    const right = purchaseDecimal(match[2]);
+    const numerator = costUnits(left, 'el monto del paquete');
+    const divisor = quantityUnits(right, 'las unidades por paquete', 0.01);
+    const scaled = (numerator * 100n + divisor / 2n) / divisor;
+    if (scaled > MAX_COST_UNITS) {
+      return { isExpression: true, error: 'El costo unitario resultante supera el máximo admitido.' };
+    }
+    const exactValue = decimalUnits(scaled, 4);
+    return {
+      isExpression: true,
+      numerator: left,
+      divisor: right,
+      exactValue,
+      value: cleanPurchaseDecimal(exactValue),
+    };
+  } catch (err) {
+    return { isExpression: true, error: err?.message || 'División inválida.' };
+  }
+}
+
+/**
+ * Evaluates an optional package quantity expression like "2*144" or "3x12".
+ */
+export function evaluatePurchaseQuantity(raw) {
+  const text = raw === null || raw === undefined ? '' : String(raw).trim();
+  if (!text) return { isExpression: false, value: '' };
+  if (!/[*xX]/.test(text)) {
+    return { isExpression: false, value: text };
+  }
+  const match = MULTIPLY_RE.exec(text);
+  if (!match) {
+    return { isExpression: true, incomplete: true, error: 'Escribe paquetes*unidades (ej. 2*144).' };
+  }
+  try {
+    const a = quantityUnits(purchaseDecimal(match[1]), 'la cantidad', 0.01);
+    const b = quantityUnits(purchaseDecimal(match[2]), 'las unidades por paquete', 0.01);
+    const product = (a * b + 50n) / 100n;
+    const formatted = decimalUnits(product, 2);
+    quantityUnits(formatted, 'la cantidad', 0.01);
+    const cleaned = formatted.replace(/\.00$/, '').replace(/(\.\d)0$/, '$1');
+    return {
+      isExpression: true,
+      left: purchaseDecimal(match[1]),
+      right: purchaseDecimal(match[2]),
+      value: cleaned,
+    };
+  } catch (err) {
+    return { isExpression: true, error: err?.message || 'Cantidad inválida.' };
+  }
+}
+
+export function resolvePurchaseMoneyInput(raw) {
+  const parsed = evaluatePurchaseDivision(raw);
+  if (parsed.isExpression) {
+    if (parsed.error) throw new Error(parsed.error);
+    return parsed.exactValue;
+  }
+  return purchaseDecimal(parsed.value);
+}
+
+export function resolvePurchaseQuantityInput(raw) {
+  const parsed = evaluatePurchaseQuantity(raw);
+  if (parsed.isExpression) {
+    if (parsed.error) throw new Error(parsed.error);
+    return parsed.value;
+  }
+  return purchaseDecimal(parsed.value);
+}
+
+/**
+ * Groups duplicate product lines within a purchase invoice so users see how many
+ * times each item appears and their combined quantity before uploading.
+ */
+export function analyzePurchaseDuplicates(lines) {
+  const byKey = new Map();
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const normCode = String(line.code || '').trim().toLowerCase();
+    const idKey = line.productId != null ? `id:${line.productId}` : (normCode ? `code:${normCode}` : null);
+    if (!idKey) continue;
+    let group = byKey.get(idKey);
+    if (!group) {
+      group = {
+        idKey,
+        code: line.code,
+        name: line.name,
+        productId: line.productId ?? null,
+        keys: [],
+        count: 0,
+        totalQuantity: 0,
+        costs: new Set(),
+      };
+      byKey.set(idKey, group);
+    }
+    group.keys.push(line.key);
+    group.count += 1;
+    const q = Number(evaluatePurchaseQuantity(line.quantity).value);
+    if (Number.isFinite(q) && q > 0) {
+      group.totalQuantity = Math.round((group.totalQuantity + q) * 100) / 100;
+    }
+    const resolvedCost = evaluatePurchaseDivision(line.cost);
+    group.costs.add(resolvedCost.error ? String(line.cost) : cleanPurchaseDecimal(resolvedCost.exactValue || resolvedCost.value));
+  }
+  const groups = [];
+  const byLineKey = new Map();
+  const byProductKey = new Map();
+  for (const group of byKey.values()) {
+    const info = {
+      idKey: group.idKey,
+      code: group.code,
+      name: group.name,
+      productId: group.productId,
+      keys: group.keys,
+      count: group.count,
+      totalQuantity: group.totalQuantity,
+      allSameCost: group.costs.size === 1,
+    };
+    byProductKey.set(group.idKey, info);
+    if (group.count > 1) {
+      groups.push(info);
+      for (const lineKey of group.keys) byLineKey.set(lineKey, info);
+    }
+  }
+  return { groups, byLineKey, byProductKey };
+}
+
+/**
+ * Compares the calculated purchase total against the physical paper invoice total
+ * and computes an exact 4-decimal unit cost adjustment when the difference is small.
+ */
+export function computePaperInvoiceComparison(pricedLines, systemTotalStr, paperTotalRaw) {
+  const raw = String(paperTotalRaw ?? '').trim();
+  if (!raw || systemTotalStr === null || systemTotalStr === undefined) {
+    return { active: false };
+  }
+  let paperCents;
+  try {
+    const clean = purchaseDecimal(raw);
+    if (!/^\d{1,12}(?:\.\d{1,2})?$/.test(clean)) {
+      return { active: true, invalid: true, error: 'Escribe el total en papel con hasta 2 decimales.' };
+    }
+    const [whole, frac = ''] = clean.split('.');
+    paperCents = BigInt(whole) * 100n + BigInt(frac.padEnd(2, '0'));
+  } catch {
+    return { active: true, invalid: true, error: 'Escribe un monto válido.' };
+  }
+  const [sysWhole, sysFrac = ''] = String(systemTotalStr).split('.');
+  const systemCents = BigInt(sysWhole) * 100n + BigInt(sysFrac.padEnd(2, '0'));
+  const diffCents = paperCents - systemCents;
+  const absDiff = diffCents < 0n ? -diffCents : diffCents;
+  if (diffCents === 0n) {
+    return { active: true, status: 'exact', paperCents, systemCents, diffCents: 0n, absDiffMoney: '0.00', signedDiffMoney: '0.00' };
+  }
+  const withinThreshold = absDiff <= 500n || (systemCents > 0n && absDiff * 100n <= systemCents);
+  const absDiffMoney = money(absDiff);
+  const signedDiffMoney = (diffCents > 0n ? '+' : '-') + absDiffMoney;
+
+  // Find a valid line whose 4-decimal unit cost can absorb diffCents exactly.
+  let adjustment = null;
+  if (withinThreshold && pricedLines.length > 0) {
+    const candidates = pricedLines
+      .filter(l => l.units !== undefined && l.cents !== undefined && !l.error && !l.changed)
+      .sort((a, b) => {
+        // Prefer quantity = 1.00 first (exact cent-for-cent), then smallest quantity, then highest subtotal
+        const aOne = a.units === 100n ? 0 : 1;
+        const bOne = b.units === 100n ? 0 : 1;
+        if (aOne !== bOne) return aOne - bOne;
+        if (a.units !== b.units) return a.units < b.units ? -1 : 1;
+        return b.cents > a.cents ? 1 : b.cents < a.cents ? -1 : 0;
+      });
+    for (const line of candidates) {
+      let oldCost4;
+      try {
+        oldCost4 = costUnits(resolvePurchaseMoneyInput(line.cost), 'el costo');
+      } catch {
+        continue;
+      }
+      const qty2 = line.units;
+      const targetLineCents = line.cents + diffCents;
+      if (targetLineCents < 0n) continue;
+      // Solve (newCost4 * qty2 + 5000n) / 10000n === targetLineCents
+      const approxNewCost4 = (targetLineCents * 10000n + qty2 / 2n) / qty2;
+      for (const offset of [0n, -1n, 1n, -2n, 2n]) {
+        const candCost4 = approxNewCost4 + offset;
+        if (candCost4 < 0n || candCost4 > MAX_COST_UNITS) continue;
+        const checkCents = (candCost4 * qty2 + 5000n) / 10000n;
+        if (checkCents === targetLineCents) {
+          const exactCost = decimalUnits(candCost4, 4);
+          adjustment = {
+            lineKey: line.key,
+            lineName: line.name,
+            oldCost: cleanPurchaseDecimal(decimalUnits(oldCost4, 4)),
+            newCost: cleanPurchaseDecimal(exactCost),
+            newCostExact: exactCost,
+          };
+          break;
+        }
+      }
+      if (adjustment) break;
+    }
+  }
+
+  return {
+    active: true,
+    status: withinThreshold ? 'small-diff' : 'large-diff',
+    paperCents,
+    systemCents,
+    diffCents,
+    absDiffMoney,
+    signedDiffMoney,
+    withinThreshold,
+    adjustment,
+  };
+}
+
 export function purchaseLineAmounts(cost, quantity) {
-  const units = quantityUnits(purchaseDecimal(quantity), 'la cantidad', 0.01);
-  const unitCost = costUnits(purchaseDecimal(cost), 'el costo');
+  const units = quantityUnits(resolvePurchaseQuantityInput(quantity), 'la cantidad', 0.01);
+  const unitCost = costUnits(resolvePurchaseMoneyInput(cost), 'el costo');
   const cents = (unitCost * units + 5000n) / 10000n;
   return { units, cents, subtotal: money(cents) };
 }
 
 export function purchaseCostFromList(listPrice, formula) {
-  const decimal = purchaseDecimal(listPrice);
+  const decimal = resolvePurchaseMoneyInput(listPrice);
   if (!decimal) return '';
   if (!formula) {
     costUnits(decimal, 'el precio de lista');
-    return decimal;
+    return cleanPurchaseDecimal(decimal);
   }
   return calculateCascadeFormula(decimal, formula, 0).cost;
 }
@@ -54,12 +289,12 @@ export function purchaseListFromCost(cost, formula) {
 
 export function purchaseSuggestedPrices(cost, formula, rounding = 0) {
   if (!formula || cost === '' || cost === null || cost === undefined) return null;
-  const decimal = purchaseDecimal(cost);
+  const decimal = resolvePurchaseMoneyInput(cost);
   return calculateCascadeFromCost(decimal, formula, rounding).prices;
 }
 
 export function purchasePrices(cost, _formula, _rounding, existingPrices) {
-  const decimal = purchaseDecimal(cost);
+  const decimal = resolvePurchaseMoneyInput(cost);
   costUnits(decimal, 'el costo');
   return existingPrices
     ? { p1: cleanPurchaseDecimal(existingPrices.p1), p2: cleanPurchaseDecimal(existingPrices.p2) }
@@ -82,7 +317,7 @@ export function purchaseOperation(input) {
           productoId: line.productId ?? null, versionProducto: line.productVersion ?? null,
           codigo: line.code,
           ...(line.reference !== undefined ? { referencia: line.reference } : {}),
-          nombre: line.name, cantidad: purchaseDecimal(line.quantity), costo: purchaseDecimal(line.cost),
+          nombre: line.name, cantidad: resolvePurchaseQuantityInput(line.quantity), costo: resolvePurchaseMoneyInput(line.cost),
           precio1: p1, precio2: p2, precio3: p3,
         };
       }),

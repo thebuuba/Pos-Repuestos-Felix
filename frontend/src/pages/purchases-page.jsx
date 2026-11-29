@@ -1,5 +1,5 @@
 // Recovered from the approved Polymet reference; see docs/design/polymet-reference.json.
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { usePosStore } from "../data/pos-context.jsx";
 import { balanceOf } from "../lib/accounts.js";
@@ -16,20 +16,24 @@ import { toast as ue } from "sonner";
 import { PurchasesHistoryTable } from "../components/pos/purchases-history-table.jsx";
 import { cents, decimalUnits } from "../../../src/pos/operation-fields.js";
 import { needsRestock } from "../components/pos/inventory-table.jsx";
+import { buildRestockIntelligence } from "../data/restock-intelligence.js";
 
 function PurchasesPage() {
   const [params] = useSearchParams();
   const initialSupplierId = params.get("suplidor") ?? "";
   const initialSearch = params.get("buscar") ?? "";
+  const [restockOpen, setRestockOpen] = useState(false);
   const {
     suppliers,
     formulas,
     products,
+    sales = [],
     purchases,
     payables,
     settings,
     registerPurchase,
     voidPurchase,
+    saveProduct,
     runtime,
   } = usePosStore();
   const { monthCount, monthTotal } = useMemo(() => {
@@ -48,14 +52,40 @@ function PurchasesPage() {
     return { monthCount: count, monthTotal: decimalUnits(sum, 2) };
   }, [purchases]);
   const owed = useMemo(() => payables?.reduce((s, p) => s + balanceOf(p), 0) ?? 0, [payables]);
+  const restockInsights = useMemo(
+    () => (runtime ? buildRestockIntelligence({ products, sales }) : null),
+    [runtime, products, sales],
+  );
   const restockCount = useMemo(() => {
+    if (restockInsights) return restockInsights.counts.total;
     let n = 0;
     for (let i = 0; i < products.length; i++) {
       const p = products[i];
       if (runtime ? needsRestock(p) : p.stock <= p.minStock) n++;
     }
     return n;
-  }, [products, runtime]);
+  }, [restockInsights, products, runtime]);
+  const handleApplySuggestedMin = runtime && saveProduct ? async (product, suggestedMin) => {
+    return saveProduct({
+      databaseId: product.databaseId ?? runtime.databaseId,
+      id: product.id,
+      version: product.version,
+      code: product.code,
+      reference: product.reference ?? "",
+      name: product.name,
+      brand: product.brand ?? "",
+      category: product.category ?? "",
+      location: product.location ?? "",
+      cost: product.costExact ?? String(product.cost),
+      stock: product.stock,
+      minStock: suggestedMin,
+      notifyMinStock: true,
+      taxable: product.taxable,
+      prices: product.prices,
+      pricesExact: product.pricesExact,
+      altCodes: product.altCodes ?? [],
+    });
+  } : null;
   return (
     <div className="space-y-6">
       <PageHeader
@@ -81,13 +111,33 @@ function PurchasesPage() {
           label="Suplidores activos"
           value={suppliers.length}
         />
-        <MiniStat
-          icon={Package}
-          tone="warning"
-          label="Por reponer"
-          value={restockCount}
-          hint="Artículos bajo el mínimo"
-        />
+        {restockInsights ? (
+          <button
+            type="button"
+            onClick={() => setRestockOpen(true)}
+            className="text-left rounded-2xl transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          >
+            <MiniStat
+              icon={Package}
+              tone="warning"
+              label="Por reponer"
+              value={restockCount}
+              hint={
+                restockInsights.counts.urgent > 0
+                  ? `${restockInsights.counts.urgent} urgentes por rotación · ver sugeridos`
+                  : "Bajo mínimo o sugeridos · clic para ver"
+              }
+            />
+          </button>
+        ) : (
+          <MiniStat
+            icon={Package}
+            tone="warning"
+            label="Por reponer"
+            value={restockCount}
+            hint="Artículos bajo el mínimo"
+          />
+        )}
       </div>
       <PurchaseEntryForm
         suppliers={suppliers}
@@ -97,6 +147,10 @@ function PurchasesPage() {
         runtime={runtime}
         initialSupplierId={initialSupplierId}
         initialSearch={initialSearch}
+        restockInsights={restockInsights}
+        restockOpen={restockOpen}
+        onRestockOpenChange={setRestockOpen}
+        onApplySuggestedMin={handleApplySuggestedMin}
         onSubmit={async (input) => {
           const result = await registerPurchase(input);
           const purchase = runtime ? result.state.compras.find(row => row.id === result.result.id) : result;
