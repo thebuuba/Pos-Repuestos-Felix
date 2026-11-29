@@ -34,9 +34,9 @@ function SuppliersPage() {
   const [view, setView] = useState(() => {
     if (!runtime) return "cards";
     try {
-      return localStorage.getItem(VIEW_STORAGE_KEY) === "list" ? "list" : "cards";
+      return localStorage.getItem(VIEW_STORAGE_KEY) === "cards" ? "cards" : "list";
     } catch {
-      return "cards";
+      return "list";
     }
   });
   const changeView = (next) => {

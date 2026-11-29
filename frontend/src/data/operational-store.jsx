@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { PosStoreContext } from './pos-context.jsx';
 import { catalogCategories } from './catalog-options.js';
 import { purchaseOperation } from './operational-purchases.js';
+import { compareSuppliers } from '../lib/suppliers.js';
 import { isOwner, normalizeRole } from '../../../src/pos/roles.js';
 
 const adaptedProductCache = new WeakMap();
@@ -352,7 +353,9 @@ export function OperationalStoreProvider({ client, children }) {
     [rawState?.clientes, databaseId],
   );
   const suppliers = useMemo(
-    () => rawState?.suplidores.map(s => ({ ...recordIdentity(s, databaseId), ...readFields(s, supplierFields), balance: s.deuda ?? 0 })) ?? [],
+    () => rawState?.suplidores
+      .map(s => ({ ...recordIdentity(s, databaseId), ...readFields(s, supplierFields), balance: s.deuda ?? 0 }))
+      .sort(compareSuppliers) ?? [],
     [rawState?.suplidores, databaseId],
   );
   const formulas = useMemo(

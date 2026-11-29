@@ -112,6 +112,8 @@ Por petición posterior del dueño (29 de noviembre de 2026), los buscadores de 
 
 Por petición posterior del dueño (29 de noviembre de 2026): en **Ventas** la columna editable de precio unitario recibe holgura sin recortes (moviendo el botón de restaurar debajo junto a `Guardar P1/P2`) y se integra al flujo completo con **`Tab`** (`Buscador → Cantidad → Precio unit. → siguiente fila`); el catálogo `F2` abierto desde Ventas muestra la columna **Costo** exclusivamente para el **Dueño** (oculta para cajeros); y la pantalla operativa **Abrir caja** sustituye los botones fijos `2,000–10,000` por 6 casillas editables precargadas de monedas y billetes (`40×5`, `40×10`, `40×25`, `40×50`, `40×100`, `6×500` = `RD$ 10,600`) con recálculo en vivo y accesos `Base (10,600)` y `En 0`.
 
+Por petición posterior del usuario (29 de noviembre de 2026), los **Suplidores** operativos se ordenan automáticamente por su número inicial (`00`, `01`, `02`, `03`… `43`, y los sin número al final alfabéticamente) en todo el sistema (Suplidores, selector de Compras, Cuentas x pagar, Recordatorios y `Ctrl+K`), y la pantalla operativa de **Suplidores** abre por defecto en vista **Lista** (de arriba hacia abajo, conservando el botón **Tarjetas** y su preferencia guardada; la referencia de Polymet conserva Tarjetas).
+
 ## Criterio de aceptación
 
 Por petición del usuario, los montos rápidos del cobro en efectivo muestran «Exacto» y los billetes de RD$50, RD$100, RD$200, RD$500, RD$1,000 y RD$2,000. Cada botón establece el monto recibido; «Exacto» usa el total de la venta. Se conservan todos los billetes aunque uno coincida con el total, con el estilo compartido y ajuste en varias filas según el ancho.

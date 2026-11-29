@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 import pg from 'pg';
 import { chromium } from 'playwright-core';
 import { buildOperational } from '../scripts/build-operational.mjs';
+import { compareSuppliers } from '../frontend/src/lib/suppliers.js';
 import { migrateDatabase } from '../src/db/migrations.js';
 import { createApp } from '../src/server.js';
 import { DesktopLedger } from '../src/desktop/ledger.js';
@@ -343,11 +344,26 @@ test('Puntos 1-5 de Compras: Referencia global, fecha de factura, descripción c
     assert.ok(overflow <= 0, `Desbordamiento en Compras a ${width}px: ${overflow}px`);
   }
 
-  // 8. Suplidores: crear y editar cálculo del suplidor directo en la ficha y abrir Compras preseleccionado
+  // 8. Suplidores: vista Lista por defecto, orden numérico (00, 01, 02, 06, 10...), editar cálculo y abrir Compras preseleccionado
   await page.setViewportSize({ width: 1366, height: 768 });
+  await write('suplidores', { nombre: '06 PERCO TEST', rnc: '131000006', diasCredito: 30 });
+  await write('suplidores', { nombre: '10 SERVI TEST', rnc: '131000010', diasCredito: 30 });
+  await write('suplidores', { nombre: '00 IMPOR CERO', rnc: '131000000', diasCredito: 30 });
+  await write('suplidores', { nombre: '02 IMPOR DOS', rnc: '131000002', diasCredito: 30 });
+  await write('suplidores', { nombre: '01 IMPOR UNO', rnc: '131000001', diasCredito: 30 });
   const customSupp = await write('suplidores', { nombre: 'Suplidor Cálculo Directo', rnc: '131777888', diasCredito: 20 });
   await page.goto(origin + '/suplidores');
-  await main.getByRole('button', { name: 'Editar cálculo de Suplidor Cálculo Directo' }).click();
+  // Debe abrir en vista Lista (tabla de arriba hacia abajo) por defecto
+  await main.getByRole('table').waitFor();
+  const orderedNames = await main.locator('tbody tr td:first-child p.font-semibold').allTextContents();
+  assert.deepEqual(
+    orderedNames.slice(0, 5),
+    ['00 IMPOR CERO', '01 IMPOR UNO', '02 IMPOR DOS', '06 PERCO TEST', '10 SERVI TEST'],
+    `Los suplidores numerados deben aparecer en orden numérico de arriba hacia abajo: ${JSON.stringify(orderedNames)}`,
+  );
+
+  const listRow = main.getByRole('row').filter({ hasText: 'Suplidor Cálculo Directo' });
+  await listRow.getByRole('button', { name: 'Editar cálculo de Suplidor Cálculo Directo' }).click();
   const sheet = page.getByRole('dialog');
   await sheet.getByLabel('Factor de costo').fill('1.15');
   await sheet.getByLabel('Recargo P/Mayor %').fill('10');
@@ -358,32 +374,43 @@ test('Puntos 1-5 de Compras: Referencia global, fecha de factura, descripción c
   await sheet.getByRole('button', { name: 'Guardar cambios' }).click();
   await sheet.waitFor({ state: 'hidden' });
 
-  const suppCard = main.getByRole('button', { name: 'Editar cálculo de Suplidor Cálculo Directo' }).locator('xpath=..');
-  await suppCard.getByText(/×1\.15/).waitFor();
-  await suppCard.getByRole('link', { name: 'Registrar compra' }).click();
+  await listRow.getByText(/×1\.15/).waitFor();
+  await listRow.getByRole('link', { name: 'Registrar compra con Suplidor Cálculo Directo' }).click();
   await page.waitForURL(new RegExp(`/compras\\?suplidor=${customSupp.result.id}$`));
   assert.match(await main.getByRole('combobox', { name: 'Suplidor', exact: true }).textContent(), /Suplidor Cálculo Directo/);
   await main.getByText('Costo (×1.15)').waitFor();
+  // Confirmar que el selector de Suplidor en Compras también respeta el orden numérico 00..10
+  await main.getByRole('combobox', { name: 'Suplidor', exact: true }).click();
+  const comboList = page.getByRole('listbox', { name: 'Suplidores' });
+  await comboList.waitFor();
+  const comboNames = await comboList.locator('[role="option"] p.font-medium').allTextContents();
+  assert.deepEqual(
+    comboNames.slice(0, 5),
+    ['00 IMPOR CERO', '01 IMPOR UNO', '02 IMPOR DOS', '06 PERCO TEST', '10 SERVI TEST'],
+    `Selector de Compras debe conservar orden numérico: ${JSON.stringify(comboNames)}`,
+  );
+  await page.keyboard.press('Escape');
 
-  // Editar el mismo cálculo desde Suplidores actualiza la fórmula existente sin duplicar
+  // Cambiar a vista Tarjetas, confirmar persistencia al recargar, editar cálculo y volver a Lista
   await page.goto(origin + '/suplidores');
-  // Cambiar a vista de Lista y confirmar tabla, persistencia al recargar, edición de cálculo y enlace a Compras
-  await main.getByRole('button', { name: 'Lista', exact: true }).click();
   await main.getByRole('table').waitFor();
+  await main.getByRole('button', { name: 'Tarjetas', exact: true }).click();
+  assert.equal(await main.getByRole('table').count(), 0);
   await page.reload();
-  await main.getByRole('table').waitFor();
-  const listRow = main.getByRole('row').filter({ hasText: 'Suplidor Cálculo Directo' });
-  await listRow.getByText(/×1\.15/).waitFor();
-  await listRow.getByRole('button', { name: 'Editar cálculo de Suplidor Cálculo Directo' }).click();
+  await main.getByRole('button', { name: 'Editar cálculo de Suplidor Cálculo Directo' }).waitFor();
+  assert.equal(await main.getByRole('table').count(), 0);
+  const suppCard = main.getByRole('button', { name: 'Editar cálculo de Suplidor Cálculo Directo' }).locator('xpath=..');
+  await suppCard.getByText(/×1\.15/).waitFor();
+  await suppCard.getByRole('button', { name: 'Editar cálculo de Suplidor Cálculo Directo' }).click();
   await sheet.getByLabel('Factor de costo').fill('1.1092');
   await sheet.getByRole('button', { name: 'Guardar cambios' }).click();
   await sheet.waitFor({ state: 'hidden' });
-  await listRow.getByText(/×1\.1092/).waitFor();
-  await listRow.getByRole('link', { name: 'Registrar compra con Suplidor Cálculo Directo' }).click();
+  await suppCard.getByText(/×1\.1092/).waitFor();
+  await suppCard.getByRole('link', { name: 'Registrar compra' }).click();
   await page.waitForURL(new RegExp(`/compras\\?suplidor=${customSupp.result.id}$`));
   await page.goto(origin + '/suplidores');
-  await main.getByRole('button', { name: 'Tarjetas', exact: true }).click();
-  assert.equal(await main.getByRole('table').count(), 0);
+  await main.getByRole('button', { name: 'Lista', exact: true }).click();
+  await main.getByRole('table').waitFor();
   const finalState = (await (await fetch(origin + '/api/state')).json()).state;
   const linkedFormula = finalState.formulas.find(f => f.nombre === 'Fórmula Suplidor Cálculo Directo');
   assert.ok(linkedFormula, 'Debe existir la fórmula creada desde Suplidores');
@@ -391,6 +418,32 @@ test('Puntos 1-5 de Compras: Referencia global, fecha de factura, descripción c
   assert.equal(finalState.formulas.filter(f => f.nombre === 'Fórmula Suplidor Cálculo Directo').length, 1);
   assert.equal(finalState.suplidores.find(s => s.id === customSupp.result.id).formulaId, linkedFormula.id);
   assert.deepEqual(errors, []);
+});
+
+test('compareSuppliers ordena prefijos numéricos (00, 01, 02, 06, 10...) y separa nombres sin número', () => {
+  const input = [
+    { id: 2, name: '06 PERCO' },
+    { id: 10, name: '3M DOMINICANA' },
+    { id: 12, name: '10 SERVI' },
+    { id: 3, name: '00 IMPORTADORA' },
+    { id: 9, name: 'AUTO REPUESTOS' },
+    { id: 5, name: '02 IMPORTADORA' },
+    { id: 4, name: '01 IMPORTADORA' },
+    { id: 8, name: '2 SIN CERO' },
+    { id: 44, name: '43 ULTIMO' },
+  ];
+  const sorted = [...input].sort(compareSuppliers).map(s => s.name);
+  assert.deepEqual(sorted, [
+    '00 IMPORTADORA',
+    '01 IMPORTADORA',
+    '02 IMPORTADORA',
+    '2 SIN CERO',
+    '06 PERCO',
+    '10 SERVI',
+    '43 ULTIMO',
+    '3M DOMINICANA',
+    'AUTO REPUESTOS',
+  ]);
 });
 
 test('migración 20261125160000 rellena public.productos.referencia desde pos_privado.netpos_catalogo sin pisar ediciones manuales', async () => {
