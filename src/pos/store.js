@@ -12,6 +12,7 @@ import {
   openWorkshopAccount, presentWorkshopAccount, returnWorkshopItem,
 } from './workshop-operations.js';
 import { presentReminder, reminderOperation } from './reminder-operations.js';
+import { heldSaleOperation, presentHeldSale } from './held-sale-operations.js';
 export { fail } from './operation-fields.js';
 
 export const maintenanceLock = 74198232;
@@ -204,6 +205,12 @@ export async function snapshot(client, databaseLabel, { compact = false } = {}) 
         'despachado_por', despachado_por, 'retirado_por', retirado_por, 'creado_en', creado_en
       ) ORDER BY id) AS items
       FROM public.cuentas_taller_items GROUP BY cuenta_id
+    ),
+    held_sale_lines AS (
+      SELECT espera_id, json_agg(json_build_object(
+        'id', id, 'producto_id', producto_id, 'nivel_precio', nivel_precio, 'cantidad', cantidad::text
+      ) ORDER BY id) AS items
+      FROM public.ventas_espera_items GROUP BY espera_id
     )
     SELECT json_build_object(
       'databaseId', s.database_id,
@@ -279,7 +286,15 @@ export async function snapshot(client, databaseLabel, { compact = false } = {}) 
         'cliente_id', r.cliente_id, 'suplidor_id', r.suplidor_id, 'producto_id', r.producto_id,
         'creado_por', r.creado_por, 'completado_por', r.completado_por, 'completado_en', r.completado_en,
         'creado_en', r.creado_en, 'actualizado_en', r.actualizado_en
-      ) ORDER BY r.id) FROM public.recordatorios r WHERE r.activo), '[]'::json)
+      ) ORDER BY r.id) FROM public.recordatorios r WHERE r.activo), '[]'::json),
+      'ventas_espera', COALESCE((SELECT json_agg(json_build_object(
+        'id', ve.id, 'version', ve.version, 'etiqueta', ve.etiqueta,
+        'cliente_id', ve.cliente_id, 'cliente_nombre', ve.cliente_nombre,
+        'comprobante', ve.comprobante, 'condicion', ve.condicion, 'metodo_pago', ve.metodo_pago,
+        'descuento_modo', ve.descuento_modo, 'descuento_valor', ve.descuento_valor,
+        'creado_por', ve.creado_por, 'creado_en', ve.creado_en, 'actualizado_en', ve.actualizado_en,
+        'items', COALESCE(hl.items, '[]'::json)
+      ) ORDER BY ve.id) FROM public.ventas_espera ve LEFT JOIN held_sale_lines hl ON hl.espera_id=ve.id WHERE ve.activo), '[]'::json)
     ) AS payload
     FROM pos_privado.sistema s WHERE s.id = 1
   `)).rows[0]?.payload;
@@ -305,6 +320,7 @@ export async function snapshot(client, databaseLabel, { compact = false } = {}) 
       movimientos: row.movimientos.map(m => ({ ...m, creado_en: iso(m.creado_en) })),
       cuentasTaller: (row.cuentas_taller || []).map(a => presentWorkshopAccount(a, a.items)),
       recordatorios: (row.recordatorios || []).map(presentReminder),
+      ventasEspera: (row.ventas_espera || []).map(h => presentHeldSale(h, h.items)),
     },
   };
 }
@@ -462,6 +478,24 @@ async function fetchWorkshopSlice(client, ids) {
   return list.map(a => presentWorkshopAccount(a, a.items));
 }
 
+async function fetchHeldSalesSlice(client, ids) {
+  if (!ids.length) return [];
+  const list = (await client.query(`
+    SELECT COALESCE(json_agg(json_build_object(
+      'id', ve.id, 'version', ve.version, 'etiqueta', ve.etiqueta,
+      'cliente_id', ve.cliente_id, 'cliente_nombre', ve.cliente_nombre,
+      'comprobante', ve.comprobante, 'condicion', ve.condicion, 'metodo_pago', ve.metodo_pago,
+      'descuento_modo', ve.descuento_modo, 'descuento_valor', ve.descuento_valor,
+      'creado_por', ve.creado_por, 'creado_en', ve.creado_en, 'actualizado_en', ve.actualizado_en,
+      'items', COALESCE((SELECT json_agg(json_build_object(
+        'id', i.id, 'producto_id', i.producto_id, 'nivel_precio', i.nivel_precio, 'cantidad', i.cantidad::text
+      ) ORDER BY i.id) FROM public.ventas_espera_items i WHERE i.espera_id=ve.id), '[]'::json)
+    ) ORDER BY ve.id), '[]'::json) AS rows
+    FROM public.ventas_espera ve WHERE ve.id = ANY($1::bigint[]) AND ve.activo
+  `, [ids])).rows[0].rows;
+  return list.map(h => presentHeldSale(h, h.items));
+}
+
 async function buildDelta(client, method, path, body, result, databaseLabel, baseRevision, priorMovementId = null) {
   const version = await snapshotVersion(client, databaseLabel);
   const changes = {};
@@ -472,6 +506,7 @@ async function buildDelta(client, method, path, body, result, databaseLabel, bas
     changes.clientesUpsert = await fetchCustomersSlice(client, [Number(body.clienteId)]);
     changes.facturasUpsert = await fetchSalesSlice(client, [result.id]);
     changes.secuenciasNcf = presentNcf((await client.query('SELECT id,tipo,prefijo,inicio,fin,actual,vencimiento::text AS vencimiento,activa,version FROM public.secuencias_ncf ORDER BY id')).rows);
+    if (result.closedHoldId) changes.ventasEsperaDelete = [result.closedHoldId];
     if (priorMovementId !== null) changes.movimientosUpsert = await fetchMovementsSince(client, priorMovementId);
   } else if (method === 'POST' && /^\/api\/ventas\/\d+\/anular$/.test(path)) {
     const [saleRow] = await fetchSalesSlice(client, [result.id]);
@@ -546,6 +581,9 @@ async function buildDelta(client, method, path, body, result, databaseLabel, bas
         FROM public.recordatorios WHERE id=$1 AND activo`, [result.id])).rows;
       changes.recordatoriosUpsert = remRows.map(presentReminder);
     }
+  } else if (/^\/api\/espera(?:\/\d+)?$/.test(path)) {
+    if (method === 'DELETE') changes.ventasEsperaDelete = [result.id];
+    else changes.ventasEsperaUpsert = await fetchHeldSalesSlice(client, [result.id]);
   } else if (method === 'PUT' && path === '/api/configuracion') {
     const cfg = (await client.query('SELECT id,empresa,rnc,tel,correo,direccion,tasa_itbis::text AS tasa_itbis,redondeo,nivel_precio_predeterminado,formato_impresion,pie_ticket,permitir_stock_negativo,meta_diaria::text AS meta_diaria,version FROM public.configuracion ORDER BY id LIMIT 1')).rows[0];
     Object.assign(changes, presentConfig(cfg));
@@ -825,13 +863,30 @@ async function sale(client, body, occurredAt, allowNcf = true, actor = null) {
     }
   }
   if (body.condicion === 'Credito') {
-    if (customer.es_contado || customer.limite_credito === null) fail('Configura el límite de crédito de este cliente antes de vender a crédito.');
-    const debt = (await client.query(`SELECT (c.saldo_apertura
-      + COALESCE((SELECT sum(v.total) FROM ventas v WHERE v.cliente_id=c.id AND v.condicion='Credito' AND v.estado='activa'),0)
-      - COALESCE((SELECT sum(a.monto) FROM abonos_cuentas a JOIN ventas v ON v.id=a.venta_id WHERE v.cliente_id=c.id AND v.condicion='Credito' AND v.estado='activa'),0)
-    )::text AS deuda FROM clientes c WHERE c.id=$1`, [customer.id])).rows[0].deuda;
-    const debtCents = debt.startsWith('-') ? -cents(debt.slice(1)) : cents(debt);
-    if (debtCents + totals.total > cents(customer.limite_credito)) fail('La venta supera el crédito disponible del cliente.', 409);
+    if (customer.es_contado) fail('Selecciona un cliente registrado para vender a crédito.');
+    const limitCents = customer.limite_credito === null ? 0n : cents(customer.limite_credito);
+    if (limitCents > 0n) {
+      const debt = (await client.query(`SELECT (c.saldo_apertura
+        + COALESCE((SELECT sum(v.total) FROM ventas v WHERE v.cliente_id=c.id AND v.condicion='Credito' AND v.estado='activa'),0)
+        - COALESCE((SELECT sum(a.monto) FROM abonos_cuentas a JOIN ventas v ON v.id=a.venta_id WHERE v.cliente_id=c.id AND v.condicion='Credito' AND v.estado='activa'),0)
+      )::text AS deuda FROM clientes c WHERE c.id=$1`, [customer.id])).rows[0].deuda;
+      const debtCents = debt.startsWith('-') ? -cents(debt.slice(1)) : cents(debt);
+      if (debtCents + totals.total > limitCents) fail('La venta supera el crédito disponible del cliente.', 409);
+    }
+  }
+  let closedHoldId = null;
+  if (body.esperaId !== undefined && body.esperaId !== null) {
+    const holdId = id(body.esperaId, 'la venta en espera');
+    const holdRow = (await client.query('SELECT id, activo, version FROM public.ventas_espera WHERE id=$1 FOR UPDATE', [holdId])).rows[0];
+    if (!holdRow || !holdRow.activo) fail('Esta venta en espera ya fue facturada o retirada en otro equipo.', 409);
+    if (body.versionEspera !== undefined && body.versionEspera !== null && Number(holdRow.version) !== id(body.versionEspera, 'la versión de la venta en espera')) {
+      fail('Esta venta en espera cambió en otro equipo. Actualiza antes de facturarla.', 409);
+    }
+    await client.query(
+      'UPDATE public.ventas_espera SET activo=false, version=version+1, actualizado_en=COALESCE($2::timestamptz,clock_timestamp()) WHERE id=$1',
+      [holdId, occurredAt ?? null],
+    );
+    closedHoldId = holdId;
   }
   const saleDate = (await client.query("SELECT (COALESCE($1::timestamptz,clock_timestamp()) AT TIME ZONE 'America/Santo_Domingo')::date::text AS d", [occurredAt ?? null])).rows[0].d;
   const dueDate = body.condicion === 'Credito' ? (requestedDue ?? addDaysIso(saleDate, 30)) : null;
@@ -850,7 +905,7 @@ async function sale(client, body, occurredAt, allowNcf = true, actor = null) {
     await movement(client, p.id, -item.quantity, p.stock, 'venta', detail.id, '', occurredAt);
   }
   await client.query('UPDATE turnos_caja SET version=version+1 WHERE id=$1', [turn.id]);
-  return { id: number(header.id) };
+  return { id: number(header.id), ...(closedHoldId ? { closedHoldId } : {}) };
 }
 async function purchase(client, body, occurredAt) {
   const supplier = (await client.query('SELECT * FROM suplidores WHERE id=$1 AND activo FOR SHARE', [id(body.suplidorId)])).rows[0];
@@ -1005,6 +1060,9 @@ async function execute(client, method, path, body, actor, occurredAt, context) {
   const reminderMatch = path.match(/^\/api\/recordatorios(?:\/(\d+))?$/);
   if (reminderMatch && (reminderMatch[1] ? ['PUT', 'DELETE'].includes(method) : method === 'POST'))
     return reminderOperation(client, method, reminderMatch[1] ? id(Number(reminderMatch[1])) : null, body, actor, occurredAt);
+  const heldMatch = path.match(/^\/api\/espera(?:\/(\d+))?$/);
+  if (heldMatch && (heldMatch[1] ? ['PUT', 'DELETE'].includes(method) : method === 'POST'))
+    return heldSaleOperation(client, method, heldMatch[1] ? id(Number(heldMatch[1])) : null, body, actor, occurredAt);
   if (method === 'PUT' && path === '/api/configuracion') return settingsOperation(client, body);
   if (method === 'POST' && path === '/api/ventas') return sale(client, body, occurredAt, context.allowNcf !== false, actor);
   if (method === 'POST' && path === '/api/compras') return purchase(client, body, occurredAt);

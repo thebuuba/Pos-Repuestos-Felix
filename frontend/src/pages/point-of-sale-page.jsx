@@ -387,7 +387,7 @@ export function OperationalPointOfSalePage() {
     customerId, setCustomerId, comprobante, setComprobante, condition, setCondition,
     paymentMethod, setPaymentMethod, discountMode, setDiscountMode, discountValue, setDiscountValue, discountError,
     discountPercent, setDiscountPercent, received, setReceived, priceLevel, setPriceLevel,
-    items, setItems, heldSales, activeHoldLabel, holdCurrentSale, resumeHeldSale, renameHeldSale, removeHeldSale, openQuote,
+    items, setItems, heldSales, activeHoldId, activeHoldLabel, holdBusy, holdCurrentSale, resumeHeldSale, renameHeldSale, removeHeldSale, openQuote,
     receipt, failure, sending, customer, lines, totals,
     locked, disabledReason, resetSale, editQuantity, checkout } = useSaleDraft();
   const operationalCartQuantities = useMemo(() => {
@@ -403,6 +403,24 @@ export function OperationalPointOfSalePage() {
   const [heldOpen, setHeldOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [reprintSale, setReprintSale] = useState(null);
+
+  const openHeldSales = useCallback(() => {
+    setHeldOpen(true);
+    if (typeof window !== "undefined" && window.__FELIX_DESKTOP__) {
+      fetch("/api/desktop/sync", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ background: true }),
+      })
+        .catch(() => {})
+        .finally(() => {
+          runtime.reload({ background: true }).catch(() => {});
+        });
+    } else {
+      runtime.reload({ background: true }).catch(() => {});
+    }
+  }, [runtime]);
 
   const recoveryIssue = runtime.recoveryIssue?.operationId === failure?.operationId ? runtime.recoveryIssue : null;
   const todayIso = businessTodayIso();
@@ -457,7 +475,7 @@ export function OperationalPointOfSalePage() {
     comprobante,
     setComprobante,
     setReceived,
-    setHeldOpen,
+    openHeldSales,
     openQuote,
     resetSale,
   };
@@ -532,10 +550,10 @@ export function OperationalPointOfSalePage() {
         ue(LEVEL_NAMES[next]);
         return;
       }
-      if (event.key === "F6" && noMods) {
+      if (event.key === "F11" && noMods) {
         event.preventDefault();
         if (event.repeat) return;
-        st.setHeldOpen(true);
+        st.openHeldSales();
         return;
       }
       if (event.key === "F7" && noMods) {
@@ -686,10 +704,11 @@ export function OperationalPointOfSalePage() {
             <Printer className="h-4 w-4" />
           </Button>
           <Button
-            disabled={locked || (!items.length && !heldSales.length)}
+            disabled={locked}
             variant="outline"
             className="h-11 rounded-xl bg-card"
-            onClick={() => setHeldOpen(true)}
+            onClick={openHeldSales}
+            title="Ventas en espera (F11)"
           >
             <CirclePause />
             <span>En espera</span>
@@ -789,7 +808,9 @@ export function OperationalPointOfSalePage() {
         currentItemCount={items.length}
         currentTotal={totals.total}
         customer={customer}
+        activeHoldId={activeHoldId}
         activeHoldLabel={activeHoldLabel}
+        busy={holdBusy}
         heldSales={heldSales}
         onHoldCurrent={holdCurrentSale}
         onResume={resumeHeldSale}

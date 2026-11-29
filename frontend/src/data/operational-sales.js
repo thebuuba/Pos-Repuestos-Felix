@@ -91,7 +91,7 @@ export function quoteSale(items, percent, discount = 0) {
   };
 }
 
-export function saleRequest(items, settings, customerId, condition, comprobante, cashSession, paymentMethod, discount = 0, dueDate = null) {
+export function saleRequest(items, settings, customerId, condition, comprobante, cashSession, paymentMethod, discount = 0, dueDate = null, hold = null) {
   if (!items.length || items.some(item => item.product.databaseId !== settings.databaseId)) {
     throw new Error('Revisa la base y los artículos de la venta.');
   }
@@ -110,10 +110,14 @@ export function saleRequest(items, settings, customerId, condition, comprobante,
       }
     }
   }
+  const holdFields = hold && Number.isSafeInteger(hold.id) && hold.id > 0 && Number.isSafeInteger(hold.version) && hold.version > 0
+    ? { esperaId: hold.id, versionEspera: hold.version }
+    : {};
   return { databaseId: settings.databaseId, clienteId: customerId,
     ...(cashSession ? { cajaId: cashSession.id, metodoPago: condition === 'credito' ? 'credito' : paymentMethod } : {}),
     condicion: condition === 'credito' ? 'Credito' : 'Contado', tipoComprobante: comprobante,
     ...discountField,
+    ...holdFields,
     ...(condition === 'credito' && dueDate ? { vencimiento: dueDate } : {}),
     versionConfiguracion: settings.version,
     items: items.map(({ product, priceLevel, quantity }) => ({ productoId: product.id, versionProducto: product.version,

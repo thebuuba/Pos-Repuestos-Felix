@@ -68,15 +68,26 @@ const v11 = {
     'completado_en', 'activo', 'version', 'creado_en', 'actualizado_en',
   ],
 };
-// Parent rows precede children; reverse order is safe for transactional restore.
-export const tables = {
+const v12 = {
   ...v11,
   venta_detalles: [...v11.venta_detalles, 'costo_unitario'],
   cuentas_taller_items: [...v11.cuentas_taller_items, 'costo_unitario'],
 };
-export const CURRENT_BACKUP_VERSION = 12;
+// Parent rows precede children; reverse order is safe for transactional restore.
+export const tables = {
+  ...v12,
+  ventas_espera: [
+    'id', 'etiqueta', 'cliente_id', 'cliente_nombre', 'comprobante', 'condicion',
+    'metodo_pago', 'descuento_modo', 'descuento_valor', 'creado_por',
+    'activo', 'version', 'creado_en', 'actualizado_en',
+  ],
+  ventas_espera_items: [
+    'id', 'espera_id', 'producto_id', 'nivel_precio', 'cantidad',
+  ],
+};
+export const CURRENT_BACKUP_VERSION = 13;
 export const LEGACY_SYNC_BACKUP_VERSION = 9;
-const versionLayouts = { 2: v2, 3: v3, 4: v4, 5: v5, 6: v6, 7: v7, 8: v8, 9: v9, 10: v10, 11: v11, 12: tables };
+const versionLayouts = { 2: v2, 3: v3, 4: v4, 5: v5, 6: v6, 7: v7, 8: v8, 9: v9, 10: v10, 11: v11, 12: v12, 13: tables };
 export function layoutForVersion(version) {
   return versionLayouts[version] ?? null;
 }
@@ -93,7 +104,7 @@ function validIsoDate(value, label = 'Fecha documental inválida.') {
 const preferenceFields = { redondeo: 'redondeo', nivel_precio_predeterminado: 'nivelPrecioPredeterminado',
   formato_impresion: 'formatoImpresion', permitir_stock_negativo: 'permitirStockNegativo' };
 const moneyColumns = new Set(['costo', 'costo_unitario', 'precio', 'precio1', 'precio2', 'precio3', 'base', 'itbis', 'total','fondo','esperado','contado','ventas','monto','descuento']);
-const optionalTextColumns = new Set(['rnc', 'tel', 'cliente_rnc', 'motivo', 'correo', 'direccion', 'contacto', 'pie_ticket', 'marca', 'categoria', 'ubicacion', 'referencia', 'nota', 'mecanico', 'vehiculo', 'retirado_por', 'hora_limite', 'creado_por', 'completado_por']);
+const optionalTextColumns = new Set(['rnc', 'tel', 'cliente_rnc', 'motivo', 'correo', 'direccion', 'contacto', 'pie_ticket', 'marca', 'categoria', 'ubicacion', 'referencia', 'nota', 'mecanico', 'vehiculo', 'retirado_por', 'hora_limite', 'creado_por', 'completado_por', 'descuento_valor']);
 function validateBackupRow(table, row, columns, version) {
   if (!exactKeys(row, columns)) fail(`Fila inválida en ${table}.`);
   if (table === 'formulas_precios') formulaValues(row.factor_costo, row.recargo1, row.recargo2, row.recargo3);
@@ -107,7 +118,8 @@ function validateBackupRow(table, row, columns, version) {
       (table === 'abonos_cuentas' && ['venta_id','compra_id','caja_id'].includes(key)) ||
       (table === 'cuentas_taller' && ['venta_id','cerrada_en'].includes(key)) ||
       (table === 'cuentas_taller_items' && key === 'costo_unitario') ||
-      (table === 'recordatorios' && ['fecha_limite','cliente_id','suplidor_id','producto_id','completado_por','completado_en'].includes(key)))) continue;
+      (table === 'recordatorios' && ['fecha_limite','cliente_id','suplidor_id','producto_id','completado_por','completado_en'].includes(key)) ||
+      (table === 'ventas_espera' && key === 'cliente_id'))) continue;
     if (key === 'id' || key === 'version' || key.endsWith('_id')) {
       if (value === null && ['venta_detalle_id', 'compra_detalle_id', 'formula_id'].includes(key)) continue;
       if (!['number', 'string'].includes(typeof value) || !/^[1-9]\d*$/.test(String(value)) || !Number.isSafeInteger(Number(value))) fail(`Identificador inválido en ${table}.`);
@@ -147,6 +159,16 @@ function validateBackupRow(table, row, columns, version) {
       if (!['baja', 'media', 'alta'].includes(value)) fail('Prioridad inválida en recordatorios.');
     } else if (table === 'recordatorios' && key === 'estado') {
       if (!['pendiente', 'completado'].includes(value)) fail('Estado inválido en recordatorios.');
+    } else if (table === 'ventas_espera' && key === 'comprobante') {
+      if (!['B01', 'B02', 'B14'].includes(value)) fail('Comprobante inválido en ventas_espera.');
+    } else if (table === 'ventas_espera' && key === 'condicion') {
+      if (!['contado', 'credito'].includes(value)) fail('Condición inválida en ventas_espera.');
+    } else if (table === 'ventas_espera' && key === 'metodo_pago') {
+      if (!['efectivo', 'tarjeta', 'transferencia'].includes(value)) fail('Método de pago inválido en ventas_espera.');
+    } else if (table === 'ventas_espera' && key === 'descuento_modo') {
+      if (!['percent', 'amount'].includes(value)) fail('Modo de descuento inválido en ventas_espera.');
+    } else if (table === 'ventas_espera_items' && key === 'nivel_precio') {
+      if (!['p1', 'p2', 'p3'].includes(value)) fail('Nivel de precio inválido en ventas_espera_items.');
     } else if (key.endsWith('_en')) {
       const timestamp = version >= 6 ? /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3,6}Z$/ : /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
       if (typeof value !== 'string' || !timestamp.test(value) || !Number.isFinite(Date.parse(value))) fail('Fecha de registro inválida.');

@@ -239,6 +239,25 @@ function actions(client) {
       productoId: r.productId ?? null,
     })),
     deleteReminder: record('recordatorios'),
+    saveHeldSale: record('espera', h => {
+      const payload = {};
+      if (Object.hasOwn(h, 'label')) payload.etiqueta = h.label;
+      if (Object.hasOwn(h, 'customerId')) payload.clienteId = h.customerId ?? null;
+      if (Object.hasOwn(h, 'comprobante')) payload.comprobante = h.comprobante;
+      if (Object.hasOwn(h, 'condition')) payload.condicion = h.condition;
+      if (Object.hasOwn(h, 'paymentMethod')) payload.metodoPago = h.paymentMethod;
+      if (Object.hasOwn(h, 'discountMode')) payload.descuentoModo = h.discountMode;
+      if (Object.hasOwn(h, 'discountValue')) payload.descuentoValor = h.discountValue ?? '';
+      if (Object.hasOwn(h, 'items')) {
+        payload.items = h.items.map(item => ({
+          productoId: item.productId,
+          nivelPrecio: item.priceLevel || 'p1',
+          cantidad: Number(Number(item.quantity).toFixed(2)),
+        }));
+      }
+      return payload;
+    }),
+    deleteHeldSale: record('espera'),
     updateSettings: durableAction(client, settingsOperation),
     openWorkshopAccount: durableAction(client, ({ databaseId, ...payload }) => ({
       databaseId, method: 'POST', path: '/api/taller', payload,
@@ -395,6 +414,31 @@ export function OperationalStoreProvider({ client, children }) {
     })),
     [rawState?.recordatorios, databaseId],
   );
+  const heldSales = useMemo(
+    () => (rawState?.ventasEspera ?? [])
+      .map(h => ({
+        ...recordIdentity(h, databaseId),
+        label: h.etiqueta,
+        customerId: h.clienteId ?? null,
+        customerName: h.clienteNombre || 'Cliente Contado',
+        comprobante: h.comprobante || 'B02',
+        condition: h.condicion || 'contado',
+        paymentMethod: h.metodoPago || 'efectivo',
+        discountMode: h.descuentoModo || 'percent',
+        discountValue: h.descuentoValor ?? '',
+        createdBy: h.creadoPor ?? '',
+        createdAt: h.creadoEn ?? null,
+        updatedAt: h.actualizadoEn ?? h.creadoEn ?? null,
+        items: (h.items ?? []).map(item => ({
+          id: item.id,
+          productId: item.productoId,
+          priceLevel: item.nivelPrecio || 'p1',
+          quantity: item.cantidad,
+        })),
+      }))
+      .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')) || b.id - a.id),
+    [rawState?.ventasEspera, databaseId],
+  );
   const rawRole = account.resolved ? account.role : (state.viewerRole ?? 'dueno');
   const role = normalizeRole(rawRole);
   const desktopMode = typeof window !== 'undefined' && Boolean(window.__FELIX_DESKTOP__);
@@ -405,8 +449,8 @@ export function OperationalStoreProvider({ client, children }) {
     readArchives: client.readArchives, archivePending: client.archivePending, logout: client.logout,
   }), [state, desktopMode, databaseId, snapshot?.revision, role, account, client]);
   const value = useMemo(() => ({
-    runtime, products, categories, customers, suppliers, formulas, settings, workshopAccounts, reminders, ...docsAndCash, ...writes,
-  }), [runtime, products, categories, customers, suppliers, formulas, settings, workshopAccounts, reminders, docsAndCash, writes]);
+    runtime, products, categories, customers, suppliers, formulas, settings, workshopAccounts, reminders, heldSales, ...docsAndCash, ...writes,
+  }), [runtime, products, categories, customers, suppliers, formulas, settings, workshopAccounts, reminders, heldSales, docsAndCash, writes]);
   return <PosStoreContext.Provider value={value}>
     {children}
   </PosStoreContext.Provider>;

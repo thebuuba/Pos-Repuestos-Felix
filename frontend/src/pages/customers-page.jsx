@@ -274,7 +274,7 @@ function CustomersPage() {
                           </div>
                         ) : (
                           <span className="text-xs text-muted-foreground">
-                            {"Solo contado"}
+                            {runtime ? "Sin tope" : "Solo contado"}
                           </span>
                         )}
                       </td>
@@ -343,7 +343,10 @@ function CustomersPage() {
         onOpenChange={setFormOpen}
         title={editing ? "Editar cliente" : "Nuevo cliente"}
         description="Si el cliente pide crédito fiscal (B01), registra su RNC."
-        fields={runtime && !runtime.isOwner ? FIELDS.filter((f) => f.key !== "creditLimit") : FIELDS}
+        fields={runtime
+          ? FIELDS.filter((f) => runtime.isOwner || f.key !== "creditLimit").map((f) =>
+              f.key === "creditLimit" ? { ...f, hint: "0 o vacío = crédito abierto sin bloqueo" } : f)
+          : FIELDS}
         initial={{
           name: editing?.name ?? "",
           rnc: editing?.rnc ?? "",

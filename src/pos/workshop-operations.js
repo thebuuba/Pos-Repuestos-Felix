@@ -330,16 +330,19 @@ export async function billWorkshopAccount(client, accountId, body, actor, occurr
   }
 
   if (body.condicion === 'Credito') {
-    if (customer.es_contado || customer.limite_credito === null) {
-      fail('Configura el límite de crédito de este cliente antes de pasar la cuenta a crédito.');
+    if (customer.es_contado) {
+      fail('Selecciona un cliente registrado antes de pasar la cuenta a crédito.');
     }
-    const debt = (await client.query(`SELECT (c.saldo_apertura
-      + COALESCE((SELECT sum(v.total) FROM ventas v WHERE v.cliente_id=c.id AND v.condicion='Credito' AND v.estado='activa'),0)
-      - COALESCE((SELECT sum(a.monto) FROM abonos_cuentas a JOIN ventas v ON v.id=a.venta_id WHERE v.cliente_id=c.id AND v.condicion='Credito' AND v.estado='activa'),0)
-    )::text AS deuda FROM clientes c WHERE c.id=$1`, [customer.id])).rows[0].deuda;
-    const debtCents = debt.startsWith('-') ? -cents(debt.slice(1)) : cents(debt);
-    if (debtCents + totals.total > cents(customer.limite_credito)) {
-      fail('La venta supera el crédito disponible del cliente.', 409);
+    const limitCents = customer.limite_credito === null ? 0n : cents(customer.limite_credito);
+    if (limitCents > 0n) {
+      const debt = (await client.query(`SELECT (c.saldo_apertura
+        + COALESCE((SELECT sum(v.total) FROM ventas v WHERE v.cliente_id=c.id AND v.condicion='Credito' AND v.estado='activa'),0)
+        - COALESCE((SELECT sum(a.monto) FROM abonos_cuentas a JOIN ventas v ON v.id=a.venta_id WHERE v.cliente_id=c.id AND v.condicion='Credito' AND v.estado='activa'),0)
+      )::text AS deuda FROM clientes c WHERE c.id=$1`, [customer.id])).rows[0].deuda;
+      const debtCents = debt.startsWith('-') ? -cents(debt.slice(1)) : cents(debt);
+      if (debtCents + totals.total > limitCents) {
+        fail('La venta supera el crédito disponible del cliente.', 409);
+      }
     }
   }
 

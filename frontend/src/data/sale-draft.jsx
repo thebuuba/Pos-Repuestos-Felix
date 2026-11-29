@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState } from 
 import { toast as ue } from 'sonner';
 import { usePosStore } from './pos-context.jsx';
 import { quoteSale, updateSaleLine, receiptFromConfirmation, saleRequest } from './operational-sales.js';
+import { maybeAutoOpenDrawerOnCashSale } from './cash-drawer.js';
 import { detectPostSaleStockCrossings } from './smart-notifications.js';
 import { suppressStockLiveToast } from './notification-state.js';
 import { ReceiptDialog } from '../components/pos/receipt-dialog.jsx';
@@ -10,16 +11,21 @@ import { businessTodayIso } from '../lib/dates.js';
 const SaleDraftContext = createContext(null);
 export const useSaleDraft = () => useContext(SaleDraftContext);
 
-function readHeldSales(databaseId) {
-  if (!databaseId) return [];
-  try {
-    const raw = JSON.parse(localStorage.getItem('felix-ventas-espera:' + databaseId) || '[]');
-    return Array.isArray(raw) ? raw.slice(0, 20) : [];
-  } catch { return []; }
+function cleanDiscountForHold(value) {
+  const raw = typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
+  return /^\d{1,12}(?:\.\d{1,2})?$/.test(raw) ? raw : '';
 }
-function writeHeldSales(databaseId, list) {
-  if (!databaseId) return;
-  try { localStorage.setItem('felix-ventas-espera:' + databaseId, JSON.stringify(list.slice(0, 20))); } catch { /* Optional local storage. */ }
+
+function sameHoldItems(a, b) {
+  if ((a?.length ?? 0) !== (b?.length ?? 0)) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (x.productId !== y.productId) return false;
+    if ((x.priceLevel || 'p1') !== (y.priceLevel || 'p1')) return false;
+    if (Math.round(Number(x.quantity) * 100) !== Math.round(Number(y.quantity) * 100)) return false;
+  }
+  return true;
 }
 
 const DRAFT_PREFIX = 'felix-venta-borrador:';
@@ -61,6 +67,8 @@ function restoreDraftState(saved, products, customers, cashCustomer, defaultPric
     discountValue: typeof saved.discountValue === 'string' ? saved.discountValue : '',
     received: typeof saved.received === 'string' ? saved.received : '',
     priceLevel: ['p1', 'p2'].includes(saved.priceLevel) ? saved.priceLevel : (defaultPriceLevel === 'p2' ? 'p2' : 'p1'),
+    activeHoldId: Number.isSafeInteger(saved.activeHoldId) && saved.activeHoldId > 0 ? saved.activeHoldId : null,
+    activeHoldVersion: Number.isSafeInteger(saved.activeHoldVersion) && saved.activeHoldVersion > 0 ? saved.activeHoldVersion : null,
     activeHoldLabel: typeof saved.activeHoldLabel === 'string' ? saved.activeHoldLabel : '',
   };
 }
@@ -69,7 +77,7 @@ function restoreDraftState(saved, products, customers, cashCustomer, defaultPric
 // loss unmounts this provider. A database change resets only the sale, preserving
 // other modules' open forms so their original versions can still be rejected.
 export function SaleDraftProvider({ children }) {
-  const { products, customers, settings, cashSession, runtime, registerSale } =
+  const { products, customers, settings, cashSession, runtime, heldSales: serverHeldSales, registerSale, saveHeldSale, deleteHeldSale } =
     usePosStore();
   const cashCustomer = customers.find((row) => row.isCashCustomer);
   const initialRecovery = useRef(runtime.pending?.path === '/api/ventas' && runtime.pending.id === runtime.saleOperationId ? runtime.pending.id : null);
@@ -104,8 +112,11 @@ export function SaleDraftProvider({ children }) {
   const [items, updateItems] = useState(() => initialDraft.current?.items ?? []);
   const itemsRef = useRef(items);
   itemsRef.current = items;
-  const [heldSales, setHeldSales] = useState(() => readHeldSales(runtime.databaseId));
+  const [activeHoldId, setActiveHoldId] = useState(() => initialDraft.current?.activeHoldId ?? null);
+  const [activeHoldVersion, setActiveHoldVersion] = useState(() => initialDraft.current?.activeHoldVersion ?? null);
   const [activeHoldLabel, setActiveHoldLabel] = useState(() => initialDraft.current?.activeHoldLabel ?? "");
+  const [holdBusy, setHoldBusy] = useState(false);
+  const holdBusyRef = useRef(false);
   const [receipt, setReceipt] = useState(null);
   const [failure, setFailure] = useState(null);
   const [sending, setSending] = useState(false);
@@ -116,6 +127,36 @@ export function SaleDraftProvider({ children }) {
     () => new Map(products.map((p) => [p.id, p])),
     [products],
   );
+  const heldSales = useMemo(() => {
+    return (serverHeldSales || []).map((entry) => {
+      const quoteItems = [];
+      for (const saved of entry.items || []) {
+        const live = catalog.get(saved.productId);
+        if (!live) continue;
+        quoteItems.push({
+          key: `${live.id}-${saved.priceLevel || "p1"}`,
+          product: live,
+          priceLevel: saved.priceLevel || "p1",
+          quantity: saved.quantity,
+        });
+      }
+      let total = 0;
+      let itemCount = 0;
+      if (quoteItems.length > 0) {
+        try {
+          const quoted = quoteSale(quoteItems, settings.itbisRate, {
+            mode: entry.discountMode || "percent",
+            value: entry.discountValue || "",
+          });
+          total = quoted.totals.total;
+          itemCount = quoted.totals.items;
+        } catch {
+          itemCount = quoteItems.reduce((sum, i) => sum + (Number(i.quantity) || 0), 0);
+        }
+      }
+      return { ...entry, total, itemCount };
+    });
+  }, [serverHeldSales, catalog, settings.itbisRate]);
   const { lines, totals, discountError } = useMemo(
     () => quoteSale(items, settings.itbisRate, discount),
     [items, settings.itbisRate, discount],
@@ -132,7 +173,7 @@ export function SaleDraftProvider({ children }) {
   }, [items]);
   // Another tab's confirmation or a catalog refresh must not freeze this draft.
   // Checkout still waits for the shared journal; an already-sent sale stays locked.
-  const locked = sending || !!failure?.retry;
+  const locked = sending || holdBusy || !!failure?.retry;
   let disabledReason;
   if (runtime.connection !== "connected")
     disabledReason = "Conecta con el servicio para registrar la venta.";
@@ -143,15 +184,15 @@ export function SaleDraftProvider({ children }) {
   else if (!customer) disabledReason = "Selecciona un cliente activo.";
   else if (comprobante !== "B02" && !customer.rnc)
     disabledReason = "Selecciona un cliente con RNC.";
+  else if (condition === "credito" && customer.isCashCustomer)
+    disabledReason = "Selecciona un cliente con nombre para vender a crédito.";
   else if (
     condition === "credito" &&
-    (customer.isCashCustomer || !customer.creditLimit)
-  )
-    disabledReason = "Selecciona un cliente con crédito aprobado.";
-  else if (
-    condition === "credito" &&
+    customer.creditLimit !== null &&
+    customer.creditLimit !== undefined &&
+    Number(customer.creditLimit) > 0 &&
     Math.round(customer.balance * 100) + Math.round(totals.total * 100) >
-      Math.round(customer.creditLimit * 100)
+      Math.round(Number(customer.creditLimit) * 100)
   )
     disabledReason = "La venta excede el crédito disponible del cliente.";
   else if (items.some((item) => item.product.databaseId !== runtime.databaseId))
@@ -175,6 +216,8 @@ export function SaleDraftProvider({ children }) {
     setDiscountMode("percent");
     setDiscountValue("");
     setReceived("");
+    setActiveHoldId(null);
+    setActiveHoldVersion(null);
     setActiveHoldLabel("");
     setFailure(null);
     writeSavedDraft(currentDatabase.current, null);
@@ -194,6 +237,8 @@ export function SaleDraftProvider({ children }) {
       discountValue,
       received,
       priceLevel,
+      activeHoldId,
+      activeHoldVersion,
       activeHoldLabel,
       items: items.map((item) => ({
         productId: item.product.id,
@@ -201,7 +246,7 @@ export function SaleDraftProvider({ children }) {
         quantity: item.quantity,
       })),
     });
-  }, [draftDatabase, runtime.databaseId, items, customerId, comprobante, condition, paymentMethod, discountMode, discountValue, received, priceLevel, activeHoldLabel]);
+  }, [draftDatabase, runtime.databaseId, items, customerId, comprobante, condition, paymentMethod, discountMode, discountValue, received, priceLevel, activeHoldId, activeHoldVersion, activeHoldLabel]);
   function showReceipt(snapshot, cashReceived) {
     const config = snapshot.state.configuracion;
     const baseSale = receiptFromConfirmation(snapshot);
@@ -256,35 +301,47 @@ export function SaleDraftProvider({ children }) {
       business: { name: settings.business.name, rnc: settings.business.rnc, address: settings.business.address, phone: settings.business.phone },
     });
   }
-  function holdCurrentSale(customLabel = "") {
-    if (locked || inFlight.current || receipt || !items.length) return false;
+  async function holdCurrentSale(customLabel = "") {
+    if (locked || inFlight.current || holdBusyRef.current || receipt || !itemsRef.current.length) return false;
     const clean = typeof customLabel === "string" ? customLabel.trim() : "";
     const label = clean || activeHoldLabel.trim() || customer?.name || "Cliente Contado";
-    const entry = {
-      id: crypto.randomUUID(),
-      createdAt: new Date().toISOString(),
-      label,
-      customerId,
-      customerName: customer?.name ?? "Cliente Contado",
-      comprobante,
-      condition,
-      paymentMethod,
-      discountMode,
-      discountValue,
-      discountPercent,
-      total: totals.total,
-      itemCount: totals.items,
-      items: items.map((item) => ({ productId: item.product.id, priceLevel: item.priceLevel, quantity: item.quantity })),
-    };
-    const next = [entry, ...heldSales].slice(0, 20);
-    setHeldSales(next);
-    writeHeldSales(runtime.databaseId, next);
-    clearSale();
-    ue.success("Venta en espera", { description: `${label} · ${entry.items.length} ${entry.items.length === 1 ? "línea" : "líneas"}` });
-    return true;
+    const payloadItems = itemsRef.current.map((item) => ({
+      productId: item.product.id,
+      priceLevel: item.priceLevel,
+      quantity: item.quantity,
+    }));
+    const existingLive = activeHoldId ? heldSales.find((h) => h.id === activeHoldId) : null;
+    holdBusyRef.current = true;
+    setHoldBusy(true);
+    try {
+      await saveHeldSale({
+        databaseId: runtime.databaseId,
+        id: existingLive ? existingLive.id : crypto.randomUUID(),
+        ...(existingLive ? { version: existingLive.version } : {}),
+        label,
+        customerId: customerId ?? null,
+        comprobante,
+        condition,
+        paymentMethod,
+        discountMode,
+        discountValue: cleanDiscountForHold(discountValue),
+        items: payloadItems,
+      });
+      clearSale();
+      ue.success("Venta en espera", {
+        description: `${label} · ${payloadItems.length} ${payloadItems.length === 1 ? "línea" : "líneas"}`,
+      });
+      return true;
+    } catch (error) {
+      ue.error(error?.message || "No se pudo guardar la venta en espera.");
+      return false;
+    } finally {
+      holdBusyRef.current = false;
+      setHoldBusy(false);
+    }
   }
-  function resumeHeldSale(holdId) {
-    if (locked || inFlight.current || receipt) return false;
+  async function resumeHeldSale(holdId) {
+    if (locked || inFlight.current || holdBusyRef.current || receipt) return false;
     const entry = heldSales.find((h) => h.id === holdId);
     if (!entry) return false;
     let restored = [];
@@ -305,30 +362,53 @@ export function SaleDraftProvider({ children }) {
       });
       return false;
     }
-    const hadActiveCart = itemsRef.current.length > 0;
-    let nextHeld = heldSales.filter((h) => h.id !== holdId);
-    if (hadActiveCart) {
+    const hadOtherCart = itemsRef.current.length > 0 && activeHoldId !== holdId;
+    let stashedPrevious = false;
+    if (hadOtherCart) {
+      const currentPayloadItems = itemsRef.current.map((item) => ({
+        productId: item.product.id,
+        priceLevel: item.priceLevel,
+        quantity: item.quantity,
+      }));
+      const currentLiveHold = activeHoldId ? heldSales.find((h) => h.id === activeHoldId) : null;
+      const cleanDisc = cleanDiscountForHold(discountValue);
       const stashedLabel = activeHoldLabel.trim() || customer?.name || "Cliente Contado";
-      const stashed = {
-        id: crypto.randomUUID(),
-        createdAt: new Date().toISOString(),
-        label: stashedLabel,
-        customerId,
-        customerName: customer?.name ?? "Cliente Contado",
-        comprobante,
-        condition,
-        paymentMethod,
-        discountMode,
-        discountValue,
-        discountPercent,
-        total: totals.total,
-        itemCount: totals.items,
-        items: itemsRef.current.map((item) => ({ productId: item.product.id, priceLevel: item.priceLevel, quantity: item.quantity })),
-      };
-      nextHeld = [stashed, ...nextHeld].slice(0, 20);
+      const currentDiffersFromServer = !currentLiveHold ||
+        currentLiveHold.label !== stashedLabel ||
+        (currentLiveHold.customerId ?? null) !== (customerId ?? null) ||
+        currentLiveHold.comprobante !== comprobante ||
+        currentLiveHold.condition !== condition ||
+        currentLiveHold.paymentMethod !== paymentMethod ||
+        currentLiveHold.discountMode !== discountMode ||
+        (currentLiveHold.discountValue ?? "") !== cleanDisc ||
+        !sameHoldItems(currentLiveHold.items, currentPayloadItems);
+      if (currentDiffersFromServer) {
+        holdBusyRef.current = true;
+        setHoldBusy(true);
+        try {
+          await saveHeldSale({
+            databaseId: runtime.databaseId,
+            id: currentLiveHold ? currentLiveHold.id : crypto.randomUUID(),
+            ...(currentLiveHold ? { version: currentLiveHold.version } : {}),
+            label: stashedLabel,
+            customerId: customerId ?? null,
+            comprobante,
+            condition,
+            paymentMethod,
+            discountMode,
+            discountValue: cleanDisc,
+            items: currentPayloadItems,
+          });
+          stashedPrevious = true;
+        } catch (error) {
+          ue.error(error?.message || "No se pudo guardar el carrito actual en espera.");
+          return false;
+        } finally {
+          holdBusyRef.current = false;
+          setHoldBusy(false);
+        }
+      }
     }
-    setHeldSales(nextHeld);
-    writeHeldSales(runtime.databaseId, nextHeld);
     itemsRef.current = restored;
     updateItems(restored);
     setCustomerId(customers.some((c) => c.id === entry.customerId) ? entry.customerId : cashCustomer?.id ?? null);
@@ -343,26 +423,69 @@ export function SaleDraftProvider({ children }) {
       setDiscountValue(entry.discountPercent ? String(entry.discountPercent) : "");
     }
     setReceived("");
+    setActiveHoldId(entry.id);
+    setActiveHoldVersion(entry.version);
     setActiveHoldLabel(entry.label || (entry.customerName !== cashCustomer?.name ? entry.customerName : "") || "");
     setFailure(null);
     const resumedName = entry.label || entry.customerName;
     if (skipped.length) ue.warning("Venta retomada con ajustes", { description: skipped.join("; ") });
-    else if (hadActiveCart) ue.success(`Retomada: ${resumedName}`, { description: "Tu carrito anterior se guardó en espera." });
+    else if (stashedPrevious) ue.success(`Retomada: ${resumedName}`, { description: "Tu carrito anterior se guardó en espera." });
     else ue.success(`Retomada: ${resumedName}`);
     return true;
   }
-  function renameHeldSale(holdId, nextLabel) {
+  async function renameHeldSale(holdId, nextLabel) {
+    if (locked || inFlight.current || holdBusyRef.current) return false;
     const clean = typeof nextLabel === "string" ? nextLabel.trim() : "";
     if (!clean) return false;
-    const next = heldSales.map((h) => (h.id === holdId ? { ...h, label: clean } : h));
-    setHeldSales(next);
-    writeHeldSales(runtime.databaseId, next);
-    return true;
+    const entry = heldSales.find((h) => h.id === holdId);
+    if (!entry) return false;
+    holdBusyRef.current = true;
+    setHoldBusy(true);
+    try {
+      await saveHeldSale({
+        databaseId: runtime.databaseId,
+        id: entry.id,
+        version: entry.version,
+        label: clean,
+      });
+      if (activeHoldId === entry.id) {
+        setActiveHoldLabel(clean);
+        setActiveHoldVersion(entry.version + 1);
+      }
+      return true;
+    } catch (error) {
+      ue.error(error?.message || "No se pudo renombrar la venta en espera.");
+      return false;
+    } finally {
+      holdBusyRef.current = false;
+      setHoldBusy(false);
+    }
   }
-  function removeHeldSale(holdId) {
-    const next = heldSales.filter((h) => h.id !== holdId);
-    setHeldSales(next);
-    writeHeldSales(runtime.databaseId, next);
+  async function removeHeldSale(holdId) {
+    if (locked || inFlight.current || holdBusyRef.current) return false;
+    const entry = heldSales.find((h) => h.id === holdId);
+    if (!entry) return false;
+    holdBusyRef.current = true;
+    setHoldBusy(true);
+    try {
+      await deleteHeldSale({
+        databaseId: runtime.databaseId,
+        id: entry.id,
+        version: entry.version,
+      });
+      if (activeHoldId === entry.id) {
+        setActiveHoldId(null);
+        setActiveHoldVersion(null);
+        setActiveHoldLabel("");
+      }
+      return true;
+    } catch (error) {
+      ue.error(error?.message || "No se pudo eliminar la venta en espera.");
+      return false;
+    } finally {
+      holdBusyRef.current = false;
+      setHoldBusy(false);
+    }
   }
   useEffect(() => {
     const result = runtime.resolution;
@@ -402,18 +525,21 @@ export function SaleDraftProvider({ children }) {
     inFlight.current = true;
     setSending(true);
     const requestDatabase = currentDatabase.current;
+    const wasCashSale = condition === "contado" && paymentMethod === "efectivo";
+    const holdRef = activeHoldId && activeHoldVersion ? { id: activeHoldId, version: activeHoldVersion } : null;
     try {
       const snapshot = retry
         ? await failure.retry()
         : await registerSale(
-            saleRequest(items, settings, customerId, condition, comprobante, cashSession, paymentMethod, discount),
+            saleRequest(items, settings, customerId, condition, comprobante, cashSession, paymentMethod, discount, null, holdRef),
           );
       if (requestDatabase !== currentDatabase.current) return;
       resolved.current = snapshot.confirmation.operationId;
       const soldItems = itemsRef.current;
-      const cashReceived = condition === "contado" && paymentMethod === "efectivo" && received !== "" ? Number(received) : undefined;
+      const cashReceived = wasCashSale && received !== "" ? Number(received) : undefined;
       showReceipt(snapshot, cashReceived);
       clearSale();
+      if (wasCashSale) maybeAutoOpenDrawerOnCashSale();
       const { newlyOut, newlyLow } = detectPostSaleStockCrossings(soldItems, snapshot.state?.productos ?? []);
       if (newlyOut.length > 0) {
         suppressStockLiveToast(8000);
@@ -458,26 +584,32 @@ export function SaleDraftProvider({ children }) {
     const updated = typeof next === 'function' ? next(itemsRef.current) : next;
     itemsRef.current = updated;
     updateItems(updated);
+    if (!updated.length) {
+      setActiveHoldId(null);
+      setActiveHoldVersion(null);
+      setActiveHoldLabel('');
+    }
   }
   function resetSale() {
     if (!locked && !inFlight.current && !receipt) clearSale();
   }
   if (draftDatabase !== runtime.databaseId) {
     setDraftDatabase(runtime.databaseId);
-    setHeldSales(readHeldSales(runtime.databaseId));
     clearSale();
     setReceipt(null);
     initialRecovery.current = null;
     setSending(false);
+    setHoldBusy(false);
     setPriceLevel(settings.defaultPriceLevel === 'p2' ? 'p2' : 'p1');
     inFlight.current = false;
+    holdBusyRef.current = false;
     return null; // React retries this render before committing children.
   }
   return <SaleDraftContext.Provider value={{ products, customers, settings, cashSession, runtime, cashCustomer,
     customerId, setCustomerId, comprobante, setComprobante, condition, setCondition,
     paymentMethod, setPaymentMethod, discountMode, setDiscountMode, discountValue, setDiscountValue, discountError,
     discountPercent, setDiscountPercent, received, setReceived, priceLevel, setPriceLevel,
-    items, setItems, heldSales, activeHoldLabel, setActiveHoldLabel, holdCurrentSale, resumeHeldSale, renameHeldSale, removeHeldSale, openQuote,
+    items, setItems, heldSales, activeHoldId, activeHoldLabel, setActiveHoldLabel, holdBusy, holdCurrentSale, resumeHeldSale, renameHeldSale, removeHeldSale, openQuote,
     showReceipt, showSaleDocument,
     receipt, failure, sending, customer, lines, totals, cartQuantities,
     locked, disabledReason, resetSale, editQuantity, checkout }}>

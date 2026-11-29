@@ -11,6 +11,7 @@ import { CONDITIONS } from "../../data/sales-options.js";
 import { User } from "lucide-react";
 import { formatMoney } from "../../lib/format.js";
 import { CircleAlert } from "lucide-react";
+import { CustomerPicker } from "./customer-picker.jsx";
 import { Fragment, memo } from "react";
 const InvoiceSettingsCard = memo(function InvoiceSettingsCard({
   operational = false,
@@ -27,8 +28,10 @@ const InvoiceSettingsCard = memo(function InvoiceSettingsCard({
 }) {
   const customer = customers.find((c) => c.id === customerId);
   const needsRnc = comprobante !== "B02" && !customer?.rnc;
-  const creditBlocked = condition === "credito" && !customer?.creditLimit;
-  const available = customer ? customer.creditLimit - customer.balance : 0;
+  const creditBlocked = condition === "credito" && (operational
+    ? Boolean(!customer || customer.isCashCustomer)
+    : !customer?.creditLimit);
+  const available = customer && customer.creditLimit > 0 ? customer.creditLimit - customer.balance : 0;
   const showCustomerMeta = Boolean(customer && !customer.isCashCustomer && customer.id !== "c-000");
   const hasEmbeddedMeta = showCustomerMeta || needsRnc || creditBlocked || (operational && Boolean(ncfWarning));
   if (embedded) {
@@ -52,18 +55,27 @@ const InvoiceSettingsCard = memo(function InvoiceSettingsCard({
         <div className="sale-invoice-fields">
           <div className="sale-invoice-customer min-w-0">
             <Label className="sale-invoice-label text-muted-foreground">{"Cliente"}</Label>
-            <Select value={customer ? String(customer.id) : ""} onValueChange={value => onCustomerChange(operational ? Number(value) : value)}>
-              <SelectTrigger aria-label="Cliente" data-sale-customer="true" className="sale-invoice-trigger rounded-xl bg-card">
-                <SelectValue placeholder="Selecciona un cliente" />
-              </SelectTrigger>
-              <SelectContent>
-                {customers.map((c) => (
-                  <SelectItem value={String(c.id)} key={c.id}>
-                    {c.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            {operational ? (
+              <CustomerPicker
+                customers={customers}
+                customerId={customerId}
+                onCustomerChange={onCustomerChange}
+                onConditionChange={onConditionChange}
+              />
+            ) : (
+              <Select value={customer ? String(customer.id) : ""} onValueChange={value => onCustomerChange(value)}>
+                <SelectTrigger aria-label="Cliente" data-sale-customer="true" className="sale-invoice-trigger rounded-xl bg-card">
+                  <SelectValue placeholder="Selecciona un cliente" />
+                </SelectTrigger>
+                <SelectContent>
+                  {customers.map((c) => (
+                    <SelectItem value={String(c.id)} key={c.id}>
+                      {c.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
           </div>
           <div className="sale-invoice-comprobante min-w-0">
             <Label className="sale-invoice-label text-muted-foreground">
@@ -130,7 +142,7 @@ const InvoiceSettingsCard = memo(function InvoiceSettingsCard({
             {creditBlocked && (
               <span className="inline-flex items-center gap-1 rounded-md bg-accent px-2 py-1 font-medium text-accent-foreground">
                 <CircleAlert className="h-3 w-3 shrink-0" />
-                {"Sin crédito aprobado"}
+                {operational ? "Selecciona un cliente para crédito" : "Sin crédito aprobado"}
               </span>
             )}
             {operational && ncfWarning && (

@@ -13,6 +13,7 @@ import { UserRound } from "lucide-react";
 import { Users } from "lucide-react";
 import { AccountSettings } from "../components/pos/account-settings.jsx";
 import { UsersSettings } from "../components/pos/users-settings.jsx";
+import { CashDrawerSettings } from "../components/pos/cash-drawer-settings.jsx";
 import { TabsContent } from "../components/ui/tabs.jsx";
 import { SectionCard } from "../components/pos/section-card.jsx";
 import { Field } from "../components/pos/form-field.jsx";
@@ -769,6 +770,7 @@ function SettingsPage() {
             </Button>
             {controls("facturacion")}
           </SectionCard>
+          {runtime && isOwner && <CashDrawerSettings />}
         </TabsContent>}
       </Tabs>
     </div>

@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer as createPipeServer } from 'node:net';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { DesktopLedger } from './ledger.js';
 import { DesktopEngine } from './engine.js';
@@ -169,6 +169,20 @@ async function main() {
   }
   try {
     let updateState = null;
+    const hostPending = new Map();
+    const callHost = (line, timeoutMs = 5000) => new Promise((resolve, reject) => {
+      const id = randomUUID();
+      const timer = setTimeout(() => {
+        hostPending.delete(id);
+        reject(new Error('El servicio de Windows tardó demasiado en responder.'));
+      }, timeoutMs);
+      timer.unref?.();
+      hostPending.set(id, {
+        resolve: payload => { clearTimeout(timer); resolve(payload); },
+        reject: err => { clearTimeout(timer); reject(err); },
+      });
+      console.log(line(id));
+    });
     const host = {
       updateStatus: () => updateState ? { ...updateState } : null,
       checkUpdate: (silent = false) => {
@@ -187,6 +201,20 @@ async function main() {
         console.log('FELIX_APPLY_UPDATE');
         return { ...updateState };
       },
+      listPrinters: async () => {
+        const res = await callHost(id => `FELIX_PRINTERS_LIST=${id}`);
+        return {
+          printers: Array.isArray(res?.printers) ? res.printers : [],
+          defaultPrinter: typeof res?.defaultPrinter === 'string' ? res.defaultPrinter : null,
+        };
+      },
+      openDrawer: async ({ printer = '', pin = 'both' } = {}) => {
+        const res = await callHost(id => `FELIX_OPEN_DRAWER=${JSON.stringify({ id, printer, pin })}`);
+        if (!res?.ok) {
+          throw Object.assign(new Error(res?.error || 'No se pudo abrir la gaveta registradora.'), { status: 400 });
+        }
+        return { ok: true, printer: res.printer || printer || '' };
+      },
     };
     const app = await startDesktop({ directory: options['--data-dir'], assetsDirectory: options['--assets'], host });
     console.log('FELIX_READY=' + app.origin);
@@ -194,6 +222,17 @@ async function main() {
     process.once('SIGINT', stop); process.once('SIGTERM', stop);
     const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
     rl.on('line', line => {
+      if (line.startsWith('FELIX_HOST_RESULT=')) {
+        try {
+          const parsed = JSON.parse(line.slice('FELIX_HOST_RESULT='.length));
+          const pending = parsed?.id ? hostPending.get(parsed.id) : null;
+          if (pending) {
+            hostPending.delete(parsed.id);
+            pending.resolve(parsed);
+          }
+        } catch { /* ignore malformed host line */ }
+        return;
+      }
       const next = parseHostUpdateLine(line);
       if (next) updateState = next;
     });

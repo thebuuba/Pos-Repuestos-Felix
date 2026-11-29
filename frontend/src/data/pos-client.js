@@ -101,7 +101,7 @@ function checkTarget(method, path) {
   if (method === 'POST' && workshopMatch && id(Number(workshopMatch[1]))) return { resource: 'taller/' + workshopMatch[2], target: Number(workshopMatch[1]) };
   if (method === 'POST' && ['/api/ventas', '/api/compras'].includes(path)) return { resource: path.slice(5), target: null };
   if (method === 'PUT' && path === '/api/configuracion') return { resource: 'configuracion', target: 1 };
-  const match = typeof path === 'string' && /^\/api\/(productos|clientes|suplidores|formulas|recordatorios)(?:\/([1-9]\d*))?$/.exec(path);
+  const match = typeof path === 'string' && /^\/api\/(productos|clientes|suplidores|formulas|recordatorios|espera)(?:\/([1-9]\d*))?$/.exec(path);
   if (match && (match[2] ? ['PUT', 'DELETE'].includes(method) && id(Number(match[2])) : method === 'POST')) {
     return { resource: match[1], target: match[2] ? Number(match[2]) : null };
   }
@@ -205,15 +205,47 @@ function checkPayload(method, resource, payload) {
     if (Object.keys(payload).length !== Object.keys(fields).length || !complete(payload, fields)) invalid();
     return;
   }
+  if (resource === 'espera') {
+    if (method === 'DELETE') {
+      if (Object.keys(payload).length !== 1 || !id(payload.version)) invalid();
+      return;
+    }
+    const allowed = {
+      version: id,
+      etiqueta: value => typeof value === 'string' && value.length <= 200,
+      clienteId: nullable(id),
+      comprobante: oneOf('B01', 'B02', 'B14'),
+      condicion: oneOf('contado', 'credito'),
+      metodoPago: oneOf('efectivo', 'tarjeta', 'transferencia'),
+      descuentoModo: oneOf('percent', 'amount'),
+      descuentoValor: value => value === '' || amount(value),
+      items: value => Array.isArray(value) && value.length >= 1 && value.length <= 1000,
+    };
+    if (method === 'POST' && (Object.hasOwn(payload, 'version') || !allowed.items(payload.items))) invalid();
+    if (method === 'PUT' && (!id(payload.version) || Object.keys(payload).length < 2)) invalid();
+    if (Object.entries(payload).some(([key, value]) => !allowed[key] || !allowed[key](value))) invalid();
+    if (Object.hasOwn(payload, 'etiqueta') && method === 'PUT' && !payload.etiqueta.trim()) invalid();
+    if (Object.hasOwn(payload, 'items')) {
+      const itemFields = { productoId: id, nivelPrecio: oneOf('p1', 'p2', 'p3'), cantidad: v => decimalQuantity(v) && Number(v) > 0 };
+      for (const row of payload.items) {
+        if (!row || typeof row !== 'object' || Array.isArray(row) ||
+            Object.entries(row).some(([key, value]) => !itemFields[key] || !itemFields[key](value)) ||
+            ['productoId', 'cantidad'].some(key => !Object.hasOwn(row, key))) invalid();
+      }
+    }
+    return;
+  }
   if (resource === 'ventas' || resource === 'compras') {
     const sale = resource === 'ventas';
     const header = sale ? { clienteId: id, condicion: oneOf('Contado','Credito'), tipoComprobante: oneOf('B01','B02','B14'),
       versionConfiguracion: id, cajaId: id, metodoPago: oneOf('efectivo','tarjeta','transferencia','credito'),
       descuentoPorcentaje: value => amount(value) && Number(value) <= 100,
       descuentoMonto: amount,
-      vencimiento: nullable(documentDate) }
+      vencimiento: nullable(documentDate),
+      esperaId: id,
+      versionEspera: id }
       : { suplidorId: id, numero: name, fecha: nullable(documentDate), condicion: oneOf('Contado','Credito'), vencimiento: nullable(documentDate) };
-    const optionalHeader = sale ? ['cajaId','metodoPago','descuentoPorcentaje','descuentoMonto','vencimiento'] : ['fecha','condicion','vencimiento'];
+    const optionalHeader = sale ? ['cajaId','metodoPago','descuentoPorcentaje','descuentoMonto','vencimiento','esperaId','versionEspera'] : ['fecha','condicion','vencimiento'];
     const fields = sale ? { productoId: id, cantidad: v => decimalQuantity(v) && Number(v) > 0,
       nivelPrecio: oneOf('precio1','precio2','precio3'), versionProducto: id } :
       { codigo: name, referencia: text, nombre: name, cantidad: v => decimalQuantity(v) && Number(v) > 0, costo: cost, precio1: cost, precio2: cost, precio3: cost,
@@ -224,6 +256,7 @@ function checkPayload(method, resource, payload) {
         Object.keys(header).some(key => !key.startsWith('version') && !optionalHeader.includes(key) && !Object.hasOwn(payload,key))) invalid();
     // Old pending journals must reach the server to obtain a definitive rejection.
     if (sale && (Object.hasOwn(payload,'cajaId') !== Object.hasOwn(payload,'metodoPago') ||
+        Object.hasOwn(payload,'esperaId') !== Object.hasOwn(payload,'versionEspera') ||
         (payload.metodoPago && (payload.condicion === 'Credito') !== (payload.metodoPago === 'credito')))) invalid();
     for (const row of payload.items) {
       if (!row || typeof row !== 'object' || Array.isArray(row) ||
@@ -324,10 +357,31 @@ function validReminder(row) {
     actualizadoEn: nullable(instant),
   }));
 }
+function validHeldSale(row) {
+  const instant = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
+  return Boolean(row && id(row.version) && complete(row, {
+    etiqueta: value => name(value) && value.length <= 200,
+    clienteId: nullable(id),
+    clienteNombre: text,
+    comprobante: oneOf('B01', 'B02', 'B14'),
+    condicion: oneOf('contado', 'credito'),
+    metodoPago: oneOf('efectivo', 'tarjeta', 'transferencia'),
+    descuentoModo: oneOf('percent', 'amount'),
+    descuentoValor: value => value === '' || amount(value),
+    creadoPor: text,
+    creadoEn: nullable(instant),
+    actualizadoEn: nullable(instant),
+  }) && records(row.items, item => complete(item, {
+    productoId: id,
+    nivelPrecio: oneOf('p1', 'p2', 'p3'),
+    cantidad: value => quantity(value) && value > 0,
+  })));
+}
 function validOperationalState(state) {
   if (state.caja !== undefined && !validCash(state.caja)) return false;
   if (state.cuentasTaller !== undefined && !records(state.cuentasTaller, validWorkshopAccount)) return false;
   if (state.recordatorios !== undefined && !records(state.recordatorios, validReminder)) return false;
+  if (state.ventasEspera !== undefined && !records(state.ventasEspera, validHeldSale)) return false;
   const config = state.configuracion;
   if (!complete(config, settingsRequiredFields) || !id(config.version) || typeof config.itbisPorcentaje !== 'number' ||
       (Object.hasOwn(config, 'metaDiaria') && !nullable(money)(config.metaDiaria)) ||
@@ -540,6 +594,14 @@ function mergeDelta(current, body) {
     if (!Array.isArray(c.recordatoriosDelete) || !c.recordatoriosDelete.every(id)) invalid();
     next.recordatorios = deleteById(next.recordatorios ?? [], c.recordatoriosDelete);
   }
+  if (Object.hasOwn(c, 'ventasEsperaUpsert')) {
+    if (!records(c.ventasEsperaUpsert, validHeldSale)) invalid();
+    next.ventasEspera = upsertById(next.ventasEspera ?? [], c.ventasEsperaUpsert);
+  }
+  if (Object.hasOwn(c, 'ventasEsperaDelete')) {
+    if (!Array.isArray(c.ventasEsperaDelete) || !c.ventasEsperaDelete.every(id)) invalid();
+    next.ventasEspera = deleteById(next.ventasEspera ?? [], c.ventasEsperaDelete);
+  }
   return {
     databaseId: body.databaseId,
     revision: body.revision,
@@ -642,11 +704,16 @@ function checkConfirmation(snapshot, packet, resource, expected, payload) {
         throw new Error(unconfirmed);
       }
     }
+    if (sale && !proof.replayed && payload.esperaId != null &&
+        (snapshot.state.ventasEspera || []).some(h => h.id === payload.esperaId)) {
+      throw new Error(unconfirmed);
+    }
     return;
   }
   // Mutable catalog rows can reflect subsequent edits and deactivations on a replay.
   if (proof.replayed) return;
-  const row = resource === 'configuracion' ? snapshot.state.configuracion : snapshot.state[resource].find(item => item.id === target);
+  const stateKey = resource === 'espera' ? 'ventasEspera' : resource;
+  const row = resource === 'configuracion' ? snapshot.state.configuracion : (snapshot.state[stateKey] || []).find(item => item.id === target);
   if (packet.method === 'DELETE') {
     if (row) throw new Error(unconfirmed);
   } else if (row?.version !== (packet.method === 'POST' ? 1 : payload.version + 1)) throw new Error(unconfirmed);

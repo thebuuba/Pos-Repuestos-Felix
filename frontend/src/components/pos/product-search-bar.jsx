@@ -26,7 +26,7 @@ import { CatalogBrowserDialog } from "./catalog-browser-dialog.jsx";
 import { createKeyboardScan, productForBarcode } from "../../data/barcode-scanner.js";
 import { countMatchingProducts, searchTopProducts } from "../../data/product-search.js";
 import { useScanFeedback } from "../../data/use-scan-feedback.js";
-import { hasOpenModal, isEditableElement, isTouchMobile } from "../../data/keyboard-shortcuts.js";
+import { focusFirstSelector, hasOpenModal, isEditableElement, isTouchMobile } from "../../data/keyboard-shortcuts.js";
 function ProductSearchBar({
   products,
   priceLevel,
@@ -170,6 +170,16 @@ function ProductSearchBar({
   };
   const handleKeyDown = (e) => {
     if (disabled || e.nativeEvent.isComposing) return;
+    if (operational && e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      e.preventDefault();
+      keyboardScanRef.current.reset();
+      if (!e.currentTarget.value.trim() && focusFirstSelector(".sale-cart-qty-input", { select: true })) {
+        setOpen(false);
+        return;
+      }
+      focusFirstSelector("[data-sale-search-qty]", { select: true });
+      return;
+    }
     if (e.key === "ArrowDown") {
       e.preventDefault();
       keyboardScanRef.current.reset();
@@ -247,8 +257,14 @@ function ProductSearchBar({
           min={operational ? 0.01 : 1}
           step={operational ? 0.01 : 1}
           value={quantity}
+          onFocus={operational ? (e) => e.target.select() : undefined}
           onChange={(e) => setQuantity(operational ? e.target.value : Number(e.target.value) || 1)}
           onKeyDown={(e) => {
+            if (operational && e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
+              e.preventDefault();
+              focusSearch(true);
+              return;
+            }
             if (operational && e.key === "Enter") {
               e.preventDefault();
               if (query.trim() && results.length > 0 && selected) commit();

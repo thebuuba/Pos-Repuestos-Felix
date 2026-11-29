@@ -145,7 +145,7 @@ test('a SQL failure on the second purchase detail rolls back the header, product
 test('backup restores complete relational data, rotates identity and preserves failed restore atomically', async () => {
   const original = await get();
   const backup = await (await fetch(base + '/api/backup')).json();
-  assert.equal(backup.version, 12);
+  assert.equal(backup.version, 13);
   assert.ok(backup.tables.productos.some(p => !p.activo));
   const invalid = structuredClone(backup); invalid.tables.venta_detalles[0].producto_id = 999999;
   assert.equal((await write('restore', { backup: invalid, revision: original.revision })).status, 400);
@@ -253,8 +253,18 @@ test('la venta operativa verifica versiones y arbitra el crédito concurrente', 
   assert.equal((await write('ventas',next)).status,409);
   const {versionConfiguracion, ...withoutVersion} = next;
   assert.equal((await write('ventas',withoutVersion)).status,409,'omitir la versión no evita el límite de crédito');
-  const noLimit = await write('clientes',{nombre:'Sin crédito configurado'});
+  // Clientes con nombre sin tope (null o 0) sí pueden fiar sin bloqueo
+  const noLimit = await write('clientes',{nombre:'Sin tope configurado'});
   const noLimitId = (await noLimit.json()).result.id;
-  assert.equal((await write('ventas',{...withoutVersion,clienteId:noLimitId})).status,400);
+  const openSale = await write('ventas',{...withoutVersion,clienteId:noLimitId});
+  assert.equal(openSale.status,200);
+  const afterOpen = await openSale.json();
+  assert.equal(afterOpen.state.clientes.find(c=>c.id===noLimitId).deuda,7);
+  const zeroLimit = await write('clientes',{nombre:'Sin tope en cero', limiteCredito: 0});
+  const zeroLimitId = (await zeroLimit.json()).result.id;
+  const zeroSale = await write('ventas',{...withoutVersion,clienteId:zeroLimitId,
+    items:[{...withoutVersion.items[0],versionProducto:afterOpen.state.productos.find(p=>p.id===product.id).version}]});
+  assert.equal(zeroSale.status,200);
+  assert.equal((await get()).state.clientes.find(c=>c.id===zeroLimitId).deuda,7);
   assert.equal((await get()).state.clientes.find(c=>c.id===clienteId).deuda,7);
 });

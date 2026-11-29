@@ -17,6 +17,8 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 enum HostCommand {
     ApplyUpdate,
     CheckUpdate { manual: bool },
+    ListPrinters { id: String },
+    OpenDrawer { id: String, printer: Option<String>, pin: String },
 }
 
 struct UpdateController {
@@ -210,6 +212,36 @@ fn start_server_with_commands(
                 if let Some(tx) = command_tx.as_ref() {
                     let _ = tx.send(HostCommand::CheckUpdate { manual: false });
                 }
+            } else if let Some(req_id) = line.trim().strip_prefix("FELIX_PRINTERS_LIST=") {
+                if let Some(tx) = command_tx.as_ref() {
+                    let id = req_id.trim().to_string();
+                    if !id.is_empty() {
+                        let _ = tx.send(HostCommand::ListPrinters { id });
+                    }
+                }
+            } else if let Some(raw_json) = line.trim().strip_prefix("FELIX_OPEN_DRAWER=") {
+                if let Some(tx) = command_tx.as_ref() {
+                    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(raw_json) {
+                        if let Some(id) = parsed.get("id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                            let printer = parsed
+                                .get("printer")
+                                .and_then(|v| v.as_str())
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(String::from);
+                            let pin = parsed
+                                .get("pin")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("both")
+                                .to_string();
+                            let _ = tx.send(HostCommand::OpenDrawer {
+                                id: id.to_string(),
+                                printer,
+                                pin,
+                            });
+                        }
+                    }
+                }
             }
         }
         if !ready_sent {
@@ -257,6 +289,217 @@ fn notify_shell_icon_change() {
 
 #[cfg(not(windows))]
 fn notify_shell_icon_change() {}
+
+fn escpos_drawer_bytes(pin: &str) -> &'static [u8] {
+    match pin {
+        "pin2" => &[0x1B, 0x70, 0x00, 0x19, 0xFA],
+        "pin5" => &[0x1B, 0x70, 0x01, 0x19, 0xFA],
+        _ => &[0x1B, 0x70, 0x00, 0x19, 0xFA, 0x1B, 0x70, 0x01, 0x19, 0xFA],
+    }
+}
+
+#[cfg(windows)]
+fn wide_to_string(ptr: *const u16) -> Option<String> {
+    if ptr.is_null() {
+        return None;
+    }
+    let mut len = 0usize;
+    unsafe {
+        while *ptr.add(len) != 0 && len < 1024 {
+            len += 1;
+        }
+        let slice = std::slice::from_raw_parts(ptr, len);
+        let text = String::from_utf16_lossy(slice).trim().to_string();
+        (!text.is_empty()).then_some(text)
+    }
+}
+
+#[cfg(windows)]
+fn windows_default_printer() -> Option<String> {
+    #[link(name = "winspool")]
+    extern "system" {
+        fn GetDefaultPrinterW(buffer: *mut u16, size: *mut u32) -> i32;
+    }
+    let mut size: u32 = 0;
+    unsafe {
+        GetDefaultPrinterW(std::ptr::null_mut(), &mut size);
+    }
+    if size == 0 || size > 4096 {
+        return None;
+    }
+    let mut buf = vec![0u16; size as usize];
+    let ok = unsafe { GetDefaultPrinterW(buf.as_mut_ptr(), &mut size) };
+    if ok == 0 {
+        return None;
+    }
+    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    let name = String::from_utf16_lossy(&buf[..end]).trim().to_string();
+    (!name.is_empty()).then_some(name)
+}
+
+#[cfg(windows)]
+fn list_windows_printers() -> (Vec<String>, Option<String>) {
+    #[repr(C)]
+    struct PrinterInfo4W {
+        printer_name: *mut u16,
+        server_name: *mut u16,
+        attributes: u32,
+    }
+    #[link(name = "winspool")]
+    extern "system" {
+        fn EnumPrintersW(
+            flags: u32,
+            name: *const u16,
+            level: u32,
+            buffer: *mut u8,
+            buf_size: u32,
+            needed: *mut u32,
+            returned: *mut u32,
+        ) -> i32;
+    }
+    const PRINTER_ENUM_LOCAL: u32 = 0x0000_0002;
+    const PRINTER_ENUM_CONNECTIONS: u32 = 0x0000_0004;
+    let flags = PRINTER_ENUM_LOCAL | PRINTER_ENUM_CONNECTIONS;
+    let default_printer = windows_default_printer();
+    let mut needed: u32 = 0;
+    let mut returned: u32 = 0;
+    unsafe {
+        EnumPrintersW(flags, std::ptr::null(), 4, std::ptr::null_mut(), 0, &mut needed, &mut returned);
+    }
+    let mut printers = Vec::new();
+    if needed > 0 && needed <= 4 * 1024 * 1024 {
+        let mut buf = vec![0u8; needed as usize];
+        let ok = unsafe {
+            EnumPrintersW(
+                flags,
+                std::ptr::null(),
+                4,
+                buf.as_mut_ptr(),
+                needed,
+                &mut needed,
+                &mut returned,
+            )
+        };
+        if ok != 0 && returned > 0 {
+            let entries = unsafe {
+                std::slice::from_raw_parts(buf.as_ptr() as *const PrinterInfo4W, returned as usize)
+            };
+            for info in entries {
+                if let Some(name) = wide_to_string(info.printer_name) {
+                    if !printers.contains(&name) {
+                        printers.push(name);
+                    }
+                }
+            }
+        }
+    }
+    if let Some(def) = default_printer.as_ref() {
+        if !printers.contains(def) {
+            printers.insert(0, def.clone());
+        }
+    }
+    printers.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()));
+    (printers, default_printer)
+}
+
+#[cfg(not(windows))]
+fn list_windows_printers() -> (Vec<String>, Option<String>) {
+    (Vec::new(), None)
+}
+
+#[cfg(windows)]
+fn open_cash_drawer_raw(printer_name: Option<&str>, pin: &str) -> Result<String, String> {
+    #[repr(C)]
+    struct DocInfo1W {
+        doc_name: *mut u16,
+        output_file: *mut u16,
+        datatype: *mut u16,
+    }
+    #[link(name = "winspool")]
+    extern "system" {
+        fn OpenPrinterW(
+            printer_name: *const u16,
+            printer_handle: *mut *mut std::ffi::c_void,
+            defaults: *const std::ffi::c_void,
+        ) -> i32;
+        fn StartDocPrinterW(
+            printer_handle: *mut std::ffi::c_void,
+            level: u32,
+            doc_info: *const DocInfo1W,
+        ) -> u32;
+        fn StartPagePrinter(printer_handle: *mut std::ffi::c_void) -> i32;
+        fn WritePrinter(
+            printer_handle: *mut std::ffi::c_void,
+            buf: *const u8,
+            buf_len: u32,
+            written: *mut u32,
+        ) -> i32;
+        fn EndPagePrinter(printer_handle: *mut std::ffi::c_void) -> i32;
+        fn EndDocPrinter(printer_handle: *mut std::ffi::c_void) -> i32;
+        fn ClosePrinter(printer_handle: *mut std::ffi::c_void) -> i32;
+    }
+    let resolved = match printer_name.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(name) => name.to_string(),
+        None => windows_default_printer().ok_or_else(|| {
+            "No hay impresora predeterminada en Windows. Selecciona tu impresora térmica en Configuración → Facturación.".to_string()
+        })?,
+    };
+    let wide_printer: Vec<u16> = resolved.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut handle: *mut std::ffi::c_void = std::ptr::null_mut();
+    let opened = unsafe { OpenPrinterW(wide_printer.as_ptr(), &mut handle, std::ptr::null()) };
+    if opened == 0 || handle.is_null() {
+        return Err(format!(
+            "No se pudo conectar con la impresora «{resolved}». Verifica que esté encendida y seleccionada en Configuración."
+        ));
+    }
+    let mut doc_name: Vec<u16> = "Abrir Gaveta POS".encode_utf16().chain(std::iter::once(0)).collect();
+    let mut datatype: Vec<u16> = "RAW".encode_utf16().chain(std::iter::once(0)).collect();
+    let doc_info = DocInfo1W {
+        doc_name: doc_name.as_mut_ptr(),
+        output_file: std::ptr::null_mut(),
+        datatype: datatype.as_mut_ptr(),
+    };
+    let payload = escpos_drawer_bytes(pin);
+    let result = unsafe {
+        let job_id = StartDocPrinterW(handle, 1, &doc_info);
+        if job_id == 0 {
+            Err(format!("La impresora «{resolved}» no aceptó la orden RAW de apertura de gaveta."))
+        } else {
+            let page_ok = StartPagePrinter(handle) != 0;
+            let mut written: u32 = 0;
+            let write_ok = if page_ok {
+                WritePrinter(handle, payload.as_ptr(), payload.len() as u32, &mut written) != 0
+                    && written as usize == payload.len()
+            } else {
+                false
+            };
+            if page_ok {
+                EndPagePrinter(handle);
+            }
+            EndDocPrinter(handle);
+            if write_ok {
+                Ok(resolved.clone())
+            } else {
+                Err(format!("No se pudo enviar el pulso de apertura de gaveta a «{resolved}»."))
+            }
+        }
+    };
+    unsafe {
+        ClosePrinter(handle);
+    }
+    result
+}
+
+#[cfg(not(windows))]
+fn open_cash_drawer_raw(_printer_name: Option<&str>, _pin: &str) -> Result<String, String> {
+    Err("La apertura física de gaveta solo está disponible en Windows.".to_string())
+}
+
+fn emit_host_result(app: &tauri::AppHandle, payload: serde_json::Value) {
+    if let Some(server) = app.try_state::<LocalServer>() {
+        server.send_line(&format!("FELIX_HOST_RESULT={payload}"));
+    }
+}
 
 fn record_version_change(data_dir: &Path, version: &str) -> bool {
     let marker = data_dir.join("last-version.txt");
@@ -530,6 +773,29 @@ fn main() {
                             HostCommand::CheckUpdate { manual } => {
                                 tauri::async_runtime::spawn(check_for_update(handle, manual));
                             }
+                            HostCommand::ListPrinters { id } => {
+                                std::thread::spawn(move || {
+                                    let (printers, default_printer) = list_windows_printers();
+                                    emit_host_result(
+                                        &handle,
+                                        serde_json::json!({
+                                            "id": id,
+                                            "ok": true,
+                                            "printers": printers,
+                                            "defaultPrinter": default_printer,
+                                        }),
+                                    );
+                                });
+                            }
+                            HostCommand::OpenDrawer { id, printer, pin } => {
+                                std::thread::spawn(move || {
+                                    let payload = match open_cash_drawer_raw(printer.as_deref(), &pin) {
+                                        Ok(used) => serde_json::json!({ "id": id, "ok": true, "printer": used }),
+                                        Err(msg) => serde_json::json!({ "id": id, "ok": false, "error": msg }),
+                                    };
+                                    emit_host_result(&handle, payload);
+                                });
+                            }
                         }
                     }
                 });
@@ -571,7 +837,17 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{error_message, format_update_event, ready_url, record_version_change, start_server};
+    use super::{error_message, escpos_drawer_bytes, format_update_event, ready_url, record_version_change, start_server};
+
+    #[test]
+    fn builds_standard_escpos_cash_drawer_kick_sequences() {
+        assert_eq!(escpos_drawer_bytes("pin2"), &[0x1B, 0x70, 0x00, 0x19, 0xFA]);
+        assert_eq!(escpos_drawer_bytes("pin5"), &[0x1B, 0x70, 0x01, 0x19, 0xFA]);
+        assert_eq!(
+            escpos_drawer_bytes("both"),
+            &[0x1B, 0x70, 0x00, 0x19, 0xFA, 0x1B, 0x70, 0x01, 0x19, 0xFA]
+        );
+    }
 
     #[test]
     fn records_version_change_only_once_per_version() {

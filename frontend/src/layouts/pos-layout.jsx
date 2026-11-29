@@ -6,8 +6,10 @@ import { CatalogBrowserDialog } from "../components/pos/catalog-browser-dialog.j
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { LayoutGrid } from "lucide-react";
+import { toast as ue } from "sonner";
 import { NAV_GROUPS } from "../data/navigation.js";
 import { usePosStore } from "../data/pos-context.jsx";
+import { openPhysicalCashDrawer } from "../data/cash-drawer.js";
 import {
   MODULE_SHORTCUTS,
   clickFirstSelector,
@@ -110,6 +112,24 @@ function PosLayout({ children }) {
         return;
       }
       if (menuOpen || hasOpenModal()) return;
+      if (event.key === "F12" && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) {
+        event.preventDefault();
+        if (event.repeat) return;
+        openPhysicalCashDrawer().then((res) => {
+          if (res.ok) {
+            ue.success("Gaveta abierta", {
+              description: res.printer ? `Impresora: ${res.printer}` : undefined,
+            });
+          } else if (res.unsupported) {
+            ue.info(res.error);
+          } else {
+            ue.error(res.error || "No se pudo abrir la gaveta registradora.");
+          }
+        }).catch(() => {
+          ue.error("No se pudo abrir la gaveta registradora.");
+        });
+        return;
+      }
       if (event.key === "F1" && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) {
         event.preventDefault();
         if (event.repeat) return;

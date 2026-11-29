@@ -26,7 +26,10 @@ import { History } from "lucide-react";
 import { formatDateTime } from "../lib/accounts.js";
 import { CashCountDialog } from "../components/pos/cash-count-dialog.jsx";
 import { CashMovementDialog } from "../components/pos/cash-movement-dialog.jsx";
-import { Fragment, useMemo, useRef, useState } from "react";
+import { isTouchMobile } from "../data/keyboard-shortcuts.js";
+import { isDesktopHardware, openPhysicalCashDrawer } from "../data/cash-drawer.js";
+import { Inbox } from "lucide-react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 const CLOSURES_PAGE_SIZE = 25;
 var MOVE_UI = {
   entrada: {
@@ -65,7 +68,8 @@ function CashRegisterPage() {
     closeCash,
     addCashMovement,
   } = usePosStore();
-  const [opening, setOpening] = useState(runtime ? "" : "5000");
+  const [opening, setOpening] = useState(runtime ? "0" : "5000");
+  const openingInputRef = useRef(null);
   const [closuresPage, setClosuresPage] = useState(1);
   const closuresTotalPages = Math.max(1, Math.ceil(closures.length / CLOSURES_PAGE_SIZE));
   const safeClosuresPage = Math.min(closuresPage, closuresTotalPages);
@@ -82,6 +86,14 @@ function CashRegisterPage() {
   const hasPending = Boolean(runtime?.pending && runtime.inFlightOperationId !== runtime.pending.id);
   const unavailable = !!runtime && (runtime.connection !== "connected" || hasPending || (runtime.busy && !sending));
   const disabled = locked || unavailable;
+  useEffect(() => {
+    if (!runtime || cashSession.open || disabled || isTouchMobile()) return undefined;
+    const raf = window.requestAnimationFrame(() => {
+      openingInputRef.current?.focus();
+      openingInputRef.current?.select();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [runtime, cashSession.open, disabled]);
   const openingTrimmed = String(opening).trim();
   const validOpening = /^\d{1,12}$/.test(openingTrimmed) && Number.isSafeInteger(Number(openingTrimmed));
   const openingHasDecimals = openingTrimmed !== "" && !validOpening;
@@ -145,6 +157,21 @@ function CashRegisterPage() {
         actions={
           cashSession.open && (
             <Fragment>
+              {isDesktopHardware() && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-10 rounded-full bg-card px-5"
+                  onClick={async () => {
+                    const res = await openPhysicalCashDrawer();
+                    if (res.ok) ue.success("Gaveta abierta", { description: res.printer ? `Impresora: ${res.printer}` : undefined });
+                    else ue.error(res.error || "No se pudo abrir la gaveta registradora.");
+                  }}
+                >
+                  <Inbox />
+                  {"Abrir gaveta"}
+                </Button>
+              )}
               <Button
                 variant="outline"
                 data-shortcut-new="true"
@@ -188,7 +215,7 @@ function CashRegisterPage() {
             <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">
               {"RD$"}
             </span>
-            <Input disabled={disabled}
+            <Input ref={openingInputRef} disabled={disabled}
               aria-label="Fondo inicial"
               data-shortcut-search="true"
               type="number"
@@ -197,6 +224,7 @@ function CashRegisterPage() {
               inputMode="numeric"
               placeholder="0"
               value={opening}
+              onFocus={(e) => e.target.select()}
               onChange={(e) => setOpening(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !disabled && validOpening) {

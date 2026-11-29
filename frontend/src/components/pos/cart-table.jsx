@@ -73,6 +73,19 @@ function CartQuantityInput({ value, label, overStock, onCommit, onRemoveLine }) 
           e.preventDefault();
           e.currentTarget.blur();
           if (!isTouchMobile()) focusFirstSelector("[data-sale-search]");
+        } else if (e.key === "Tab" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+          e.preventDefault();
+          const all = Array.from(document.querySelectorAll(".sale-cart-qty-input"));
+          const idx = all.indexOf(e.currentTarget);
+          e.currentTarget.blur();
+          if (!isTouchMobile()) {
+            const nextIdx = e.shiftKey ? idx - 1 : idx + 1;
+            if (idx !== -1 && nextIdx >= 0 && nextIdx < all.length) {
+              window.setTimeout(() => all[nextIdx]?.focus(), 0);
+            } else {
+              window.setTimeout(() => focusFirstSelector("[data-sale-search]"), 0);
+            }
+          }
         } else if (e.key === "Escape") {
           e.preventDefault();
           cancelledRef.current = true;

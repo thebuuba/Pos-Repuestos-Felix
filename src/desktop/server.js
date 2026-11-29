@@ -12,7 +12,7 @@ const security = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosni
   'Referrer-Policy': 'no-referrer', 'Permissions-Policy': 'camera=(self), microphone=(), geolocation=()',
   'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'" };
 const error = (message, status = 400) => Object.assign(new Error(message), { status });
-const labels = { productos: 'Producto', clientes: 'Cliente', suplidores: 'Suplidor', formulas: 'Fórmula', recordatorios: 'Recordatorio', configuracion: 'Configuración', ventas: 'Venta', compras: 'Compra', caja: 'Caja', cuentas: 'Abono', ncf: 'Comprobante NCF', taller: 'Cuenta taller' };
+const labels = { productos: 'Producto', clientes: 'Cliente', suplidores: 'Suplidor', formulas: 'Fórmula', recordatorios: 'Recordatorio', espera: 'Venta en espera', configuracion: 'Configuración', ventas: 'Venta', compras: 'Compra', caja: 'Caja', cuentas: 'Abono', ncf: 'Comprobante NCF', taller: 'Cuenta taller' };
 
 export function desktopServer(engine, remote, assetsDirectory, desktopHost = null) {
   const ledger = engine.ledger;
@@ -73,7 +73,7 @@ export function desktopServer(engine, remote, assetsDirectory, desktopHost = nul
   const timer = setInterval(() => {
     if (!hasActiveLocalSessions() && !ledger.pending().length) return;
     synchronize().catch(() => {});
-  }, 30000); timer.unref();
+  }, 6000); timer.unref();
   const pendingRows = () => ledger.pending().map(row => ({
     reference: row.operation_id, date: row.record.occurredAt, operation: labels[row.record.path.split('/')[2]] || 'Operación',
     status: row.status, error: row.error, total: row.record.expected.effect?.total || null,
@@ -283,7 +283,56 @@ export function desktopServer(engine, remote, assetsDirectory, desktopHost = nul
         if (!next) throw error('No hay una actualización lista para instalar en este momento.', 409);
         return send(200, { update: next });
       }
-      if (path === '/api/desktop/sync' && request.method === 'POST') return send(200, await synchronize(true));
+      if (path === '/api/desktop/printers') {
+        const readDrawerConfig = () => {
+          const stored = ledger.get('cashDrawer');
+          return {
+            printer: typeof stored?.printer === 'string' ? stored.printer : '',
+            pin: ['pin2', 'pin5', 'both'].includes(stored?.pin) ? stored.pin : 'both',
+            autoOpenOnCash: stored?.autoOpenOnCash !== false,
+          };
+        };
+        if (request.method === 'GET') {
+          requireAccess();
+          const config = readDrawerConfig();
+          if (!desktopHost?.listPrinters) {
+            return send(200, { available: Boolean(desktopHost?.openDrawer), printers: [], defaultPrinter: null, config });
+          }
+          try {
+            const info = await desktopHost.listPrinters();
+            return send(200, { available: true, printers: info.printers || [], defaultPrinter: info.defaultPrinter || null, config });
+          } catch {
+            return send(200, { available: Boolean(desktopHost?.openDrawer), printers: [], defaultPrinter: null, config });
+          }
+        }
+        if (request.method === 'PUT') {
+          const profile = requireAccess();
+          if (!isOwner(profile.role)) throw error('Solo el dueño puede configurar la impresora de la gaveta.', 403);
+          const printer = typeof body?.printer === 'string' ? body.printer.trim().slice(0, 260) : '';
+          const pin = ['pin2', 'pin5', 'both'].includes(body?.pin) ? body.pin : 'both';
+          const autoOpenOnCash = body?.autoOpenOnCash !== false;
+          const next = { printer, pin, autoOpenOnCash };
+          ledger.set('cashDrawer', next);
+          return send(200, { ok: true, config: next });
+        }
+        throw error('Método no permitido.', 405);
+      }
+      if (path === '/api/desktop/drawer/open' && request.method === 'POST') {
+        requireAccess();
+        if (!desktopHost?.openDrawer) {
+          throw error('La apertura física de gaveta requiere la aplicación de escritorio de Windows.', 503);
+        }
+        const stored = ledger.get('cashDrawer');
+        const printer = typeof body?.printer === 'string'
+          ? body.printer.trim().slice(0, 260)
+          : (typeof stored?.printer === 'string' ? stored.printer : '');
+        const pin = ['pin2', 'pin5', 'both'].includes(body?.pin)
+          ? body.pin
+          : (['pin2', 'pin5', 'both'].includes(stored?.pin) ? stored.pin : 'both');
+        const outcome = await desktopHost.openDrawer({ printer, pin });
+        return send(200, { ok: true, printer: outcome?.printer || printer });
+      }
+      if (path === '/api/desktop/sync' && request.method === 'POST') return send(200, await synchronize(!body?.background));
       if (path === '/api/desktop/pending' && request.method === 'GET') return send(200, pendingRows());
       if (path === '/api/desktop/reconciliation' && request.method === 'GET') {
         const intent = ledger.get('reconciliation');

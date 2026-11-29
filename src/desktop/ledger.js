@@ -44,6 +44,17 @@ const columnDefaults = {
     activo: 1,
     version: '1',
   },
+  ventas_espera: {
+    cliente_nombre: 'Cliente Contado',
+    comprobante: 'B02',
+    condicion: 'contado',
+    metodo_pago: 'efectivo',
+    descuento_modo: 'percent',
+    descuento_valor: '',
+    creado_por: '',
+    activo: 1,
+    version: '1',
+  },
 };
 const legacyEffectDefaults = (method, path) => {
   if (method === 'POST' && path === '/api/ventas') {
@@ -76,6 +87,8 @@ export const references = {
   cuentas_taller: { cliente_id: 'clientes', venta_id: 'ventas' },
   cuentas_taller_items: { cuenta_id: 'cuentas_taller', producto_id: 'productos' },
   recordatorios: { cliente_id: 'clientes', suplidor_id: 'suplidores', producto_id: 'productos' },
+  ventas_espera: { cliente_id: 'clientes' },
+  ventas_espera_items: { espera_id: 'ventas_espera', producto_id: 'productos' },
 };
 const encoded = value => typeof value === 'boolean' ? Number(value) : value;
 
