@@ -1,7 +1,7 @@
 // Recovered from the approved Polymet reference; see docs/design/polymet-reference.json.
 import { useEffect, useRef, useState } from "react";
 import { Button } from "../ui/button.jsx";
-import { Trash2 } from "lucide-react";
+import { RotateCcw, Trash2 } from "lucide-react";
 import { PackageOpen } from "lucide-react";
 import { TriangleAlert } from "lucide-react";
 import { Minus } from "lucide-react";
@@ -14,6 +14,112 @@ var LEVEL_LABEL = {
   p2: "P2",
   p3: "P3",
 };
+function focusSaleSearch() {
+  if (!isTouchMobile()) {
+    window.setTimeout(() => focusFirstSelector("[data-sale-search]"), 0);
+  }
+}
+function formatEditablePrice(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return "";
+  const fixed4 = num.toFixed(4);
+  if (fixed4.endsWith("00")) return num.toFixed(2);
+  return fixed4.replace(/0+$/, "");
+}
+function CartPriceInput({ value, catalogPrice, priceEdited, label, onCommit, onRestore }) {
+  const [draft, setDraft] = useState(() => formatEditablePrice(value));
+  const [editing, setEditing] = useState(false);
+  const cancelledRef = useRef(false);
+  useEffect(() => {
+    if (!editing) setDraft(formatEditablePrice(value));
+  }, [value, editing]);
+  const commit = () => {
+    if (cancelledRef.current) {
+      cancelledRef.current = false;
+      setEditing(false);
+      setDraft(formatEditablePrice(value));
+      return;
+    }
+    setEditing(false);
+    const clean = draft.trim().replace(",", ".");
+    if (!clean) {
+      setDraft(formatEditablePrice(value));
+      return;
+    }
+    const normalized = clean.startsWith(".")
+      ? "0" + clean
+      : clean.endsWith(".")
+        ? clean.slice(0, -1)
+        : clean;
+    const parsed = Number(normalized);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      setDraft(formatEditablePrice(value));
+      return;
+    }
+    if (Math.abs(parsed - Number(value)) < 1e-6) {
+      setDraft(formatEditablePrice(value));
+      return;
+    }
+    const ok = onCommit(normalized);
+    if (ok === false) setDraft(formatEditablePrice(value));
+  };
+  return (
+    <div className="sale-cart-price-wrap">
+      <div className="sale-cart-price-field">
+        <input
+          type="text"
+          inputMode="decimal"
+          aria-label={label}
+          value={editing ? draft : formatUnitMoney(value)}
+          onFocus={(e) => {
+            cancelledRef.current = false;
+            setEditing(true);
+            setDraft(formatEditablePrice(value));
+            const inputEl = e.currentTarget;
+            window.setTimeout(() => inputEl.select(), 0);
+          }}
+          onChange={(e) => {
+            const next = e.target.value;
+            if (/^[0-9]*[.,]?[0-9]{0,4}$/.test(next)) setDraft(next);
+          }}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              e.currentTarget.blur();
+              focusSaleSearch();
+            } else if (e.key === "Escape") {
+              e.preventDefault();
+              cancelledRef.current = true;
+              setEditing(false);
+              setDraft(formatEditablePrice(value));
+              e.currentTarget.blur();
+              focusSaleSearch();
+            }
+          }}
+          className={cn(
+            "sale-cart-price-input",
+            priceEdited && "sale-cart-price-edited",
+          )}
+        />
+        {priceEdited && onRestore && (
+          <button
+            type="button"
+            onClick={() => {
+              onRestore();
+              focusSaleSearch();
+            }}
+            className="sale-cart-price-restore"
+            aria-label={`Restaurar precio original de ${label}`}
+            title={`Restaurar precio original (${formatUnitMoney(catalogPrice)})`}
+          >
+            <RotateCcw className="h-3 w-3" />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
 function CartQuantityInput({ value, label, overStock, onCommit, onRemoveLine }) {
   const [draft, setDraft] = useState(String(value));
   const [editing, setEditing] = useState(false);
@@ -106,19 +212,8 @@ function CartQuantityInput({ value, label, overStock, onCommit, onRemoveLine }) 
         } else if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === "Backspace" || e.key === "Delete") && onRemoveLine) {
           e.preventDefault();
           cancelledRef.current = true;
-          const all = Array.from(document.querySelectorAll(".sale-cart-qty-input"));
-          const idx = all.indexOf(e.currentTarget);
           onRemoveLine();
-          if (!isTouchMobile()) {
-            window.setTimeout(() => {
-              const remaining = Array.from(document.querySelectorAll(".sale-cart-qty-input"));
-              if (remaining.length > 0) {
-                remaining[Math.min(idx, remaining.length - 1)]?.focus();
-              } else {
-                focusFirstSelector("[data-sale-search]");
-              }
-            }, 0);
-          }
+          focusSaleSearch();
         }
       }}
       className={cn(
@@ -128,7 +223,24 @@ function CartQuantityInput({ value, label, overStock, onCommit, onRemoveLine }) 
     />
   );
 }
-function CartTable({ operational = false, lines, onQuantityChange, onRemove, onClear }) {
+function CartTable({
+  operational = false,
+  lines,
+  onQuantityChange,
+  onPriceChange,
+  onUpdateCatalogPriceChange,
+  canUpdateCatalogPrice = false,
+  onRemove,
+  onClear,
+}) {
+  const removeLine = (key) => {
+    onRemove(key);
+    focusSaleSearch();
+  };
+  const clearAll = () => {
+    onClear();
+    focusSaleSearch();
+  };
   return (
     <section className="sale-cart overflow-hidden rounded-2xl border border-border bg-card">
       <div className="sale-cart-heading flex items-center justify-between px-5 py-4">
@@ -142,7 +254,7 @@ function CartTable({ operational = false, lines, onQuantityChange, onRemove, onC
           <Button
             variant="ghost"
             size="sm"
-            onClick={onClear}
+            onClick={clearAll}
             className="text-muted-foreground"
           >
             <Trash2 />
@@ -225,7 +337,7 @@ function CartTable({ operational = false, lines, onQuantityChange, onRemove, onC
                           onClick={() =>
                             line.quantity > 1
                               ? onQuantityChange(line.key, (Math.round(line.quantity * 100) - 100) / 100)
-                              : onRemove(line.key)
+                              : removeLine(line.key)
                           }
                           className="sale-cart-qty-btn flex h-full w-8 shrink-0 items-center justify-center text-muted-foreground outline-none hover:text-foreground"
                           aria-label="Restar"
@@ -238,7 +350,7 @@ function CartTable({ operational = false, lines, onQuantityChange, onRemove, onC
                             label={`Cantidad de ${line.product.name}`}
                             overStock={overStock}
                             onCommit={(nextQty) => onQuantityChange(line.key, nextQty)}
-                            onRemoveLine={() => onRemove(line.key)}
+                            onRemoveLine={() => removeLine(line.key)}
                           />
                         ) : (
                           <span
@@ -263,7 +375,33 @@ function CartTable({ operational = false, lines, onQuantityChange, onRemove, onC
                       </div>
                     </td>
                     <td className="sale-cart-price px-3 py-3 text-right tabular-nums text-muted-foreground" data-label="Precio">
-                      {formatUnitMoney(line.unitPrice)}
+                      {operational && onPriceChange ? (
+                        <div className="inline-flex flex-col items-end">
+                          <CartPriceInput
+                            value={line.unitPrice}
+                            catalogPrice={line.catalogPrice ?? line.unitPrice}
+                            priceEdited={Boolean(line.priceEdited)}
+                            label={`Precio unitario de ${line.product.name}`}
+                            onCommit={(nextPrice) => onPriceChange(line.key, nextPrice)}
+                            onRestore={() => onPriceChange(line.key, null)}
+                          />
+                          {line.priceEdited && canUpdateCatalogPrice && onUpdateCatalogPriceChange && (
+                            <label
+                              className="sale-cart-price-catalog-check"
+                              title={`Al facturar también actualiza ${LEVEL_LABEL[line.priceLevel]} en Inventario`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={Boolean(line.updateCatalogPrice)}
+                                onChange={(e) => onUpdateCatalogPriceChange(line.key, e.target.checked)}
+                              />
+                              <span>{`Guardar ${LEVEL_LABEL[line.priceLevel]}`}</span>
+                            </label>
+                          )}
+                        </div>
+                      ) : (
+                        formatUnitMoney(line.unitPrice)
+                      )}
                     </td>
                     <td className="sale-cart-tax px-3 py-3 text-right tabular-nums text-muted-foreground" data-label="ITBIS">
                       {formatMoney(line.itbis)}
@@ -275,7 +413,7 @@ function CartTable({ operational = false, lines, onQuantityChange, onRemove, onC
                       <Button
                         variant="ghost"
                         size="icon"
-                        onClick={() => onRemove(line.key)}
+                        onClick={() => removeLine(line.key)}
                         className="h-8 w-8 text-muted-foreground hover:bg-accent hover:text-primary"
                         aria-label="Eliminar"
                       >

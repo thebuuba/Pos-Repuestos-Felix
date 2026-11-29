@@ -14,6 +14,7 @@ import { Users } from "lucide-react";
 import { AccountSettings } from "../components/pos/account-settings.jsx";
 import { UsersSettings } from "../components/pos/users-settings.jsx";
 import { CashDrawerSettings } from "../components/pos/cash-drawer-settings.jsx";
+import { BarcodeLabelSettings } from "../components/pos/barcode-label-settings.jsx";
 import { TabsContent } from "../components/ui/tabs.jsx";
 import { SectionCard } from "../components/pos/section-card.jsx";
 import { Field } from "../components/pos/form-field.jsx";
@@ -771,6 +772,7 @@ function SettingsPage() {
             {controls("facturacion")}
           </SectionCard>
           {runtime && isOwner && <CashDrawerSettings />}
+          {isOwner && <BarcodeLabelSettings businessName={settings.business?.name || "Repuestos Félix"} />}
         </TabsContent>}
       </Tabs>
     </div>

@@ -136,20 +136,21 @@ test('E2E operación completa por teclado: navegación, Ctrl+K, Inventario, Caja
     await page.keyboard.press('Enter');
     assert.equal(await page.locator('.sale-cart tbody tr').count(), 2);
 
-    // F3 edita cantidad del último agregado (KB-002), ArrowDown baja a KB-001, Ctrl+Backspace quita KB-001
+    // F3 edita cantidad del último agregado (KB-002), ArrowDown baja a KB-001, Ctrl+Backspace quita KB-001 y vuelve a búsqueda
     await page.keyboard.press('F3');
     await page.keyboard.type('2');
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Control+Backspace');
     assert.equal(await page.locator('.sale-cart tbody tr').count(), 1);
     assert.equal(await page.locator('.sale-cart-qty-input').first().inputValue(), '2');
-    await page.waitForFunction(() => document.activeElement?.classList.contains('sale-cart-qty-input'));
+    await page.waitForFunction(() => Boolean(document.activeElement?.matches('[data-sale-search]')));
 
     // Enter desde cantidad devuelve el foco al buscador de productos
+    await page.keyboard.press('F3');
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => document.activeElement?.getAttribute('data-sale-search') === 'true');
 
-    // F4 cambia nivel de precio, F7 cambia método de pago, Alt+D aplica descuento, F8 -> F8 llena Exacto y Enter cobra
+    // F4 cambia nivel de precio (y recalcula las líneas actuales a P2: 2 x 270 = 540), F7 cambia método de pago, Alt+D aplica 10% (540 - 54 = 486), F8 -> F8 llena Exacto y Enter cobra
     await page.keyboard.press('F4');
     await page.keyboard.press('F7');
     await page.keyboard.press('F7');
@@ -163,7 +164,7 @@ test('E2E operación completa por teclado: navegación, Ctrl+K, Inventario, Caja
     await page.waitForFunction(() => document.activeElement?.getAttribute('data-sale-received') === 'true');
     await page.keyboard.press('F8'); // 2da vez llena Exacto
     const receivedVal = await page.getByLabel('Monto recibido').inputValue();
-    assert.equal(receivedVal, '540', 'F8 dos veces debe llenar el monto exacto con 10% de descuento (600 - 60 = 540)');
+    assert.equal(receivedVal, '486', 'F8 dos veces debe llenar el monto exacto con P2 y 10% de descuento (540 - 54 = 486)');
 
     await page.keyboard.press('Enter'); // Cobra directo desde Monto recibido
     const receiptDialog = page.getByRole('dialog');

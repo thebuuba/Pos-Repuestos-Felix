@@ -904,9 +904,22 @@ async function sale(client, body, occurredAt, allowNcf = true, actor = null) {
     id(item.productoId);
     const quantity = quantityUnits(item.cantidad, 'la cantidad', 0.01);
     if (!['precio1', 'precio2', 'precio3'].includes(item.nivelPrecio)) fail('Nivel de precio inválido.');
+    let customPrice = null;
+    if (item.precioUnitario !== undefined && item.precioUnitario !== null) {
+      customPrice = costUnits(item.precioUnitario, 'el precio unitario');
+      if (customPrice <= 0n) fail('El precio unitario debe ser mayor que cero.');
+    }
+    const updateCatalogPrice = item.actualizarPrecioCatalogo === true;
+    if (item.actualizarPrecioCatalogo !== undefined && typeof item.actualizarPrecioCatalogo !== 'boolean') {
+      fail('El indicador de actualización de precio en catálogo no es válido.');
+    }
+    if (updateCatalogPrice) {
+      if (customPrice === null) fail('Indica un precio unitario para actualizar el catálogo.');
+      if (!isOwner(actor?.role)) fail('Solo el dueño puede actualizar precios del catálogo desde Ventas.', 403);
+    }
     const total = (quantities.get(item.productoId) ?? 0n) + quantity;
     quantities.set(item.productoId, quantityUnits(quantityText(total), 'la cantidad total'));
-    return { ...item, quantity };
+    return { ...item, quantity, customPrice, updateCatalogPrice };
   });
   const products = new Map((await client.query('SELECT * FROM productos WHERE id=ANY($1::bigint[]) ORDER BY id FOR UPDATE',
     [[...quantities.keys()]])).rows.map(p => [number(p.id), { ...p, stock: quantityUnits(p.stock, 'las existencias') }]));
@@ -920,7 +933,7 @@ async function sale(client, body, occurredAt, allowNcf = true, actor = null) {
   const lines = items.map(item => {
     const p = products.get(item.productoId);
     if (item.versionProducto !== undefined && id(item.versionProducto) !== number(p.version)) fail('El artículo cambió. Actualiza el carrito para confirmar su precio y existencia.', 409);
-    const price = costUnits(p[item.nivelPrecio], 'el precio');
+    const price = item.customPrice !== null ? item.customPrice : costUnits(p[item.nivelPrecio], 'el precio');
     return { item, p, price, taxable: p.gravado, ...saleLineAmounts(price, item.quantity, p.gravado ? rate : 0n) };
   });
   let totals;
@@ -976,7 +989,15 @@ async function sale(client, body, occurredAt, allowNcf = true, actor = null) {
     const detail = (await client.query(`INSERT INTO venta_detalles(venta_id,producto_id,codigo,nombre,cantidad,nivel_precio,precio,costo_unitario,base,itbis,total)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`, [header.id, p.id, p.codigo, p.nombre, quantityText(item.quantity), item.nivelPrecio, decimalUnits(line.price, 4), unitCost, money(line.base), money(line.tax), money(line.total)])).rows[0];
     p.stock -= item.quantity;
-    await client.query('UPDATE productos SET stock=$2,version=version+1,actualizado_en=now() WHERE id=$1', [p.id, quantityText(p.stock)]);
+    if (item.updateCatalogPrice && item.customPrice !== null) {
+      const priceCol = item.nivelPrecio;
+      const nextPriceText = decimalUnits(line.price, 4);
+      p[priceCol] = nextPriceText;
+      await client.query(`UPDATE productos SET stock=$2,${priceCol}=$3,version=version+1,actualizado_en=now() WHERE id=$1`,
+        [p.id, quantityText(p.stock), nextPriceText]);
+    } else {
+      await client.query('UPDATE productos SET stock=$2,version=version+1,actualizado_en=now() WHERE id=$1', [p.id, quantityText(p.stock)]);
+    }
     await movement(client, p.id, -item.quantity, p.stock, 'venta', detail.id, '', occurredAt);
   }
   await client.query('UPDATE turnos_caja SET version=version+1 WHERE id=$1', [turn.id]);

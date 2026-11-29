@@ -9,7 +9,7 @@ import { useMemo, useState } from "react";
 import { Button } from "../ui/button.jsx";
 import { PurchaseInvoiceDialog } from "./purchase-invoice-dialog.jsx";
 const PAGE_SIZE = 50;
-function PurchasesHistoryTable({ purchases, suppliers, business, canVoid = false, onVoidPurchase }) {
+function PurchasesHistoryTable({ purchases, suppliers, business, canVoid = false, onVoidPurchase, onPrintBarcodes }) {
   const [selectedId, setSelectedId] = useState(null);
   const [page, setPage] = useState(1);
   const suppliersById = useMemo(() => new Map(suppliers.map((s) => [s.id, s])), [suppliers]);
@@ -198,6 +198,7 @@ function PurchasesHistoryTable({ purchases, suppliers, business, canVoid = false
         onOpenChange={(open) => { if (!open) setSelectedId(null); }}
         canVoid={canVoid}
         onVoid={onVoidPurchase}
+        onPrintBarcodes={onPrintBarcodes ? (p) => { setSelectedId(null); onPrintBarcodes(p); } : undefined}
       />
     </SectionCard>
   );

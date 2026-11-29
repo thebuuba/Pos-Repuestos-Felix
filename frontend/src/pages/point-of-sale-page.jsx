@@ -390,7 +390,7 @@ export function OperationalPointOfSalePage() {
     discountPercent, setDiscountPercent, received, setReceived, priceLevel, setPriceLevel,
     items, setItems, heldSales, activeHoldId, activeHoldLabel, holdBusy, holdCurrentSale, resumeHeldSale, renameHeldSale, removeHeldSale, openQuote,
     receipt, failure, sending, customer, lines, totals,
-    locked, disabledReason, resetSale, editQuantity, checkout } = useSaleDraft();
+    locked, disabledReason, resetSale, editQuantity, editPrice, setLineUpdateCatalogPrice, checkout } = useSaleDraft();
   const operationalCartQuantities = useMemo(() => {
     const map = new Map();
     for (let i = 0; i < items.length; i++) {
@@ -563,7 +563,8 @@ export function OperationalPointOfSalePage() {
         event.preventDefault();
         if (event.repeat) return;
         const active = document.activeElement;
-        if (active instanceof HTMLElement && active.classList.contains("sale-cart-qty-input")) {
+        if (active instanceof HTMLElement &&
+            (active.classList.contains("sale-cart-qty-input") || active.classList.contains("sale-cart-price-input"))) {
           active.blur();
           window.setTimeout(() => checkoutRef.current(), 0);
           return;
@@ -823,6 +824,9 @@ export function OperationalPointOfSalePage() {
               const item = items.find((row) => row.key === key);
               return item ? editQuantity(item.product, item.priceLevel, quantity, true) : false;
             }}
+            onPriceChange={(key, nextPrice) => editPrice(key, nextPrice)}
+            onUpdateCatalogPriceChange={(key, checked) => setLineUpdateCatalogPrice(key, checked)}
+            canUpdateCatalogPrice={Boolean(runtime.isOwner)}
             onRemove={(key) =>
               setItems((prev) => prev.filter((row) => row.key !== key))
             }

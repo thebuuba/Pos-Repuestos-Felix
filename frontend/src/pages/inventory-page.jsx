@@ -3,14 +3,14 @@ import { usePosStore } from "../data/pos-context.jsx";
 import { PageHeader } from "../components/pos/page-header.jsx";
 import { Button } from "../components/ui/button.jsx";
 import { Link } from "react-router-dom";
-import { PackagePlus } from "lucide-react";
-import { Plus } from "lucide-react";
+import { Barcode, PackagePlus, Plus } from "lucide-react";
 import { StatCard } from "../components/pos/stat-card.jsx";
 import { InventoryTable, needsRestock, stockState } from "../components/pos/inventory-table.jsx";
 import { LowStockList } from "../components/pos/low-stock-list.jsx";
 import { ProductFormSheet } from "../components/pos/product-form-sheet.jsx";
 import { ProductKardexDialog } from "../components/pos/product-kardex-dialog.jsx";
 import { QuickStockAdjustDialog } from "../components/pos/quick-stock-adjust-dialog.jsx";
+import { BarcodeLabelsDialog } from "../components/pos/barcode-labels-dialog.jsx";
 import { toast as ue } from "sonner";
 import { ConfirmDialog } from "../components/pos/confirm-dialog.jsx";
 import { Fragment, useCallback, useMemo, useRef, useState } from "react";
@@ -37,6 +37,7 @@ function InventoryPage() {
   const [toDelete, setToDelete] = useState(null);
   const [kardexProduct, setKardexProduct] = useState(null);
   const [adjustProductId, setAdjustProductId] = useState(null);
+  const [barcodeItems, setBarcodeItems] = useState(null);
   const adjustProduct = useMemo(
     () => (adjustProductId != null ? products.find((p) => p.id === adjustProductId) ?? null : null),
     [products, adjustProductId],
@@ -81,29 +82,40 @@ function InventoryPage() {
         title="Catálogo de artículos e inventario"
         description={isOwner ? "Existencias, costos, precios y alertas de reposición." : "Existencias, ubicaciones y precios de venta."}
         actions={
-          isOwner ? (
-            <Fragment>
-              <Button
-                asChild={true}
-                variant="outline"
-                className="h-10 rounded-full bg-card px-5"
-              >
-                <Link to="/compras">
-                  <PackagePlus />
-                  {"Entrada de mercancía"}
-                </Link>
-              </Button>
-              <Button
-                ref={newProductButtonRef}
-                data-shortcut-new="true"
-                className="h-10 rounded-full px-5 shadow-md shadow-primary/20"
-                onClick={() => openProduct()}
-              >
-                <Plus />
-                {"Nuevo artículo"}
-              </Button>
-            </Fragment>
-          ) : undefined
+          <Fragment>
+            <Button
+              type="button"
+              variant="outline"
+              className="h-10 rounded-full bg-card px-4"
+              onClick={() => setBarcodeItems([])}
+            >
+              <Barcode />
+              {"Etiquetas"}
+            </Button>
+            {isOwner && (
+              <Fragment>
+                <Button
+                  asChild={true}
+                  variant="outline"
+                  className="h-10 rounded-full bg-card px-5"
+                >
+                  <Link to="/compras">
+                    <PackagePlus />
+                    {"Entrada de mercancía"}
+                  </Link>
+                </Button>
+                <Button
+                  ref={newProductButtonRef}
+                  data-shortcut-new="true"
+                  className="h-10 rounded-full px-5 shadow-md shadow-primary/20"
+                  onClick={() => openProduct()}
+                >
+                  <Plus />
+                  {"Nuevo artículo"}
+                </Button>
+              </Fragment>
+            )}
+          </Fragment>
         }
       />
       <div className={isOwner ? "grid gap-4 sm:grid-cols-2 xl:grid-cols-4" : "grid gap-4 sm:grid-cols-3"}>
@@ -149,6 +161,7 @@ function InventoryPage() {
           showCosts={isOwner}
           recentOut={recentOut}
           onHistory={runtime ? setKardexProduct : undefined}
+          onPrintBarcode={(p) => setBarcodeItems([p])}
           onAdjustStock={isOwner && runtime ? (p) => setAdjustProductId(p.id) : undefined}
           onEdit={isOwner ? openProduct : undefined}
           onDelete={isOwner ? setToDelete : undefined}
@@ -186,6 +199,13 @@ function InventoryPage() {
           onSave={saveProduct}
         />
       )}
+      <BarcodeLabelsDialog
+        open={barcodeItems !== null}
+        onOpenChange={(open) => !open && setBarcodeItems(null)}
+        initialItems={barcodeItems ?? []}
+        products={products}
+        businessName={settings.business?.name || "Repuestos Félix"}
+      />
       <ConfirmDialog
         open={Boolean(toDelete)}
         fallbackFocusRef={newProductButtonRef}

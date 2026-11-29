@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { toast as ue } from 'sonner';
 import { usePosStore } from './pos-context.jsx';
-import { quoteSale, updateSaleLine, receiptFromConfirmation, saleRequest } from './operational-sales.js';
+import { quoteSale, updateSaleLine, repriceSaleLines, setSaleLinePrice, receiptFromConfirmation, saleRequest } from './operational-sales.js';
 import { maybeAutoOpenDrawerOnCashSale } from './cash-drawer.js';
 import { detectPostSaleStockCrossings } from './smart-notifications.js';
 import { suppressStockLiveToast } from './notification-state.js';
@@ -53,6 +53,10 @@ function restoreDraftState(saved, products, customers, cashCustomer, defaultPric
     if (!live) continue;
     try {
       items = updateSaleLine(items, live, entry.priceLevel || 'p1', entry.quantity, false);
+      if (entry.customPrice != null) {
+        const key = `${live.id}-${entry.priceLevel || 'p1'}`;
+        items = setSaleLinePrice(items, key, entry.customPrice, Boolean(entry.updateCatalogPrice));
+      }
     } catch { /* Skip lines that no longer fit current stock or rules. */ }
   }
   if (!items.length) return null;
@@ -106,9 +110,19 @@ export function SaleDraftProvider({ children }) {
     setDiscountValue(!value || !Number.isFinite(num) || num <= 0 ? "" : String(value));
   };
   const [received, setReceived] = useState(() => initialDraft.current?.received ?? "");
-  const [priceLevel, setPriceLevel] = useState(
+  const [priceLevel, setPriceLevelState] = useState(
     () => initialDraft.current?.priceLevel ?? (settings.defaultPriceLevel === "p2" ? "p2" : "p1"),
   );
+  const setPriceLevel = (nextLevel) => {
+    const resolved = nextLevel === "p2" ? "p2" : nextLevel === "p3" ? "p3" : "p1";
+    setPriceLevelState(resolved);
+    if (!locked && !inFlight.current && !receipt && itemsRef.current.length > 0) {
+      const repriced = repriceSaleLines(itemsRef.current, resolved);
+      itemsRef.current = repriced;
+      updateItems(repriced);
+      setFailure(null);
+    }
+  };
   const [items, updateItems] = useState(() => initialDraft.current?.items ?? []);
   const itemsRef = useRef(items);
   itemsRef.current = items;
@@ -216,6 +230,7 @@ export function SaleDraftProvider({ children }) {
     setDiscountMode("percent");
     setDiscountValue("");
     setReceived("");
+    setPriceLevelState("p1");
     setActiveHoldId(null);
     setActiveHoldVersion(null);
     setActiveHoldLabel("");
@@ -244,6 +259,7 @@ export function SaleDraftProvider({ children }) {
         productId: item.product.id,
         priceLevel: item.priceLevel,
         quantity: item.quantity,
+        ...(item.customPrice != null ? { customPrice: item.customPrice, updateCatalogPrice: Boolean(item.updateCatalogPrice) } : {}),
       })),
     });
   }, [draftDatabase, runtime.databaseId, items, customerId, comprobante, condition, paymentMethod, discountMode, discountValue, received, priceLevel, activeHoldId, activeHoldVersion, activeHoldLabel]);
@@ -331,9 +347,10 @@ export function SaleDraftProvider({ children }) {
         discountValue: holdDiscountValue,
         items: payloadItems,
       });
+      const hadCustomPrices = itemsRef.current.some((item) => item.customPrice != null);
       clearSale();
       ue.success("Venta en espera", {
-        description: `${label} · ${payloadItems.length} ${payloadItems.length === 1 ? "línea" : "líneas"}`,
+        description: `${label} · ${payloadItems.length} ${payloadItems.length === 1 ? "línea" : "líneas"}${hadCustomPrices ? " (al retomar usará precios de catálogo)" : ""}`,
       });
       return true;
     } catch (error) {
@@ -430,6 +447,7 @@ export function SaleDraftProvider({ children }) {
       setDiscountValue(entry.discountPercent ? String(entry.discountPercent) : "");
     }
     setReceived("");
+    setPriceLevelState(restored[0]?.priceLevel === "p2" ? "p2" : "p1");
     setActiveHoldId(entry.id);
     setActiveHoldVersion(entry.version);
     setActiveHoldLabel(entry.label || (entry.customerName !== cashCustomer?.name ? entry.customerName : "") || "");
@@ -521,6 +539,36 @@ export function SaleDraftProvider({ children }) {
       return false;
     }
   }
+  function editPrice(key, priceValue, updateCatalogPrice = undefined) {
+    if (locked || inFlight.current || receipt) return false;
+    const current = itemsRef.current.find((row) => row.key === key);
+    if (!current) return false;
+    const canPersist = runtime?.isOwner !== false;
+    const persistFlag = updateCatalogPrice !== undefined
+      ? (canPersist && Boolean(updateCatalogPrice))
+      : (canPersist && Boolean(current.updateCatalogPrice));
+    try {
+      const updated = setSaleLinePrice(itemsRef.current, key, priceValue, persistFlag);
+      quoteSale(updated, settings.itbisRate, discount);
+      itemsRef.current = updated;
+      setItems(updated);
+      setFailure(null);
+      return true;
+    } catch (error) {
+      ue.error(error.message);
+      return false;
+    }
+  }
+  function setLineUpdateCatalogPrice(key, checked) {
+    if (locked || inFlight.current || receipt || runtime?.isOwner === false) return;
+    const updated = itemsRef.current.map((row) =>
+      row.key === key && row.customPrice != null
+        ? { ...row, updateCatalogPrice: Boolean(checked) }
+        : row,
+    );
+    itemsRef.current = updated;
+    setItems(updated);
+  }
   async function checkout(retry = false) {
     if (inFlight.current || receipt) return;
     if (!retry && (disabledReason || locked || !items.length)) return;
@@ -607,7 +655,7 @@ export function SaleDraftProvider({ children }) {
     initialRecovery.current = null;
     setSending(false);
     setHoldBusy(false);
-    setPriceLevel(settings.defaultPriceLevel === 'p2' ? 'p2' : 'p1');
+    setPriceLevelState(settings.defaultPriceLevel === 'p2' ? 'p2' : 'p1');
     inFlight.current = false;
     holdBusyRef.current = false;
     return null; // React retries this render before committing children.
@@ -619,7 +667,7 @@ export function SaleDraftProvider({ children }) {
     items, setItems, heldSales, activeHoldId, activeHoldLabel, setActiveHoldLabel, holdBusy, holdCurrentSale, resumeHeldSale, renameHeldSale, removeHeldSale, openQuote,
     showReceipt, showSaleDocument,
     receipt, failure, sending, customer, lines, totals, cartQuantities,
-    locked, disabledReason, resetSale, editQuantity, checkout }}>
+    locked, disabledReason, resetSale, editQuantity, editPrice, setLineUpdateCatalogPrice, checkout }}>
     {children}
       {receipt && (
         <ReceiptDialog

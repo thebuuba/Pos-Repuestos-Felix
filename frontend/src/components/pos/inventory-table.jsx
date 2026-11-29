@@ -1,5 +1,5 @@
 // Recovered from the approved Polymet reference; see docs/design/polymet-reference.json.
-import { ArrowDown, ArrowUp, ArrowUpDown, Clock, Copy, History, PackageSearch, Pencil, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, Barcode, Clock, Copy, History, PackageSearch, Pencil, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Input } from "../ui/input.jsx";
 import { Select } from "../ui/select.jsx";
@@ -102,8 +102,8 @@ var STATE_UI = {
     bg: "bg-accent",
   },
 };
-const InventoryTable = memo(function InventoryTable({ products, categories, connected, showCosts = true, recentOut = null, onEdit, onAdjustStock, onDelete, onHistory }) {
-  const showActions = Boolean(onEdit || onAdjustStock || onDelete || onHistory);
+const InventoryTable = memo(function InventoryTable({ products, categories, connected, showCosts = true, recentOut = null, onEdit, onAdjustStock, onPrintBarcode, onDelete, onHistory }) {
+  const showActions = Boolean(onEdit || onAdjustStock || onPrintBarcode || onDelete || onHistory);
   const [params, setParams] = useSearchParams();
   const { key } = useLocation();
   const inlineStockChangeRef = useRef(false);
@@ -496,6 +496,18 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                   </div>
                   {showActions && (
                     <div className="flex flex-wrap gap-2 pt-0.5">
+                      {onPrintBarcode && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-11 flex-1 rounded-xl text-xs"
+                          onClick={() => onPrintBarcode(p)}
+                        >
+                          <Barcode className="h-3.5 w-3.5" />
+                          <span>{"Etiqueta"}</span>
+                        </Button>
+                      )}
                       {onHistory && (
                         <Button
                           type="button"
@@ -732,6 +744,18 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                     {showActions && (
                       <td className="px-5 py-3">
                         <div className="mobile-touch-controls flex justify-end gap-1">
+                          {onPrintBarcode && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-8 w-8 text-muted-foreground"
+                              onClick={() => onPrintBarcode(p)}
+                              aria-label="Imprimir código de barras"
+                              title="Imprimir código de barras"
+                            >
+                              <Barcode />
+                            </Button>
+                          )}
                           {onHistory && (
                             <Button
                               variant="ghost"

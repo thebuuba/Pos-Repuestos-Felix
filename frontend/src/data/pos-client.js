@@ -268,7 +268,9 @@ function checkPayload(method, resource, payload) {
       : { suplidorId: id, numero: name, fecha: nullable(documentDate), condicion: oneOf('Contado','Credito'), vencimiento: nullable(documentDate) };
     const optionalHeader = sale ? ['cajaId','metodoPago','descuentoPorcentaje','descuentoMonto','vencimiento','esperaId','versionEspera'] : ['fecha','condicion','vencimiento'];
     const fields = sale ? { productoId: id, cantidad: v => decimalQuantity(v) && Number(v) > 0,
-      nivelPrecio: oneOf('precio1','precio2','precio3'), versionProducto: id } :
+      nivelPrecio: oneOf('precio1','precio2','precio3'), versionProducto: id,
+      precioUnitario: v => cost(v) && Number(v) > 0,
+      actualizarPrecioCatalogo: bool } :
       { codigo: name, referencia: text, nombre: name, cantidad: v => decimalQuantity(v) && Number(v) > 0, costo: cost, precio1: cost, precio2: cost, precio3: cost,
         productoId: nullable(id), versionProducto: nullable(id) };
     const required = sale ? ['productoId','cantidad','nivelPrecio'] : ['codigo','nombre','cantidad','costo','precio1','precio2','precio3'];
@@ -283,6 +285,7 @@ function checkPayload(method, resource, payload) {
       if (!row || typeof row !== 'object' || Array.isArray(row) ||
           Object.entries(row).some(([key,value]) => !fields[key] || !fields[key](value)) ||
           required.some(key => !Object.hasOwn(row,key))) invalid();
+      if (sale && row.actualizarPrecioCatalogo === true && !Object.hasOwn(row, 'precioUnitario')) invalid();
       if (!sale && (Object.hasOwn(row,'productoId') !== Object.hasOwn(row,'versionProducto') ||
           (Object.hasOwn(row,'productoId') && (row.productoId === null) !== (row.versionProducto === null)))) invalid();
     }
@@ -728,7 +731,8 @@ function checkConfirmation(snapshot, packet, resource, expected, payload) {
     for (const [index, item] of payload.items.entries()) {
       const saved = row.items[index];
       if (quantityUnits(saved.cant) !== quantityUnits(item.cantidad) || (sale
-        ? saved.productoId !== item.productoId
+        ? saved.productoId !== item.productoId ||
+          (item.precioUnitario !== undefined && costUnits(saved.precioExacto ?? saved.precio) !== costUnits(item.precioUnitario))
         : (item.productoId != null && saved.productoId !== item.productoId) || saved.codigo !== item.codigo || saved.nombre !== item.nombre.trim() ||
           costUnits(saved.costoExacto ?? saved.costo) !== costUnits(item.costo) ||
           ['p1','p2','p3'].some((level, n) => costUnits(saved.preciosExactos?.[level] ?? saved[level]) !== costUnits(item['precio' + (n + 1)])))) {

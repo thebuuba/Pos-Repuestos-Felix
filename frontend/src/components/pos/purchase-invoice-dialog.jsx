@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { CircleAlert, Printer, ReceiptText, XCircle } from "lucide-react";
+import { Barcode, CircleAlert, Printer, ReceiptText, XCircle } from "lucide-react";
 import { formatDate } from "../../lib/accounts.js";
 import { formatBusinessDateTime } from "../../lib/dates.js";
 import { formatMoney, formatNumber, formatUnitMoney } from "../../lib/format.js";
@@ -24,6 +24,7 @@ export function PurchaseInvoiceDialog({
   onOpenChange,
   canVoid = false,
   onVoid,
+  onPrintBarcodes,
 }) {
   const [voiding, setVoiding] = useState(false);
   const [reason, setReason] = useState("");
@@ -315,6 +316,17 @@ export function PurchaseInvoiceDialog({
               <Printer className="h-4 w-4" />
               <span>Imprimir</span>
             </Button>
+            {onPrintBarcodes && (
+              <Button
+                type="button"
+                variant="outline"
+                className="h-11 rounded-xl bg-card"
+                onClick={() => onPrintBarcodes(purchase)}
+              >
+                <Barcode className="h-4 w-4" />
+                <span>Etiquetas</span>
+              </Button>
+            )}
             {canVoid && !isVoided && !voiding && onVoid && (
               <Button
                 type="button"

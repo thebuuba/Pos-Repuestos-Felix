@@ -4,6 +4,11 @@ import { saleDocumentTotals, saleLineAmounts } from '../../../src/domain/sale-pr
 const quantityOf = value => quantityUnits(value, 'la cantidad', 0.01);
 const levels = { p1: 'precio1', p2: 'precio2', p3: 'precio3' };
 
+function unitPriceOf(item) {
+  if (item.customPrice !== undefined && item.customPrice !== null) return item.customPrice;
+  return (item.product.pricesExact ?? item.product.prices)[item.priceLevel];
+}
+
 export function updateSaleLine(items, product, level, value, replace = false) {
   const units = quantityOf(value);
   const key = product.id + '-' + level;
@@ -19,13 +24,81 @@ export function updateSaleLine(items, product, level, value, replace = false) {
     throw new Error('Existencias insuficientes. Hay ' + product.stock + ' unidades de ' + product.name + '.');
   }
   const quantity = Number(decimalUnits(units + (!replace && existing ? quantityOf(existing.quantity) : 0n), 2));
-  const line = { key, product, priceLevel: level, quantity };
+  const line = {
+    key,
+    product,
+    priceLevel: level,
+    quantity,
+    ...(existing?.customPrice != null ? { customPrice: existing.customPrice, updateCatalogPrice: Boolean(existing.updateCatalogPrice) } : {}),
+  };
   if (existing) {
     if (replace) return items.map(item => item.key === key ? line : item);
     return [line, ...items.filter(item => item.key !== key)];
   }
   if (items.length >= 1000) throw new Error('La factura admite hasta 1000 líneas.');
   return [line, ...items];
+}
+
+/**
+ * Cambia el nivel de precio de TODAS las líneas actuales del detalle al nuevo nivel elegido,
+ * fusionando líneas del mismo artículo si existieran en niveles distintos.
+ */
+export function repriceSaleLines(items, nextLevel) {
+  if (!['p1', 'p2', 'p3'].includes(nextLevel)) return items;
+  if (!Array.isArray(items) || !items.length) return items;
+  const merged = [];
+  const byProductId = new Map();
+  for (const item of items) {
+    const existing = byProductId.get(item.product.id);
+    if (existing) {
+      const combined = quantityOf(existing.quantity) + quantityOf(item.quantity);
+      existing.quantity = Number(decimalUnits(combined, 2));
+    } else {
+      const nextItem = {
+        key: `${item.product.id}-${nextLevel}`,
+        product: item.product,
+        priceLevel: nextLevel,
+        quantity: item.quantity,
+      };
+      byProductId.set(item.product.id, nextItem);
+      merged.push(nextItem);
+    }
+  }
+  return merged;
+}
+
+/**
+ * Edita o restaura el precio unitario de una línea específica del carrito.
+ * - priceValue === null: restaura el precio original del nivel del catálogo.
+ * - priceValue válido > 0: guarda el precio exacto (4 decimales) y la marca opcional de actualizar catálogo.
+ */
+export function setSaleLinePrice(items, key, priceValue, updateCatalogPrice = false) {
+  const target = items.find(item => item.key === key);
+  if (!target) return items;
+  if (priceValue === null || priceValue === undefined || priceValue === '') {
+    return items.map(item => {
+      if (item.key !== key) return item;
+      const { customPrice: _c, updateCatalogPrice: _u, ...rest } = item;
+      return rest;
+    });
+  }
+  const parsed = costUnits(priceValue, 'el precio unitario');
+  if (parsed <= 0n) throw new Error('El precio unitario debe ser mayor que cero.');
+  const catalogRaw = (target.product.pricesExact ?? target.product.prices)[target.priceLevel];
+  const catalogUnits = costUnits(catalogRaw, 'el precio');
+  if (parsed === catalogUnits) {
+    return items.map(item => {
+      if (item.key !== key) return item;
+      const { customPrice: _c, updateCatalogPrice: _u, ...rest } = item;
+      return rest;
+    });
+  }
+  const exact = decimalUnits(parsed, 4);
+  return items.map(item =>
+    item.key === key
+      ? { ...item, customPrice: exact, updateCatalogPrice: Boolean(updateCatalogPrice) }
+      : item,
+  );
 }
 
 function normalizeDiscount(discount) {
@@ -42,7 +115,7 @@ function grossTotalForItems(items, percent) {
   const rate = costUnits(percent, 'la tasa de ITBIS');
   let grossTotalCents = 0n;
   for (const item of items) {
-    const unitPrice = (item.product.pricesExact ?? item.product.prices)[item.priceLevel];
+    const unitPrice = unitPriceOf(item);
     const quantity = quantityOf(item.quantity);
     const amounts = saleLineAmounts(costUnits(unitPrice, 'el precio'), quantity, item.product.taxable ? rate : 0n);
     grossTotalCents += amounts.total;
@@ -55,12 +128,21 @@ export function quoteSale(items, percent, discount = 0) {
   let count = 0n;
   const computed = [];
   const lines = items.map(item => {
-    const unitPrice = (item.product.pricesExact ?? item.product.prices)[item.priceLevel];
+    const catalogPrice = (item.product.pricesExact ?? item.product.prices)[item.priceLevel];
+    const unitPrice = unitPriceOf(item);
     const quantity = quantityOf(item.quantity);
     const amounts = saleLineAmounts(costUnits(unitPrice, 'el precio'), quantity, item.product.taxable ? rate : 0n);
     count += quantity;
     computed.push({ ...amounts, taxable: item.product.taxable });
-    return { ...item, unitPrice, subtotal: Number(money(amounts.total)), itbis: Number(money(amounts.tax)) };
+    return {
+      ...item,
+      catalogPrice,
+      unitPrice,
+      priceEdited: item.customPrice !== undefined && item.customPrice !== null,
+      updateCatalogPrice: Boolean(item.updateCatalogPrice),
+      subtotal: Number(money(amounts.total)),
+      itbis: Number(money(amounts.tax)),
+    };
   });
   const grossTotalCents = computed.reduce((sum, line) => sum + line.total, 0n);
   const { mode, raw } = normalizeDiscount(discount);
@@ -153,8 +235,14 @@ export function saleRequest(items, settings, customerId, condition, comprobante,
     ...holdFields,
     ...(condition === 'credito' && dueDate ? { vencimiento: dueDate } : {}),
     versionConfiguracion: settings.version,
-    items: items.map(({ product, priceLevel, quantity }) => ({ productoId: product.id, versionProducto: product.version,
-      nivelPrecio: levels[priceLevel], cantidad: decimalUnits(quantityOf(quantity), 2) })) };
+    items: items.map(({ product, priceLevel, quantity, customPrice, updateCatalogPrice }) => ({
+      productoId: product.id,
+      versionProducto: product.version,
+      nivelPrecio: levels[priceLevel],
+      cantidad: decimalUnits(quantityOf(quantity), 2),
+      ...(customPrice !== undefined && customPrice !== null ? { precioUnitario: customPrice } : {}),
+      ...(customPrice !== undefined && customPrice !== null && updateCatalogPrice === true ? { actualizarPrecioCatalogo: true } : {}),
+    })) };
 }
 
 export function quoteWorkshopItems(items, percent, discount = 0) {

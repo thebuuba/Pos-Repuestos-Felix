@@ -14,6 +14,7 @@ import { Package } from "lucide-react";
 import { PurchaseEntryForm } from "../components/pos/purchase-entry-form.jsx";
 import { toast as ue } from "sonner";
 import { PurchasesHistoryTable } from "../components/pos/purchases-history-table.jsx";
+import { BarcodeLabelsDialog } from "../components/pos/barcode-labels-dialog.jsx";
 import { cents, decimalUnits } from "../../../src/pos/operation-fields.js";
 import { needsRestock } from "../components/pos/inventory-table.jsx";
 import { buildRestockIntelligence } from "../data/restock-intelligence.js";
@@ -23,6 +24,7 @@ function PurchasesPage() {
   const initialSupplierId = params.get("suplidor") ?? "";
   const initialSearch = params.get("buscar") ?? "";
   const [restockOpen, setRestockOpen] = useState(false);
+  const [barcodeItems, setBarcodeItems] = useState(null);
   const {
     suppliers,
     formulas,
@@ -154,8 +156,19 @@ function PurchasesPage() {
         onSubmit={async (input) => {
           const result = await registerPurchase(input);
           const purchase = runtime ? result.state.compras.find(row => row.id === result.result.id) : result;
+          const labelBatch = (input.lines || []).map((line) => ({
+            code: line.code,
+            name: line.name,
+            reference: line.reference || "",
+            price: line.pricesExact?.p1 ?? line.prices?.p1 ?? null,
+            copies: Math.max(1, Math.round(Number(line.quantity) || 1)),
+          }));
           ue.success(`Compra ${runtime ? purchase.numero : purchase.number} subida al inventario`, {
             description: `${input.lines.length} artículos · ${formatMoney(purchase.total)}`,
+            action: labelBatch.length > 0 ? {
+              label: "Etiquetas",
+              onClick: () => setBarcodeItems(labelBatch),
+            } : undefined,
           });
         }}
       />
@@ -164,6 +177,15 @@ function PurchasesPage() {
         suppliers={suppliers}
         business={settings.business}
         canVoid={Boolean(runtime?.isOwner && voidPurchase)}
+        onPrintBarcodes={(purchase) => {
+          const batch = (purchase.lines || []).map((line) => ({
+            code: line.code,
+            name: line.name,
+            price: line.pricesExact?.p1 ?? line.prices?.p1 ?? null,
+            copies: Math.max(1, Math.round(Number(line.quantity) || 1)),
+          }));
+          setBarcodeItems(batch);
+        }}
         onVoidPurchase={voidPurchase ? async (purchase, reason, retryAction) => {
           if (retryAction) await retryAction();
           else await voidPurchase({
@@ -176,6 +198,14 @@ function PurchasesPage() {
             description: "Se revirtió el inventario y se liberó el número de factura.",
           });
         } : undefined}
+      />
+      <BarcodeLabelsDialog
+        open={barcodeItems !== null}
+        onOpenChange={(open) => !open && setBarcodeItems(null)}
+        initialItems={barcodeItems ?? []}
+        products={products}
+        businessName={settings.business?.name || "Repuestos Félix"}
+        title="Etiquetas de compra (códigos de barras)"
       />
     </div>
   );
