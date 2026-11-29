@@ -1256,11 +1256,47 @@ label {
 .notif-inline-action:hover {
   text-decoration: underline;
 }
+.notif-time-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  font-size: 11px;
+  color: hsl(var(--muted-foreground));
+  opacity: 0.9;
+}
+.notif-copy-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  color: hsl(var(--muted-foreground));
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid hsl(var(--border));
+  background: hsl(var(--card));
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.notif-copy-action:hover {
+  background: hsl(var(--muted));
+  color: hsl(var(--foreground));
+}
 .notif-sublist {
   border-radius: 10px;
   border: 1px solid hsl(var(--border));
   background: hsl(var(--card));
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
+  max-height: 220px;
+}
+.notif-subcode {
+  font-size: 10px;
+  line-height: 1.3;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: hsl(var(--muted));
+  color: hsl(var(--muted-foreground));
 }
 .notif-subrow {
   display: flex;
@@ -1274,6 +1310,25 @@ label {
 }
 .notif-subrow:hover {
   background: hsl(var(--muted) / 0.6);
+}
+.inv-alert-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 16px;
+  border-bottom: 1px solid hsl(var(--border));
+  background: hsl(var(--accent) / 0.45);
+}
+.dark .inv-alert-banner {
+  background: hsl(var(--accent) / 0.55);
+}
+.inv-alert-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
 .notif-popover-foot {

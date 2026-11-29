@@ -8,7 +8,7 @@ export function notificationStorageKey(databaseId, accountKey) {
 }
 
 export function emptyNotificationState() {
-  return { seen: {}, snoozed: {} };
+  return { seen: {}, snoozed: {}, detected: {} };
 }
 
 export function readNotificationState(key, storage = globalThis.localStorage) {
@@ -21,6 +21,7 @@ export function readNotificationState(key, storage = globalThis.localStorage) {
     return {
       seen: parsed.seen && typeof parsed.seen === "object" && !Array.isArray(parsed.seen) ? parsed.seen : {},
       snoozed: parsed.snoozed && typeof parsed.snoozed === "object" && !Array.isArray(parsed.snoozed) ? parsed.snoozed : {},
+      detected: parsed.detected && typeof parsed.detected === "object" && !Array.isArray(parsed.detected) ? parsed.detected : {},
     };
   } catch {
     return emptyNotificationState();
@@ -33,6 +34,7 @@ export function writeNotificationState(key, state, storage = globalThis.localSto
     storage.setItem(key, JSON.stringify({
       seen: state?.seen ?? {},
       snoozed: state?.snoozed ?? {},
+      detected: state?.detected ?? {},
     }));
   } catch {
     /* Ignore quota / private browsing errors */
@@ -74,6 +76,7 @@ export function markAlertSeen(state, alert) {
   return {
     seen: { ...(state?.seen ?? {}), [alert.id]: alert.fingerprint },
     snoozed: state?.snoozed ?? {},
+    detected: state?.detected ?? {},
   };
 }
 
@@ -87,7 +90,7 @@ export function markAllAlertsSeen(state, alerts) {
       changed = true;
     }
   }
-  return changed ? { seen, snoozed: state?.snoozed ?? {} } : state;
+  return changed ? { seen, snoozed: state?.snoozed ?? {}, detected: state?.detected ?? {} } : state;
 }
 
 export function snoozeAlertUntilTomorrow(state, alert, now = new Date()) {
@@ -101,6 +104,7 @@ export function snoozeAlertUntilTomorrow(state, alert, now = new Date()) {
         untilDay: nextBusinessDayIso(now),
       },
     },
+    detected: state?.detected ?? {},
   };
 }
 
@@ -108,7 +112,47 @@ export function unsnoozeAlert(state, alertId) {
   if (!state?.snoozed?.[alertId]) return state;
   const snoozed = { ...state.snoozed };
   delete snoozed[alertId];
-  return { seen: state.seen ?? {}, snoozed };
+  return { seen: state.seen ?? {}, snoozed, detected: state.detected ?? {} };
+}
+
+/**
+ * Registra la primera hora real en que se observó cada alerta activa (por id + huella).
+ * Si la alerta ya tiene `notifiedAt` real desde base de datos, igualmente mantiene un fallback limpio
+ * para alertas sin marca temporal única (ej. vencidas, bajo mínimo, caja cerrada).
+ */
+export function recordAlertDetections(state, alerts = [], now = new Date()) {
+  const prevDetected = state?.detected ?? {};
+  const nextDetected = { ...prevDetected };
+  const activeIds = new Set();
+  const nowIso = now.toISOString();
+  let changed = false;
+
+  for (const alert of alerts) {
+    if (!alert?.id) continue;
+    activeIds.add(alert.id);
+    const entry = prevDetected[alert.id];
+    if (!entry || entry.fingerprint !== alert.fingerprint || typeof entry.at !== "string") {
+      nextDetected[alert.id] = {
+        fingerprint: alert.fingerprint,
+        at: alert.notifiedAt || nowIso,
+      };
+      changed = true;
+    }
+  }
+
+  for (const key of Object.keys(nextDetected)) {
+    if (!activeIds.has(key)) {
+      delete nextDetected[key];
+      changed = true;
+    }
+  }
+
+  if (!changed) return state;
+  return {
+    seen: state?.seen ?? {},
+    snoozed: state?.snoozed ?? {},
+    detected: nextDetected,
+  };
 }
 
 export function partitionNotifications(alerts, state, now = new Date()) {
@@ -116,10 +160,15 @@ export function partitionNotifications(alerts, state, now = new Date()) {
   const snoozed = [];
   let unreadCount = 0;
   let unreadCriticalCount = 0;
+  const detectedMap = state?.detected ?? {};
 
   for (const alert of alerts) {
+    const detEntry = detectedMap[alert.id];
+    const detectedAt = alert.notifiedAt
+      || (detEntry && detEntry.fingerprint === alert.fingerprint ? detEntry.at : null)
+      || null;
     if (isAlertSnoozed(alert, state, now)) {
-      snoozed.push({ ...alert, seen: true, snoozed: true });
+      snoozed.push({ ...alert, detectedAt, seen: true, snoozed: true });
       continue;
     }
     const seen = isAlertSeen(alert, state);
@@ -127,7 +176,7 @@ export function partitionNotifications(alerts, state, now = new Date()) {
       unreadCount += 1;
       if (alert.severity === "critical") unreadCriticalCount += 1;
     }
-    active.push({ ...alert, seen, snoozed: false });
+    active.push({ ...alert, detectedAt, seen, snoozed: false });
   }
   return { active, snoozed, unreadCount, unreadCriticalCount };
 }

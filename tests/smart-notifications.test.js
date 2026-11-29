@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildSmartNotifications,
+  computeRecentOutOfStock,
   detectPostSaleStockCrossings,
+  formatRestockOrderText,
 } from "../frontend/src/data/smart-notifications.js";
 import {
   detectLiveArrivals,
@@ -10,9 +12,11 @@ import {
   markAlertSeen,
   markAllAlertsSeen,
   partitionNotifications,
+  recordAlertDetections,
   snoozeAlertUntilTomorrow,
   unsnoozeAlert,
 } from "../frontend/src/data/notification-state.js";
+import { formatAlertTime } from "../frontend/src/lib/dates.js";
 
 const NOW = new Date("2026-11-24T15:00:00-04:00");
 
@@ -271,4 +275,62 @@ test("detectLiveArrivals fija línea base sin disparar al inicio y solo emite to
   // Si un evento crítico llega desde otra PC (sin supresión), sí genera toast
   const fourth = detectLiveArrivals(withSaleEffects, second.nextFingerprints, { suppressStockToast: false });
   assert.deepEqual(fourth.toastCandidates.map((a) => a.id), ["stock-out-hot", "daily-goal-hit"]);
+});
+
+test("agotados recientes: orden más reciente primero, hora real, sin recorte > 4, stock negativo y copia WhatsApp", () => {
+  const products = [
+    { id: 1, code: "BUJ-01", reference: "CR8E", name: "Bujía NGK", stock: 0, minStock: 4, notifyMinStock: true },
+    { id: 2, code: "CAD-02", reference: "428H", name: "Cadena Dorada", stock: -1, minStock: 3, notifyMinStock: true },
+    { id: 3, code: "FIL-03", reference: "", name: "Filtro Aceite", stock: 0, minStock: 5, notifyMinStock: true },
+    { id: 4, code: "PAS-04", reference: "", name: "Pastilla Freno", stock: 0, minStock: 2, notifyMinStock: true },
+    { id: 5, code: "GOM-05", reference: "", name: "Goma 300-18", stock: 0, minStock: 2, notifyMinStock: true },
+    { id: 6, code: "VIE-06", reference: "", name: "Pieza Vieja Sin Venta", stock: 0, minStock: 2, notifyMinStock: true },
+    { id: 7, code: "BAJ-07", reference: "", name: "Cable Clutch", stock: 1, minStock: 5, notifyMinStock: true },
+  ];
+  const sales = [
+    { id: 10, date: "2026-11-20", createdAt: "2026-11-20T14:00:00Z", status: "pagada", total: 1000, lines: [{ productId: 1, quantity: 20 }] },
+    { id: 11, date: "2026-11-24", createdAt: "2026-11-24T18:30:00Z", status: "pagada", total: 800, lines: [{ productId: 2, quantity: 2 }] },
+    { id: 12, date: "2026-11-23", createdAt: "2026-11-23T15:10:00Z", status: "pagada", total: 500, lines: [{ productId: 3, quantity: 3 }] },
+    { id: 13, date: "2026-11-22", createdAt: "2026-11-22T15:10:00Z", status: "pagada", total: 500, lines: [{ productId: 4, quantity: 1 }] },
+    { id: 14, date: "2026-11-21", createdAt: "2026-11-21T15:10:00Z", status: "pagada", total: 500, lines: [{ productId: 5, quantity: 1 }] },
+  ];
+
+  const recent = computeRecentOutOfStock({ products, sales, now: NOW });
+  assert.deepEqual(recent.items.map((x) => x.product.code), ["CAD-02", "FIL-03", "PAS-04", "GOM-05", "BUJ-01"]);
+
+  const alerts = buildSmartNotifications({ now: NOW, isOwner: true, products, sales });
+  const byId = new Map(alerts.map((a) => [a.id, a]));
+  const hot = byId.get("stock-out-hot");
+  assert.equal(hot.to, "/inventario?existencia=out-recientes");
+  assert.equal(hot.notifiedAt, "2026-11-24T18:30:00Z");
+  assert.equal(hot.items.length, 5);
+  assert.equal(hot.items[0].code, "CAD-02");
+  assert.match(hot.items[0].meta, /Hoy /);
+  assert.match(hot.items[1].meta, /Ayer /);
+
+  // Agotados sin ventas y bajo mínimo también tienen Ver detalle + copyTitle
+  assert.equal(byId.get("stock-out-other")?.items?.length, 1);
+  assert.equal(byId.get("stock-out-other")?.items?.[0]?.code, "VIE-06");
+  assert.equal(byId.get("stock-low")?.items?.length, 1);
+  assert.equal(byId.get("stock-low")?.items?.[0]?.code, "BAJ-07");
+
+  // recordAlertDetections guarda hora de primera detección y actualiza si cambia fingerprint
+  let state = emptyNotificationState();
+  state = recordAlertDetections(state, alerts, NOW);
+  const view1 = partitionNotifications(alerts, state, NOW);
+  const otherAlert = view1.active.find((a) => a.id === "stock-out-other");
+  assert.equal(otherAlert.detectedAt, NOW.toISOString());
+  const hotAlert = view1.active.find((a) => a.id === "stock-out-hot");
+  assert.equal(hotAlert.detectedAt, "2026-11-24T18:30:00Z");
+
+  // Lista WhatsApp formateada
+  const whatsappText = formatRestockOrderText({ title: hot.copyTitle, items: hot.items, now: NOW });
+  assert.match(whatsappText, /Pedido de reposición — Repuestos Félix/);
+  assert.match(whatsappText, /CAD-02 \(Ref: 428H\) — Cadena Dorada/);
+  assert.match(whatsappText, /Pedir:/);
+
+  // formatAlertTime en America/Santo_Domingo no inventa hora en fecha pura
+  assert.equal(formatAlertTime("2026-11-24", NOW), "Hoy");
+  assert.equal(formatAlertTime("2026-11-23", NOW), "Ayer");
+  assert.match(formatAlertTime("2026-11-24T18:30:00Z", NOW), /^Hoy 2:30 p\.\s?m\.$/);
 });

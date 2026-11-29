@@ -1,5 +1,5 @@
 import { balanceOf, daysOverdue, documentaryDate } from "../lib/accounts.js";
-import { businessTodayIso } from "../lib/dates.js";
+import { businessTodayIso, formatAlertTime } from "../lib/dates.js";
 import { formatMoney, formatNumber } from "../lib/format.js";
 import { reminderBucket, reminderDueLabel, sortReminders } from "../lib/reminders.js";
 
@@ -63,6 +63,122 @@ function formatRate(dailyRate) {
 function formatDaysLabel(days) {
   const d = Math.max(1, Math.ceil(days));
   return d === 1 ? "~1 día" : `~${d} días`;
+}
+
+function parseEventMs(value) {
+  if (!value) return 0;
+  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const parsed = new Date(`${value}T12:00:00-04:00`).getTime();
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  const parsed = new Date(value).getTime();
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function recommendedReorderQty(sold30, stock, minStock) {
+  const dailyRate = (Number(sold30) || 0) / VELOCITY_WINDOW_DAYS;
+  const target = Math.max(
+    minStock > 0 ? minStock * 2 : 0,
+    dailyRate > 0 ? Math.ceil(dailyRate * 14) : 0,
+    minStock > 0 ? minStock : 0,
+  );
+  return Math.max(1, Math.ceil(Math.max(0, target - (Number(stock) || 0))));
+}
+
+/**
+ * Calcula los artículos agotados (`stock <= 0`, alertas activas) que tuvieron ventas
+ * en los últimos 30 días, ordenados primero por la venta más reciente.
+ * Compartido entre el Centro de Notificaciones y `/inventario?existencia=out-recientes`.
+ */
+export function computeRecentOutOfStock({ products = [], sales = [], now = new Date() } = {}) {
+  const todayIso = businessTodayIso(now);
+  const todayDate = documentaryDate(todayIso);
+  const cutoff30Iso = isoDateOffset(todayDate, -VELOCITY_WINDOW_DAYS);
+
+  const sold30dByProduct = new Map();
+  const lastSoldByProduct = new Map();
+
+  for (let i = 0; i < sales.length; i++) {
+    const sale = sales[i];
+    if (!sale || sale.status === "anulada") continue;
+    const saleDay = businessDayOf(sale.date);
+    if (!saleDay || saleDay < cutoff30Iso || saleDay > todayIso) continue;
+    const rawTs = sale.createdAt || sale.date;
+    const tsMs = parseEventMs(rawTs);
+    const lines = sale.lines ?? [];
+    for (let j = 0; j < lines.length; j++) {
+      const line = lines[j];
+      if (!line || line.code === "CXC-NETPOS") continue;
+      const qty = Number(line.quantity) || 0;
+      if (qty <= 0 || line.productId == null) continue;
+      sold30dByProduct.set(line.productId, (sold30dByProduct.get(line.productId) ?? 0) + qty);
+      const prev = lastSoldByProduct.get(line.productId);
+      if (!prev || tsMs > prev.ms || (tsMs === prev.ms && (sale.id ?? 0) > prev.saleId)) {
+        lastSoldByProduct.set(line.productId, { ms: tsMs, iso: rawTs || null, saleId: sale.id ?? 0 });
+      }
+    }
+  }
+
+  const items = [];
+  const byId = new Map();
+  for (let i = 0; i < products.length; i++) {
+    const p = products[i];
+    if (!p || p.notifyMinStock === false) continue;
+    const stock = Number(p.stock) || 0;
+    if (stock > 0) continue;
+    const sold30 = sold30dByProduct.get(p.id) ?? 0;
+    if (sold30 <= 0) continue;
+    const last = lastSoldByProduct.get(p.id) ?? { ms: 0, iso: null };
+    const entry = {
+      product: p,
+      sold30,
+      lastSoldMs: last.ms,
+      lastSoldIso: last.iso,
+      recommendedOrderQty: recommendedReorderQty(sold30, stock, Number(p.minStock) || 0),
+    };
+    items.push(entry);
+    byId.set(p.id, entry);
+  }
+
+  items.sort((a, b) => b.lastSoldMs - a.lastSoldMs || b.sold30 - a.sold30 || (a.product.name || "").localeCompare(b.product.name || "", "es"));
+  return { items, byId };
+}
+
+/**
+ * Formatea una lista limpia lista para pegar en WhatsApp al suplidor.
+ */
+export function formatRestockOrderText({ title = "Agotados", items = [], now = new Date() } = {}) {
+  const dateLabel = new Intl.DateTimeFormat("es-DO", {
+    timeZone: "America/Santo_Domingo",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  }).format(now);
+  const lines = [
+    `Pedido de reposición — Repuestos Félix (${dateLabel})`,
+    `${title} (${formatNumber(items.length)}):`,
+  ];
+  for (const item of items) {
+    const code = item.code ? `${item.code}` : "";
+    const ref = item.reference ? ` (Ref: ${item.reference})` : "";
+    const name = item.label || item.name || "";
+    const head = code ? `${code}${ref} — ${name}` : name;
+    const parts = [];
+    if (item.orderQty != null && Number(item.orderQty) > 0) {
+      parts.push(`Pedir: ${formatNumber(item.orderQty)}`);
+    }
+    if (item.sold30 != null && Number(item.sold30) > 0) {
+      parts.push(`Vendió ${formatNumber(item.sold30)} (30 d)`);
+    } else if (item.stock != null) {
+      parts.push(`Stock: ${formatNumber(item.stock)}`);
+    }
+    if (item.timestamp) {
+      const when = formatAlertTime(item.timestamp, now);
+      if (when) parts.push(when);
+    }
+    lines.push(`• ${head}${parts.length ? ` · ${parts.join(" · ")}` : ""}`);
+  }
+  return lines.join("\n");
 }
 
 function safeDueDays(doc, now, todayDate) {
@@ -206,6 +322,7 @@ export function buildSmartNotifications({
           metric: plural(daysOpen, "día abierta", "días abierta"),
           actionLabel: "Ir a Caja",
           to: "/caja",
+          notifiedAt: cashSession.openedAt || null,
           fingerprint: `cash-stale:${cashSession.id ?? openedDay}:${todayIso}`,
           snoozeable: true,
         });
@@ -229,7 +346,9 @@ export function buildSmartNotifications({
 
   // --- 3. Análisis en 1 barrido de ventas (últimos 30 días + hoy) ---
   const sold30dByProduct = new Map();
+  const lastSoldByProduct = new Map();
   const ncf30dByType = new Map();
+  const todaySales = [];
   let salesTodayTotal = 0;
   let salesTodayCount = 0;
 
@@ -238,9 +357,13 @@ export function buildSmartNotifications({
     if (!sale || sale.status === "anulada") continue;
     const saleDay = businessDayOf(sale.date);
     if (!saleDay) continue;
+    const rawTs = sale.createdAt || sale.date;
+    const tsMs = parseEventMs(rawTs);
     if (saleDay === todayIso) {
-      salesTodayTotal = round2(salesTodayTotal + (Number(sale.total) || 0));
+      const total = Number(sale.total) || 0;
+      salesTodayTotal = round2(salesTodayTotal + total);
       salesTodayCount += 1;
+      todaySales.push({ tsMs, rawTs, total, id: sale.id ?? 0 });
     }
     if (saleDay >= cutoff30Iso && saleDay <= todayIso) {
       if (sale.ncf && sale.comprobante) {
@@ -253,6 +376,10 @@ export function buildSmartNotifications({
         const qty = Number(line.quantity) || 0;
         if (qty <= 0 || line.productId == null) continue;
         sold30dByProduct.set(line.productId, (sold30dByProduct.get(line.productId) ?? 0) + qty);
+        const prev = lastSoldByProduct.get(line.productId);
+        if (!prev || tsMs > prev.ms || (tsMs === prev.ms && (sale.id ?? 0) > prev.saleId)) {
+          lastSoldByProduct.set(line.productId, { ms: tsMs, iso: rawTs || null, saleId: sale.id ?? 0 });
+        }
       }
     }
   }
@@ -364,22 +491,45 @@ export function buildSmartNotifications({
     if (!notify) continue;
 
     if (stock <= 0) {
-      if (sold30 > 0) outHot.push({ product: p, sold30 });
-      else outCold.push(p);
+      if (sold30 > 0) {
+        const last = lastSoldByProduct.get(p.id) ?? { ms: 0, iso: null };
+        outHot.push({ product: p, sold30, lastSoldMs: last.ms, lastSoldIso: last.iso });
+      } else {
+        outCold.push(p);
+      }
       continue;
     }
 
     const dailyRate = sold30 / VELOCITY_WINDOW_DAYS;
     const daysLeft = dailyRate > 0 ? stock / dailyRate : Infinity;
     if (sold30 >= VELOCITY_MIN_UNITS && daysLeft <= VELOCITY_WARN_DAYS) {
-      velocityRisk.push({ product: p, stock, sold30, dailyRate, daysLeft });
+      const last = lastSoldByProduct.get(p.id) ?? { ms: 0, iso: null };
+      velocityRisk.push({ product: p, stock, sold30, dailyRate, daysLeft, lastSoldMs: last.ms, lastSoldIso: last.iso });
     } else if (stock <= minStock) {
       lowGeneral.push(p);
     }
   }
 
   if (outHot.length > 0) {
-    outHot.sort((a, b) => b.sold30 - a.sold30);
+    outHot.sort((a, b) => b.lastSoldMs - a.lastSoldMs || b.sold30 - a.sold30 || (a.product.name || "").localeCompare(b.product.name || "", "es"));
+    const latestHotIso = outHot[0]?.lastSoldIso ?? null;
+    const hotItems = outHot.map(({ product, sold30, lastSoldIso }) => {
+      const when = lastSoldIso ? formatAlertTime(lastSoldIso, now) : "";
+      const metaParts = [`${formatNumber(sold30)} vend. (30 d)`];
+      if (when) metaParts.push(when);
+      return {
+        productId: product.id,
+        code: product.code,
+        reference: product.reference || "",
+        label: product.name,
+        meta: metaParts.join(" · "),
+        sold30,
+        stock: Number(product.stock) || 0,
+        orderQty: recommendedReorderQty(sold30, product.stock, Number(product.minStock) || 0),
+        timestamp: lastSoldIso,
+        to: `/inventario?buscar=${encodeURIComponent(product.code)}`,
+      };
+    });
     list.push({
       id: "stock-out-hot",
       category: "inventario",
@@ -388,15 +538,13 @@ export function buildSmartNotifications({
       title: outHot.length === 1
         ? "1 repuesto de alta rotación agotado"
         : `${formatNumber(outHot.length)} repuestos con ventas recientes agotados`,
-      description: "Se vendieron en los últimos 30 días y ya están en 0 unidades. Prioriza su reposición.",
+      description: "Se vendieron en los últimos 30 días y ya están sin existencia. Ordenados del más reciente al más antiguo.",
       metric: plural(outHot.length, "agotado", "agotados"),
       actionLabel: "Ver agotados",
-      to: "/inventario?existencia=out",
-      items: outHot.slice(0, 4).map(({ product, sold30 }) => ({
-        label: product.name,
-        meta: `0 disp. · ${formatNumber(sold30)} vend. (30 d)`,
-        to: `/inventario?buscar=${encodeURIComponent(product.code)}`,
-      })),
+      to: "/inventario?existencia=out-recientes",
+      notifiedAt: latestHotIso,
+      copyTitle: "Agotados con ventas recientes",
+      items: hotItems,
       fingerprint: `stock-out-hot:${outHot.map((x) => x.product.id).sort((a, b) => a - b).join(",")}`,
       snoozeable: true,
     });
@@ -406,6 +554,7 @@ export function buildSmartNotifications({
     velocityRisk.sort((a, b) => a.daysLeft - b.daysLeft || b.sold30 - a.sold30);
     const mostUrgentDays = Math.max(1, Math.ceil(velocityRisk[0].daysLeft));
     const critical = velocityRisk[0].daysLeft <= VELOCITY_CRIT_DAYS;
+    const latestVel = velocityRisk.reduce((best, cur) => (cur.lastSoldMs > best.ms ? { ms: cur.lastSoldMs, iso: cur.lastSoldIso } : best), { ms: 0, iso: null });
     list.push({
       id: "stock-velocity",
       category: "inventario",
@@ -418,9 +567,18 @@ export function buildSmartNotifications({
       metric: `≤ ${mostUrgentDays} ${mostUrgentDays === 1 ? "día" : "días"}`,
       actionLabel: isOwner ? "Ir a Compras" : "Ver reposición",
       to: isOwner ? "/compras" : "/inventario?existencia=reposicion",
-      items: velocityRisk.slice(0, 4).map(({ product, stock, dailyRate, daysLeft }) => ({
+      notifiedAt: latestVel.iso,
+      copyTitle: "Repuestos con quiebre inminente",
+      items: velocityRisk.map(({ product, stock, sold30, dailyRate, daysLeft, lastSoldIso }) => ({
+        productId: product.id,
+        code: product.code,
+        reference: product.reference || "",
         label: product.name,
         meta: `Quedan ${formatNumber(stock)} · ${formatRate(dailyRate)} (${formatDaysLabel(daysLeft)})`,
+        sold30,
+        stock,
+        orderQty: recommendedReorderQty(sold30, stock, Number(product.minStock) || 0),
+        timestamp: lastSoldIso,
         to: `/inventario?buscar=${encodeURIComponent(product.code)}`,
       })),
       fingerprint: `stock-velocity:${velocityRisk.map((x) => `${x.product.id}:${Math.ceil(x.daysLeft)}`).join(",")}`,
@@ -442,7 +600,8 @@ export function buildSmartNotifications({
       metric: plural(marginIssues.length, "artículo", "artículos"),
       actionLabel: "Revisar precios",
       to: `/inventario?buscar=${encodeURIComponent(marginIssues[0].product.code)}`,
-      items: marginIssues.slice(0, 4).map(({ product, cost, p1 }) => ({
+      items: marginIssues.slice(0, 12).map(({ product, cost, p1 }) => ({
+        code: product.code,
         label: product.name,
         meta: `Costo ${formatMoney(cost)} · P1 ${formatMoney(p1)}`,
         to: `/inventario?buscar=${encodeURIComponent(product.code)}`,
@@ -455,7 +614,7 @@ export function buildSmartNotifications({
   if (outCold.length > 0) {
     const description = outCold.length <= 3
       ? `${outCold.map((p) => p.name).join(", ")}.`
-      : "Artículos en 0 sin ventas registradas en los últimos 30 días.";
+      : "Artículos sin existencia y sin ventas registradas en los últimos 30 días.";
     list.push({
       id: "stock-out-other",
       category: "inventario",
@@ -468,6 +627,18 @@ export function buildSmartNotifications({
       metric: plural(outCold.length, "agotado", "agotados"),
       actionLabel: "Ver agotados",
       to: "/inventario?existencia=out",
+      copyTitle: "Artículos agotados sin ventas recientes",
+      items: outCold.slice(0, 30).map((p) => ({
+        productId: p.id,
+        code: p.code,
+        reference: p.reference || "",
+        label: p.name,
+        meta: `${formatNumber(p.stock)} disp.${Number(p.minStock) > 0 ? ` · mín. ${formatNumber(p.minStock)}` : ""}`,
+        stock: Number(p.stock) || 0,
+        orderQty: recommendedReorderQty(0, p.stock, Number(p.minStock) || 0),
+        to: `/inventario?buscar=${encodeURIComponent(p.code)}`,
+      })),
+      totalItemsCount: outCold.length,
       fingerprint: `stock-out-other:${outCold.length}:${outCold.slice(0, 5).map((p) => p.id).join(",")}`,
       snoozeable: true,
     });
@@ -484,8 +655,20 @@ export function buildSmartNotifications({
       description: lowGeneral.slice(0, 3).map((p) => `${p.name} (${formatNumber(p.stock)}/${formatNumber(p.minStock)})`).join(", ") +
         (lowGeneral.length > 3 ? ` y ${lowGeneral.length - 3} más.` : "."),
       metric: plural(lowGeneral.length, "bajo mín.", "bajo mín."),
-      actionLabel: "Ver inventario",
+      actionLabel: "Ver bajo mínimo",
       to: "/inventario?existencia=low",
+      copyTitle: "Artículos bajo mínimo",
+      items: lowGeneral.slice(0, 30).map((p) => ({
+        productId: p.id,
+        code: p.code,
+        reference: p.reference || "",
+        label: p.name,
+        meta: `${formatNumber(p.stock)} / mín. ${formatNumber(p.minStock)}`,
+        stock: Number(p.stock) || 0,
+        orderQty: recommendedReorderQty(0, p.stock, Number(p.minStock) || 0),
+        to: `/inventario?buscar=${encodeURIComponent(p.code)}`,
+      })),
+      totalItemsCount: lowGeneral.length,
       fingerprint: `stock-low:${lowGeneral.length}:${lowGeneral.slice(0, 5).map((p) => `${p.id}=${p.stock}`).join(",")}`,
       snoozeable: true,
     });
@@ -683,7 +866,8 @@ export function buildSmartNotifications({
       metric: formatMoney(totalPending),
       actionLabel: "Ir a Ventas",
       to: "/ventas",
-      items: staleWorkshop.slice(0, 3).map(({ account, hoursOpen, netTotal }) => ({
+      notifiedAt: staleWorkshop[0]?.account?.openedAt || null,
+      items: staleWorkshop.slice(0, 10).map(({ account, hoursOpen, netTotal }) => ({
         label: [account.customerName, account.vehicle].filter(Boolean).join(" · "),
         meta: `${formatMoney(netTotal)} · hace ${Math.floor(hoursOpen / 24)} d`,
         to: "/ventas",
@@ -717,7 +901,8 @@ export function buildSmartNotifications({
       metric: String(sorted.length),
       actionLabel: "Ver recordatorios",
       to: "/recordatorios?filtro=vencidos",
-      items: sorted.slice(0, 3).map((r) => ({
+      notifiedAt: sorted[0]?.dueAt || sorted[0]?.createdAt || null,
+      items: sorted.slice(0, 10).map((r) => ({
         label: r.title,
         meta: reminderDueLabel(r, now),
         to: "/recordatorios?filtro=vencidos",
@@ -740,7 +925,8 @@ export function buildSmartNotifications({
       metric: String(sorted.length),
       actionLabel: "Ver recordatorios",
       to: "/recordatorios?filtro=hoy",
-      items: sorted.slice(0, 3).map((r) => ({
+      notifiedAt: sorted[0]?.dueAt || sorted[0]?.createdAt || null,
+      items: sorted.slice(0, 10).map((r) => ({
         label: r.title,
         meta: reminderDueLabel(r, now),
         to: "/recordatorios?filtro=hoy",
@@ -754,6 +940,16 @@ export function buildSmartNotifications({
   const dailyGoal = Number(settings?.dailyGoal) || 0;
   if (dailyGoal > 0 && salesTodayTotal >= dailyGoal) {
     const pct = Math.round((salesTodayTotal / dailyGoal) * 100);
+    todaySales.sort((a, b) => a.tsMs - b.tsMs || a.id - b.id);
+    let running = 0;
+    let goalHitIso = null;
+    for (const s of todaySales) {
+      running = round2(running + s.total);
+      if (running >= dailyGoal) {
+        goalHitIso = s.rawTs || null;
+        break;
+      }
+    }
     list.push({
       id: "daily-goal-hit",
       category: "operacion",
@@ -764,6 +960,7 @@ export function buildSmartNotifications({
       metric: `${pct}%`,
       actionLabel: "Ver Panel",
       to: hasRuntime ? "/panel" : "/",
+      notifiedAt: goalHitIso,
       fingerprint: `daily-goal:${todayIso}`,
       snoozeable: true,
     });

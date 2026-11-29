@@ -30,48 +30,54 @@ function LowStockList({ products }) {
       ) : (
         <ul className="mt-3 divide-y divide-border">
           {products.slice(0, 10).map((p) => {
-            const pct = p.minStock > 0 ? Math.max(4, Math.min(100, Math.round((p.stock / p.minStock) * 100))) : 0;
-            const out = p.stock === 0;
+            const pct = p.minStock > 0 ? Math.max(4, Math.min(100, Math.round((Math.max(0, p.stock) / p.minStock) * 100))) : 0;
+            const out = p.stock <= 0;
             return (
-              <li className="flex items-center gap-3 py-3" key={p.id}>
-                <div
-                  className={cn(
-                    "flex h-9 w-9 shrink-0 items-center justify-center rounded-xl",
-                    out
-                      ? "bg-accent text-primary"
-                      : "bg-amber-500/10 text-amber-600",
-                  )}
+              <li key={p.id}>
+                <Link
+                  to={`/inventario?buscar=${encodeURIComponent(p.code)}`}
+                  className="-mx-2 flex items-center gap-3 rounded-xl px-2 py-3 transition-colors hover:bg-muted/60"
+                  title={`Filtrar ${p.code} en Inventario`}
                 >
-                  <TriangleAlert className="h-4 w-4" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="truncate text-sm font-medium">{p.name}</p>
-                    <span
-                      className={cn(
-                        "shrink-0 text-xs font-semibold tabular-nums",
-                        out
-                          ? "text-primary"
-                          : "text-amber-600 dark:text-amber-400",
-                      )}
-                    >
-                      {formatNumber(p.stock)}
-                      {"/"}
-                      {formatNumber(p.minStock)}
-                    </span>
+                  <div
+                    className={cn(
+                      "flex h-9 w-9 shrink-0 items-center justify-center rounded-xl",
+                      out
+                        ? "bg-accent text-primary"
+                        : "bg-amber-500/10 text-amber-600",
+                    )}
+                  >
+                    <TriangleAlert className="h-4 w-4" />
                   </div>
-                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                    <div
-                      className={cn(
-                        "h-full rounded-full",
-                        out ? "bg-primary" : "bg-amber-500",
-                      )}
-                      style={{
-                        width: `${pct}%`,
-                      }}
-                    />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="truncate text-sm font-medium">{p.name}</p>
+                      <span
+                        className={cn(
+                          "shrink-0 text-xs font-semibold tabular-nums",
+                          out
+                            ? "text-primary"
+                            : "text-amber-600 dark:text-amber-400",
+                        )}
+                      >
+                        {formatNumber(p.stock)}
+                        {"/"}
+                        {formatNumber(p.minStock)}
+                      </span>
+                    </div>
+                    <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                      <div
+                        className={cn(
+                          "h-full rounded-full",
+                          out ? "bg-primary" : "bg-amber-500",
+                        )}
+                        style={{
+                          width: `${pct}%`,
+                        }}
+                      />
+                    </div>
                   </div>
-                </div>
+                </Link>
               </li>
             );
           })}

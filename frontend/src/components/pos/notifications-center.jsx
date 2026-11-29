@@ -10,6 +10,7 @@ import {
   ChevronRight,
   CircleCheck,
   Clock,
+  Copy,
   HandCoins,
   RotateCcw,
   ShieldAlert,
@@ -20,10 +21,12 @@ import { toast } from "sonner";
 import { Button } from "../ui/button.jsx";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip.jsx";
 import { cn } from "../../lib/utils.js";
+import { formatAlertTime, formatBusinessDateTime } from "../../lib/dates.js";
 import { usePosStore } from "../../data/pos-context.jsx";
 import { useDesktopSyncSnapshot } from "../../desktop-status.jsx";
 import {
   buildSmartNotifications,
+  formatRestockOrderText,
   NOTIFICATION_CATEGORIES,
 } from "../../data/smart-notifications.js";
 import {
@@ -34,10 +37,36 @@ import {
   notificationStorageKey,
   partitionNotifications,
   readNotificationState,
+  recordAlertDetections,
   snoozeAlertUntilTomorrow,
   unsnoozeAlert,
   writeNotificationState,
 } from "../../data/notification-state.js";
+
+async function copyTextToClipboard(text) {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      /* fallback below */
+    }
+  }
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(area);
+    return ok;
+  } catch {
+    return false;
+  }
+}
 
 function alertIconFor(alert) {
   if (alert.id === "sync-conflict" || alert.id === "pending") return ShieldAlert;
@@ -199,6 +228,15 @@ export function NotificationsCenter({ onNavigate }) {
   const goToRef = useRef(null);
 
   useEffect(() => {
+    if (!baselineReady) return;
+    setNotifState((prev) => {
+      const next = recordAlertDetections(prev, rawAlerts, new Date());
+      if (next !== prev) writeNotificationState(storageKey, next);
+      return next;
+    });
+  }, [baselineReady, rawAlerts, storageKey]);
+
+  useEffect(() => {
     return () => {
       if (pulseTimerRef.current != null) window.clearTimeout(pulseTimerRef.current);
     };
@@ -306,6 +344,25 @@ export function NotificationsCenter({ onNavigate }) {
 
   const handleMarkAllRead = () => {
     updateState((prev) => markAllAlertsSeen(prev, active));
+  };
+
+  const handleCopyOrder = async (event, alert) => {
+    event.stopPropagation();
+    const listItems = alert?.items ?? [];
+    if (!listItems.length) return;
+    const text = formatRestockOrderText({
+      title: alert.copyTitle || alert.title,
+      items: listItems,
+      now: new Date(),
+    });
+    const ok = await copyTextToClipboard(text);
+    if (ok) {
+      toast.success("Lista copiada para pedido", {
+        description: `${listItems.length} ${listItems.length === 1 ? "artículo listo" : "artículos listos"} para pegar en WhatsApp.`,
+      });
+    } else {
+      toast.error("No se pudo copiar al portapapeles");
+    }
   };
 
   const badgeText = unreadCount > 99 ? "99+" : String(unreadCount);
@@ -426,6 +483,9 @@ export function NotificationsCenter({ onNavigate }) {
                   const Icon = alertIconFor(alert);
                   const hasItems = Array.isArray(alert.items) && alert.items.length > 0;
                   const expanded = expandedId === alert.id;
+                  const timeValue = alert.notifiedAt || alert.detectedAt || null;
+                  const timeLabel = timeValue ? formatAlertTime(timeValue, now) : "";
+                  const detailCount = alert.totalItemsCount ?? alert.items?.length ?? 0;
                   return (
                     <li
                       key={alert.id}
@@ -458,6 +518,15 @@ export function NotificationsCenter({ onNavigate }) {
                             <span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground">
                               {alert.description}
                             </span>
+                            {timeLabel && (
+                              <span
+                                className="notif-time-row tabular-nums"
+                                title={formatBusinessDateTime(timeValue, timeLabel)}
+                              >
+                                <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                <span>{timeLabel}</span>
+                              </span>
+                            )}
                           </span>
                         </button>
 
@@ -476,7 +545,7 @@ export function NotificationsCenter({ onNavigate }) {
 
                       {hasItems && (
                         <div className="notif-detail-wrap">
-                          <div className="flex items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
                             <button
                               type="button"
                               aria-expanded={expanded}
@@ -486,18 +555,31 @@ export function NotificationsCenter({ onNavigate }) {
                               <span>
                                 {expanded
                                   ? "Ocultar detalle"
-                                  : `Ver detalle (${alert.items.length})`}
+                                  : `Ver detalle (${detailCount})`}
                               </span>
                               <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", expanded && "rotate-180")} />
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => goTo(alert, alert.to)}
-                              className="notif-inline-action"
-                            >
-                              <span>{alert.actionLabel || "Abrir"}</span>
-                              <ChevronRight className="h-3 w-3" />
-                            </button>
+                            <div className="flex items-center gap-2.5">
+                              {alert.copyTitle && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => handleCopyOrder(e, alert)}
+                                  className="notif-copy-action"
+                                  title="Copiar lista para pegar en WhatsApp"
+                                >
+                                  <Copy className="h-3 w-3" />
+                                  <span>Copiar pedido</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => goTo(alert, alert.to)}
+                                className="notif-inline-action"
+                              >
+                                <span>{alert.actionLabel || "Abrir"}</span>
+                                <ChevronRight className="h-3 w-3" />
+                              </button>
+                            </div>
                           </div>
 
                           {expanded && (
@@ -509,16 +591,32 @@ export function NotificationsCenter({ onNavigate }) {
                                     onClick={() => goTo(alert, sub.to)}
                                     className="notif-subrow"
                                   >
-                                    <span className="min-w-0 flex-1 truncate text-foreground">
-                                      {sub.label}
-                                    </span>
-                                    <span className="shrink-0 tabular-nums text-muted-foreground">
-                                      {sub.meta}
+                                    <span className="min-w-0 flex-1">
+                                      <span className="flex items-center gap-1.5">
+                                        <span className="truncate font-medium text-foreground">
+                                          {sub.label}
+                                        </span>
+                                        {sub.code && (
+                                          <span className="notif-subcode shrink-0 font-mono">
+                                            {sub.code}
+                                          </span>
+                                        )}
+                                      </span>
+                                      {sub.meta && (
+                                        <span className="mt-0.5 block truncate text-[11px] tabular-nums text-muted-foreground">
+                                          {sub.meta}
+                                        </span>
+                                      )}
                                     </span>
                                     <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />
                                   </button>
                                 </li>
                               ))}
+                              {alert.totalItemsCount > alert.items.length && (
+                                <li className="px-2.5 py-1.5 text-[11px] text-muted-foreground">
+                                  {`Mostrando ${alert.items.length} de ${alert.totalItemsCount}. Pulsa «${alert.actionLabel || "Abrir"}» para ver todos.`}
+                                </li>
+                              )}
                             </ul>
                           )}
                         </div>

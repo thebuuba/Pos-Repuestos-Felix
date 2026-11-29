@@ -270,7 +270,7 @@ export function countMatchingProducts(products, rawQuery, scope = 'all') {
 }
 
 function productNeedsRestock(p) {
-  return p.notifyMinStock !== false && (p.stock === 0 || (p.stock > 0 && p.stock <= p.minStock));
+  return p.notifyMinStock !== false && (p.stock <= 0 || (p.stock > 0 && p.stock <= p.minStock));
 }
 
 function numericPrice(p, level) {
@@ -360,7 +360,7 @@ export function filterAndSortCatalog(
     if (category && p.category !== category) continue;
     if (location && (p.location || '').trim() !== location) continue;
     if (stockFilter === 'out') {
-      if (p.stock !== 0) continue;
+      if (!(p.stock <= 0)) continue;
     } else if (stockFilter === 'low') {
       if (!(p.notifyMinStock !== false && p.stock > 0 && p.stock <= p.minStock)) continue;
     } else if (stockFilter === 'restock') {
@@ -368,7 +368,7 @@ export function filterAndSortCatalog(
     } else if (stockFilter === 'in') {
       if (!(p.stock > 0)) continue;
     } else if (stockFilter === 'ok') {
-      if (p.stock === 0 || productNeedsRestock(p)) continue;
+      if (p.stock <= 0 || productNeedsRestock(p)) continue;
     }
     if (parsed.q) {
       if (rankByRelevance) {

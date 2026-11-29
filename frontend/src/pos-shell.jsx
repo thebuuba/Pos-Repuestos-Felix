@@ -308,7 +308,7 @@ export function PosShell({ pages, homePath }) {
           <Route path="*" element={<ModulePlaceholderPage operational={!!runtime} />} />
         </Routes></ModuleContent>
       </PosLayout></Draft>}
-      <Toaster position="top-center" richColors={true} mobileOffset={{ top: 'calc(16px + env(safe-area-inset-top))' }} />
+      <Toaster position="top-center" richColors={true} mobileOffset={{ top: 'calc(72px + env(safe-area-inset-top))' }} />
     </BrowserRouter></PwaProvider>
   );
 }

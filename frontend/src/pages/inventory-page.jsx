@@ -17,6 +17,7 @@ import { Fragment, useCallback, useMemo, useRef, useState } from "react";
 import { formatMoney, formatNumber } from "../lib/format.js";
 import { costUnits, decimalUnits, quantityUnits } from "../../../src/pos/operation-fields.js";
 import { buildRestockIntelligence } from "../data/restock-intelligence.js";
+import { computeRecentOutOfStock } from "../data/smart-notifications.js";
 const wholeMoney = new Intl.NumberFormat("es-DO", { maximumFractionDigits: 0 });
 const roundedValue = millionths => decimalUnits((millionths + 5000n) / 10000n, 2);
 function InventoryPage() {
@@ -26,6 +27,10 @@ function InventoryPage() {
   const restockInsights = useMemo(
     () => (runtime ? buildRestockIntelligence({ products, sales }) : null),
     [runtime, products, sales],
+  );
+  const recentOut = useMemo(
+    () => computeRecentOutOfStock({ products, sales }),
+    [products, sales],
   );
   const [sheetOpen, setSheetOpen] = useState(false);
   const [draft, setDraft] = useState(null);
@@ -142,6 +147,7 @@ function InventoryPage() {
           categories={categories}
           connected={Boolean(runtime)}
           showCosts={isOwner}
+          recentOut={recentOut}
           onHistory={runtime ? setKardexProduct : undefined}
           onAdjustStock={isOwner && runtime ? (p) => setAdjustProductId(p.id) : undefined}
           onEdit={isOwner ? openProduct : undefined}

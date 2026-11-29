@@ -1,5 +1,6 @@
 // Recovered from the approved Polymet reference; see docs/design/polymet-reference.json.
-import { ArrowDown, ArrowUp, ArrowUpDown, History, PackageSearch, Pencil, Search, SlidersHorizontal, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, Clock, Copy, History, PackageSearch, Pencil, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { toast } from "sonner";
 import { Input } from "../ui/input.jsx";
 import { Select } from "../ui/select.jsx";
 import { SelectTrigger } from "../ui/select.jsx";
@@ -7,11 +8,38 @@ import { SelectValue } from "../ui/select.jsx";
 import { SelectContent } from "../ui/select.jsx";
 import { SelectItem } from "../ui/select.jsx";
 import { cn } from "../../lib/utils.js";
+import { formatAlertTime, formatBusinessDateTime } from "../../lib/dates.js";
 import { formatNumber, formatUnitMoney } from "../../lib/format.js";
 import { Button } from "../ui/button.jsx";
-import { memo, useDeferredValue, useMemo, useState } from "react";
+import { memo, useDeferredValue, useMemo, useRef, useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { filterAndSortCatalog } from "../../data/product-search.js";
+import { formatRestockOrderText } from "../../data/smart-notifications.js";
+
+async function copyListToClipboard(text) {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      /* fallback below */
+    }
+  }
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(area);
+    return ok;
+  } catch {
+    return false;
+  }
+}
 const PAGE_SIZE = 50;
 const INV_SCOPE_OPTIONS = [
   { key: "all", label: "Todo" },
@@ -47,10 +75,10 @@ const STOCK_FILTERS = [
   ["out", "Agotado"],
 ];
 function needsRestock(p) {
-  return p.notifyMinStock !== false && (p.stock === 0 || (p.stock > 0 && p.stock <= p.minStock));
+  return p.notifyMinStock !== false && (p.stock <= 0 || (p.stock > 0 && p.stock <= p.minStock));
 }
 function stockState(p) {
-  if (p.stock === 0) return "out";
+  if (p.stock <= 0) return "out";
   if (needsRestock(p)) return "low";
   return "ok";
 }
@@ -74,17 +102,22 @@ var STATE_UI = {
     bg: "bg-accent",
   },
 };
-const InventoryTable = memo(function InventoryTable({ products, categories, connected, showCosts = true, onEdit, onAdjustStock, onDelete, onHistory }) {
+const InventoryTable = memo(function InventoryTable({ products, categories, connected, showCosts = true, recentOut = null, onEdit, onAdjustStock, onDelete, onHistory }) {
   const showActions = Boolean(onEdit || onAdjustStock || onDelete || onHistory);
   const [params, setParams] = useSearchParams();
   const { key } = useLocation();
+  const inlineStockChangeRef = useRef(false);
   const selectedStock = params.get("existencia");
   const urlQuery = params.get("buscar") ?? "";
   const restock = selectedStock === "reposicion";
-  const stock = restock || STOCK_FILTERS.some(([value]) => value === selectedStock) ? selectedStock : "all";
-  const [filters, setFilters] = useState({ query: urlQuery, scope: "all", category: "", location: "", sortBy: "default", sortDir: "asc", page: 0, stock, restockKey: key, urlQuery });
+  const recentOutActive = selectedStock === "out-recientes";
+  const stock = recentOutActive || restock || STOCK_FILTERS.some(([value]) => value === selectedStock) ? selectedStock : "all";
+  const [filters, setFilters] = useState({ query: urlQuery, scope: "all", category: "", location: "", sortBy: "default", sortDir: "asc", page: 0, stock, navKey: key, urlQuery });
   const { query, scope = "all", sortBy = "default", sortDir = "asc" } = filters;
   const deferredQuery = useDeferredValue(query);
+  const recentOutItems = useMemo(() => recentOut?.items ?? [], [recentOut]);
+  const recentOutById = recentOut?.byId ?? null;
+  const recentOutProducts = useMemo(() => recentOutItems.map((entry) => entry.product), [recentOutItems]);
   const locations = useMemo(() => {
     const used = new Set();
     for (const p of products) {
@@ -97,16 +130,16 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
   const location = locations.includes(filters.location) ? filters.location : "";
   const rows = useMemo(
     () =>
-      filterAndSortCatalog(products, {
+      filterAndSortCatalog(recentOutActive ? recentOutProducts : products, {
         query: deferredQuery,
         scope,
-        stockFilter: restock ? "restock" : stock,
+        stockFilter: recentOutActive ? "all" : restock ? "restock" : stock,
         category,
         location,
         sortBy,
         sortDir,
       }),
-    [products, deferredQuery, scope, category, location, stock, restock, sortBy, sortDir],
+    [products, recentOutActive, recentOutProducts, deferredQuery, scope, category, location, stock, restock, sortBy, sortDir],
   );
   const toggleSort = (column) => {
     setFilters((prev) => ({
@@ -123,10 +156,15 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
   const lastPage = Math.max(0, Math.ceil(rows.length / PAGE_SIZE) - 1);
   const resetPage = stock !== filters.stock || category !== filters.category || location !== filters.location;
   const page = resetPage ? 0 : Math.min(filters.page, lastPage);
-  if (urlQuery !== filters.urlQuery) {
-    setFilters({ query: urlQuery, scope: "all", category: "", location: "", sortBy: "default", sortDir: "asc", page: 0, stock, restockKey: key, urlQuery });
-  } else if (restock && filters.restockKey !== key) {
-    setFilters({ query: "", scope: "all", category: "", location: "", sortBy: "default", sortDir: "asc", page: 0, stock, restockKey: key, urlQuery });
+  const navChanged = filters.navKey !== key;
+  if (navChanged) {
+    const wasInline = inlineStockChangeRef.current;
+    inlineStockChangeRef.current = false;
+    if (urlQuery !== filters.urlQuery || !wasInline) {
+      setFilters({ query: urlQuery, scope: "all", category: "", location: "", sortBy: "default", sortDir: "asc", page: 0, stock, navKey: key, urlQuery });
+    } else {
+      setFilters({ ...filters, category, location, page: 0, stock, navKey: key, urlQuery });
+    }
   } else if (resetPage || filters.page !== page) {
     setFilters({ ...filters, category, location, page, stock });
   }
@@ -137,6 +175,7 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
   const setStock = (value) => {
     setFilters({ ...filters, page: 0 });
     if (value === stock) return;
+    inlineStockChangeRef.current = true;
     setParams(
       (previous) => {
         const next = new URLSearchParams(previous);
@@ -147,6 +186,42 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
       { replace: true },
     );
   };
+  const copyFilteredOrder = async () => {
+    if (!rows.length) return;
+    const title = recentOutActive
+      ? "Agotados con ventas recientes"
+      : stock === "out"
+        ? "Artículos agotados"
+        : stock === "low"
+          ? "Artículos bajo mínimo"
+          : restock
+            ? "Artículos para reposición"
+            : "Lista de inventario";
+    const items = rows.map((p) => {
+      const info = recentOutById?.get(p.id);
+      const min = Number(p.minStock) || 0;
+      const stk = Number(p.stock) || 0;
+      return {
+        code: p.code,
+        reference: p.reference || "",
+        label: p.name,
+        stock: stk,
+        sold30: info?.sold30 ?? null,
+        orderQty: info?.recommendedOrderQty ?? Math.max(1, Math.ceil(Math.max(0, (min > 0 ? min * 2 : 1) - stk))),
+        timestamp: info?.lastSoldIso ?? null,
+      };
+    });
+    const ok = await copyListToClipboard(formatRestockOrderText({ title, items, now: new Date() }));
+    if (ok) {
+      toast.success("Lista copiada para pedido", {
+        description: `${rows.length} ${rows.length === 1 ? "artículo listo" : "artículos listos"} para pegar en WhatsApp.`,
+      });
+    } else {
+      toast.error("No se pudo copiar al portapapeles");
+    }
+  };
+  const latestRecentOutIso = recentOutItems[0]?.lastSoldIso ?? null;
+  const showShortageCopy = rows.length > 0 && (stock === "out" || stock === "low" || restock);
   return (
     <section className="overflow-hidden rounded-2xl border border-border bg-card">
       <div className="inv-toolbar">
@@ -261,6 +336,61 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
           </div>
         </div>
       </div>
+      {recentOutActive && (
+        <div className="inv-alert-banner" data-testid="recent-out-banner">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-foreground">
+              {`Agotados con ventas recientes (${formatNumber(rows.length)})`}
+            </p>
+            <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground tabular-nums">
+              <span>{"Ordenados del más reciente al más antiguo."}</span>
+              {latestRecentOutIso && (
+                <span
+                  className="inline-flex items-center gap-1 font-medium text-primary"
+                  title={formatBusinessDateTime(latestRecentOutIso, "")}
+                >
+                  <Clock className="h-3 w-3" />
+                  {`Último: ${formatAlertTime(latestRecentOutIso)}`}
+                </span>
+              )}
+            </p>
+          </div>
+          <div className="inv-alert-banner-actions">
+            {rows.length > 0 && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 rounded-lg bg-card px-2.5 text-xs"
+                onClick={copyFilteredOrder}
+              >
+                <Copy className="h-3.5 w-3.5" />
+                {"Copiar para pedido"}
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 rounded-lg bg-card px-2.5 text-xs"
+              onClick={() => setStock("out")}
+            >
+              {"Ver todos los agotados"}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-8 rounded-lg px-2 text-xs text-muted-foreground"
+              onClick={() => setStock("all")}
+              aria-label="Quitar filtro de agotados recientes"
+            >
+              <X className="h-3.5 w-3.5" />
+              {"Quitar"}
+            </Button>
+          </div>
+        </div>
+      )}
       {rows.length === 0 ? (
         <div className="flex flex-col items-center border-t border-border px-6 py-14 text-center">
           <PackageSearch className="h-8 w-8 text-muted-foreground" />
@@ -276,7 +406,9 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
               const state = stockState(p);
               const ui = STATE_UI[state];
               const margin = p.prices.p1 > 0 ? ((p.prices.p1 - p.cost) / p.prices.p1) * 100 : null;
-              const fill = p.minStock > 0 ? Math.max(3, Math.min(100, (p.stock / (p.minStock * 3)) * 100)) : 0;
+              const fill = p.minStock > 0 ? Math.max(3, Math.min(100, (Math.max(0, p.stock) / (p.minStock * 3)) * 100)) : 0;
+              const recentInfo = recentOutById?.get(p.id) ?? null;
+              const recentWhen = recentInfo?.lastSoldIso ? formatAlertTime(recentInfo.lastSoldIso) : "";
               const meta = [p.reference && `Ref. ${p.reference}`, p.brand, p.category, p.location].filter(Boolean).join(" · ");
               return (
                 <article
@@ -295,6 +427,14 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                         </span>
                         {meta ? ` · ${meta}` : ""}
                       </p>
+                      {recentOutActive && recentInfo && (
+                        <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-primary tabular-nums">
+                          <Clock className="h-3 w-3 shrink-0" />
+                          <span>
+                            {`${formatNumber(recentInfo.sold30)} vend. (30 d)${recentWhen ? ` · ${recentWhen}` : ""}`}
+                          </span>
+                        </p>
+                      )}
                     </div>
                     <span
                       className={cn(
@@ -493,7 +633,9 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                 const state = stockState(p);
                 const ui = STATE_UI[state];
                 const margin = p.prices.p1 > 0 ? ((p.prices.p1 - p.cost) / p.prices.p1) * 100 : null;
-                const fill = p.minStock > 0 ? Math.max(3, Math.min(100, (p.stock / (p.minStock * 3)) * 100)) : 0;
+                const fill = p.minStock > 0 ? Math.max(3, Math.min(100, (Math.max(0, p.stock) / (p.minStock * 3)) * 100)) : 0;
+                const recentInfo = recentOutById?.get(p.id) ?? null;
+                const recentWhen = recentInfo?.lastSoldIso ? formatAlertTime(recentInfo.lastSoldIso) : "";
                 return (
                   <tr
                     onDoubleClick={() => onEdit?.(p)}
@@ -520,6 +662,17 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                         )}
                         {p.brand ? ` · ${p.brand}` : ""}
                       </p>
+                      {recentOutActive && recentInfo && (
+                        <p
+                          className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-primary tabular-nums"
+                          title={recentInfo.lastSoldIso ? formatBusinessDateTime(recentInfo.lastSoldIso, "") : undefined}
+                        >
+                          <Clock className="h-3 w-3 shrink-0" />
+                          <span>
+                            {`${formatNumber(recentInfo.sold30)} vend. (30 d)${recentWhen ? ` · ${recentWhen}` : ""}`}
+                          </span>
+                        </p>
+                      )}
                     </td>
                     <td className="px-3 py-3 text-muted-foreground">
                       {p.category}
@@ -639,12 +792,27 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
         </>
       )}
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-5 py-3 text-xs text-muted-foreground">
-        <p role="status" aria-live="polite">
-          {restock && "Reposición · "}
-          <span>{paginated
-            ? `Mostrando ${range} de ${formatNumber(rows.length)} ${rows.length === 1 ? "producto" : "productos"}`
-            : `Mostrando ${formatNumber(rows.length)} de ${formatNumber(products.length)} productos`}</span>
-        </p>
+        <div className="flex flex-wrap items-center gap-3">
+          <p role="status" aria-live="polite">
+            {recentOutActive && "Agotados recientes · "}
+            {restock && "Reposición · "}
+            <span>{paginated
+              ? `Mostrando ${range} de ${formatNumber(rows.length)} ${rows.length === 1 ? "producto" : "productos"}`
+              : `Mostrando ${formatNumber(rows.length)} de ${formatNumber(products.length)} productos`}</span>
+          </p>
+          {showShortageCopy && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7 rounded-lg bg-card px-2.5 text-xs"
+              onClick={copyFilteredOrder}
+            >
+              <Copy className="h-3 w-3" />
+              {"Copiar pedido"}
+            </Button>
+          )}
+        </div>
         {paginated && (
           <nav aria-label="Páginas del inventario" className="mobile-touch-controls flex gap-2">
             <Button
