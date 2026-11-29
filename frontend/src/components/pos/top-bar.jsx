@@ -137,7 +137,8 @@ function TopBar({ onBrandClick } = {}) {
       if (mod.ownerOnly && !isOwner) continue;
       const hay = `${mod.label} ${mod.keywords || ""} ${mod.shortcut || ""}`.toLowerCase();
       if (hay.includes(q)) {
-        items.push({ kind: "Módulo", icon: CornerDownLeft, title: mod.label, subtitle: mod.shortcut ? `Atajo ${mod.shortcut}` : "Ir a esta pantalla", to: mod.path });
+        const targetPath = runtime && mod.path === "/" ? "/panel" : mod.path;
+        items.push({ kind: "Módulo", icon: CornerDownLeft, title: mod.label, subtitle: mod.shortcut ? `Atajo ${mod.shortcut}` : "Ir a esta pantalla", to: targetPath });
         if (++modCount >= 4) break;
       }
     }

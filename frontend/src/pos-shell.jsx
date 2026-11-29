@@ -297,6 +297,7 @@ export function PosShell({ pages, homePath }) {
         <ServiceNotice runtime={runtime} />
         <ModuleContent><Routes>
           {homePath && <Route path="/" element={<Navigate to={homePath} replace />} />}
+          {homePath && <Route path="/index.html" element={<Navigate to={homePath} replace />} />}
           {Object.entries(pages).map(([path, Page]) => (
             <Route
               key={path}

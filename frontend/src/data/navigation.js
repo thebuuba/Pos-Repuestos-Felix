@@ -100,8 +100,9 @@ var NAV_GROUPS = [
 ];
 var ALL_NAV_ITEMS = NAV_GROUPS.flatMap((g) => g.items);
 function findNavItem(pathname) {
+  const normalized = pathname === "/panel" ? "/" : pathname;
   return ALL_NAV_ITEMS.find((item) =>
-    item.path === "/" ? pathname === "/" : pathname.startsWith(item.path),
+    item.path === "/" ? normalized === "/" : normalized.startsWith(item.path),
   );
 }
 export { NAV_GROUPS, findNavItem };

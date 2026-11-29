@@ -187,7 +187,7 @@ test('Recordatorios E2E: API idempotente, concurrencia, permisos cajero/dueño, 
   const page = await ownerCtx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto(origin + '/');
+  await page.goto(origin + '/panel');
   await page.getByRole('heading', { name: 'Panel', exact: true }).waitFor();
 
   // Abrir campana superior y comprobar alerta de recordatorio vencido

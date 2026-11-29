@@ -90,7 +90,7 @@ test('PWA operativa instala recursos públicos, conserva navegación y espera pa
     assert.equal(await page.getByRole('button', { name: 'Instalar ahora', exact: true }).count(), 0, 'El evento de instalación se usa una sola vez');
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Más', exact: true }).click();
-    for (const path of ['/ventas', '/inventario', '/compras', '/caja', '/clientes', '/suplidores', '/reportes', '/cuentas-por-cobrar', '/cuentas-por-pagar', '/configuracion', '/ayuda']) {
+    for (const path of ['/panel', '/ventas', '/inventario', '/compras', '/caja', '/clientes', '/suplidores', '/reportes', '/cuentas-por-cobrar', '/cuentas-por-pagar', '/configuracion', '/ayuda']) {
       assert.ok(await page.locator(`nav[aria-label="Navegación rápida"] a[href="${path}"], [role="dialog"] a[href="${path}"]`).count() >= 1, path);
     }
     await page.keyboard.press('Escape');

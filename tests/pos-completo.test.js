@@ -687,7 +687,7 @@ test('E2E navegador: Ctrl K, notificaciones, códigos alternativos, espera, coti
 
     // Capturas de evidencia visual (escritorio 1440px claro/oscuro y móvil 390px claro/oscuro)
     await mkdir(verifyDir, { recursive: true });
-    await page.goto(origin + '/');
+    await page.goto(origin + '/panel');
     await page.getByText('RD$ 5,000.00').first().waitFor();
     await page.screenshot({ path: join(verifyDir, 'desktop-1440-dashboard-light.png'), fullPage: true });
     await page.goto(origin + '/ventas');
@@ -717,6 +717,7 @@ test('E2E navegador: Ctrl K, notificaciones, códigos alternativos, espera, coti
     await cPage.getByLabel('Contraseña', { exact: true }).fill('clave-navegador-sintetica-12345');
     await cPage.getByRole('button', { name: /Entrar|Iniciar sesión/ }).click();
     await cPage.waitForURL(url => !url.pathname.startsWith('/login'));
+    assert.equal(new URL(cPage.url()).pathname, '/ventas', 'Al entrar por /login debe abrir Punto de venta');
     await cPage.goto(cashierOrigin + '/inventario');
     await cPage.getByRole('table').getByText('Pastilla de freno delantera').waitFor();
     assert.equal(await cPage.getByRole('button', { name: 'Nuevo artículo' }).count(), 0);

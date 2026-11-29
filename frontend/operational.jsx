@@ -10,7 +10,7 @@ import { createPosClient } from './src/data/pos-client.js';
 
 const client = createPosClient();
 const modules = {
-  '/': () => import('./src/pages/dashboard-page.jsx').then(m => ({ default: m.DashboardPage })),
+  '/panel': () => import('./src/pages/dashboard-page.jsx').then(m => ({ default: m.DashboardPage })),
   '/inventario': () => import('./src/pages/inventory-page.jsx').then(m => ({ default: m.InventoryPage })),
   '/compras': () => import('./src/pages/purchases-page.jsx').then(m => ({ default: m.PurchasesPage })),
   '/clientes': () => import('./src/pages/customers-page.jsx').then(m => ({ default: m.CustomersPage })),
@@ -30,6 +30,6 @@ modules[location.pathname]?.().catch(() => {});
 client.reload({ recover: true, resumeRecovery: true }).catch(() => {});
 createRoot(document.getElementById('root')).render(
   <OperationalStoreProvider client={client}>
-    <PosShell pages={pages} />
+    <PosShell pages={pages} homePath="/ventas" />
   </OperationalStoreProvider>
 );

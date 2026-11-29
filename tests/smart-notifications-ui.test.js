@@ -139,7 +139,7 @@ test('E2E Centro de Notificaciones Inteligentes: reglas reales, Alt+A, filtros, 
     await mkdir(evidence, { recursive: true });
 
     // A. Escritorio dueño: verificar badge numérico y abrir con Alt+A
-    await page.goto(appOrigin + '/');
+    await page.goto(appOrigin + '/panel');
     await page.getByRole('heading', { name: 'Panel', exact: true }).waitFor();
     const bell = page.getByRole('button', { name: 'Notificaciones', exact: true });
     await bell.waitFor();

@@ -148,7 +148,16 @@ test("protege login y salida de otros orígenes, limita el cuerpo y evita redire
     ...credentials,
     next: "//ajeno.example/inventario",
   });
-  assert.deepEqual(await redirected.json(), { redirect: "/inventario" });
+  assert.deepEqual(await redirected.json(), { redirect: "/ventas" });
+  const rootRedirect = await login({ ...credentials, next: "/" });
+  assert.deepEqual(await rootRedirect.json(), { redirect: "/ventas" });
+  const cookie = rootRedirect.headers.get("set-cookie").split(";")[0];
+  const alreadySignedIn = await handleRequest(
+    request("/login", { headers: { Cookie: cookie } }),
+    options,
+  );
+  assert.equal(alreadySignedIn.status, 303);
+  assert.equal(alreadySignedIn.headers.get("location"), "/ventas");
 });
 
 test("el acceso local puede usar el mismo login con cookie de loopback", async () => {

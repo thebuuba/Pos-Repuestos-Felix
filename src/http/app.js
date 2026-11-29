@@ -8,7 +8,7 @@ import { hostingConfig, authorized, validCredentials, sessionCookie, clearSessio
 import { accountSession } from '../supabase-auth.js';
 
 const pageRoutes = new Set([
-  '/', '/index.html', '/ventas', '/inventario', '/compras', '/taller', '/caja', '/clientes', '/suplidores',
+  '/', '/index.html', '/panel', '/ventas', '/inventario', '/compras', '/taller', '/caja', '/clientes', '/suplidores',
   '/reportes', '/cuentas-por-cobrar', '/cuentas-por-pagar', '/recordatorios', '/configuracion', '/ayuda',
 ]);
 const pageAsset = ['index.html', 'text/html'];
@@ -151,14 +151,16 @@ async function route(request, { pool, hosting, databaseLabel = 'PostgreSQL', rea
         validCredentials(body?.username, body?.password, hosting);
       if (!valid) return json(401, { error: 'El usuario o la contraseña no son correctos.' });
       let next;
-      try { next = new URL(body.next || '/inventario', url.origin); } catch { /* Fall back to inventory. */ }
-      const redirect = next?.origin === url.origin && pageRoutes.has(next.pathname) ? next.pathname + next.search : '/inventario';
-      return json(200, { redirect }, account ? {} : { 'Set-Cookie': sessionCookie(hosting, body.remember === true) });
+      try { next = new URL(body.next || '/ventas', url.origin); } catch { /* Fall back to point of sale. */ }
+      const nextPath = next?.origin === url.origin && pageRoutes.has(next.pathname)
+        ? (next.pathname === '/' || next.pathname === '/index.html' ? '/ventas' : next.pathname) + next.search
+        : '/ventas';
+      return json(200, { redirect: nextPath }, account ? {} : { 'Set-Cookie': sessionCookie(hosting, body.remember === true) });
     }
     const needsSession = isPage || pathname === '/login' || pathname.startsWith('/api/');
     const authenticated = needsSession && (account ? await account.authorized() : authorized(request, hosting));
     if (pathname === '/login' && request.method === 'GET') {
-      if (authenticated && !(account && url.searchParams.get('cambiar') === '1')) return new Response(null, { status: 303, headers: { ...securityHeaders, Location: '/inventario' } });
+      if (authenticated && !(account && url.searchParams.get('cambiar') === '1')) return new Response(null, { status: 303, headers: { ...securityHeaders, Location: '/ventas' } });
       const asset = await readAsset('login.html');
       if (asset instanceof Response && !asset.ok) return json(503, { error: 'No se pudo cargar el formulario.' });
       const html = await new Response(asset instanceof Response ? asset.body : asset).text();

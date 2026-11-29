@@ -29,7 +29,7 @@ test('las doce pantallas abren en ambos temas y cuatro tamaños; los contactos s
     const context=await browser.newContext();
     const page=await context.newPage();
     const errors=[];page.on('pageerror',error=>errors.push(error.message));
-    const routes=['/','/ventas','/inventario','/compras','/caja','/clientes','/suplidores','/reportes','/cuentas-por-cobrar','/cuentas-por-pagar','/configuracion','/ayuda'];
+    const routes=['/','/panel','/ventas','/inventario','/compras','/caja','/clientes','/suplidores','/reportes','/cuentas-por-cobrar','/cuentas-por-pagar','/configuracion','/ayuda'];
     for(const width of [320,390,768,1440]){
       await page.setViewportSize({width,height:1000});
       for(const route of routes){

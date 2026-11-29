@@ -120,7 +120,8 @@ test(
       await next.getByLabel("Contraseña", { exact: true }).fill("clave-navegador-sintetica-12345");
       await next.getByLabel("Nueva contraseña").fill("Una frase privada del cajero");
       await next.getByRole("button", { name: "Guardar contraseña y entrar" }).click();
-      await next.getByRole("heading", { name: "Catálogo de artículos e inventario", exact: true }).waitFor();
+      await next.getByRole("heading", { name: "Agregar productos", exact: true }).waitFor();
+      assert.equal(new URL(next.url()).pathname, "/ventas");
       await reopened.close();
     } finally {
       await browser?.close();

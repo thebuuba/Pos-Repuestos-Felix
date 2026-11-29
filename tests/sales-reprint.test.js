@@ -213,8 +213,8 @@ test('E2E reimpresión de facturas de venta: Ventas, Panel, Reportes, Cuentas x 
     await f9Receipt.getByRole('button', { name: 'Nueva venta', exact: true }).click();
     await f9Receipt.waitFor({ state: 'hidden' });
 
-    // ② Panel (/): reimprimir desde Ventas recientes
-    await page.goto(appOrigin + '/');
+    // ② Panel (/panel): reimprimir desde Ventas recientes
+    await page.goto(appOrigin + '/panel');
     await page.getByRole('heading', { name: 'Ventas recientes', exact: true }).waitFor();
     await page.getByRole('button', { name: `Reimprimir ${fNum(sale1Id)}`, exact: true }).click();
     const panelReceipt = page.getByRole('dialog');
@@ -271,7 +271,7 @@ test('E2E reimpresión de facturas de venta: Ventas, Panel, Reportes, Cuentas x 
     assert.equal(await cashierPage.getByRole('dialog').locator('.pos-receipt-document').getByText('— Reimpresión —').count(), 0);
     await cashierPage.getByRole('dialog').getByRole('button', { name: 'Cerrar', exact: true }).click();
 
-    await cashierPage.goto(appOrigin + '/');
+    await cashierPage.goto(appOrigin + '/panel');
     await cashierPage.getByRole('button', { name: `Reimprimir ${fNum(sale1Id)}`, exact: true }).click();
     await cashierPage.getByRole('dialog').getByText('Factura de venta', { exact: true }).waitFor();
     await cashierCtx.close();

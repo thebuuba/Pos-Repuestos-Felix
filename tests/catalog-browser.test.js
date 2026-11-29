@@ -238,7 +238,7 @@ test('E2E Catálogo completo (F2 / Shift+F2): Compras multi-pedido por referenci
   await page.locator('tbody tr').first().getByText('CTR-005').waitFor();
 
   // 4. Global Shift+F2 desde Panel abre el catálogo completo
-  await page.goto(origin + '/');
+  await page.goto(origin + '/panel');
   await page.getByRole('heading', { name: 'Panel', exact: true }).waitFor();
   await page.keyboard.press('Shift+F2');
   await page.getByRole('dialog').getByText('Catálogo completo').waitFor();

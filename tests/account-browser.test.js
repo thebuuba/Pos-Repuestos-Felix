@@ -108,7 +108,8 @@ test('Configuración permite cambiar la cuenta real sin guardar credenciales en 
     await page.getByLabel('Usuario', { exact: true }).fill('nuevo.felix');
     await page.getByLabel('Contraseña', { exact: true }).fill('123456');
     await page.getByRole('button', { name: 'Entrar al sistema' }).click();
-    await page.getByRole('heading', { name: 'Catálogo de artículos e inventario', exact: true }).waitFor();
+    await page.getByRole('heading', { name: 'Agregar productos', exact: true }).waitFor();
+    assert.equal(new URL(page.url()).pathname, '/ventas');
     assert.deepEqual(errors, []);
   } finally {
     await browser?.close();

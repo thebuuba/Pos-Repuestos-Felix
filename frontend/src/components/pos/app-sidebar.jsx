@@ -29,7 +29,7 @@ function SidebarNav({ onNavigate, className, groupsClassName, touch = false, col
       (!item.operationalOnly || Boolean(runtime)) &&
       (isOwner || !OWNER_ONLY_PATHS.has(item.path)) &&
       !excludePaths?.has(item.path),
-    ),
+    ).map((item) => (runtime && item.path === "/" ? { ...item, path: "/panel" } : item)),
   })).filter((group) => group.items.length > 0), [isOwner, runtime, excludePaths]);
   const badges = useMemo(() => {
     let lowStock = 0;
@@ -248,6 +248,9 @@ function SidebarNav({ onNavigate, className, groupsClassName, touch = false, col
   );
 }
 function AppSidebar({ onNavigate, collapsed = false, onToggle, toggleRef, className }) {
+  const { runtime } = usePosStore();
+  const brandTarget = runtime ? "/ventas" : "/";
+  const brandAriaLabel = runtime ? "Repuestos Félix · Ventas" : "Repuestos Félix · Panel";
   const content = (
     <div
       className={cn(
@@ -258,7 +261,7 @@ function AppSidebar({ onNavigate, collapsed = false, onToggle, toggleRef, classN
       {collapsed ? (
         <>
           <div className="pos-sidebar-mini-header flex h-16 shrink-0 items-center justify-center">
-            <Link to="/" onClick={onNavigate} aria-label="Repuestos Félix · Panel">
+            <Link to={brandTarget} onClick={onNavigate} aria-label={brandAriaLabel}>
               <BrandLogo compact />
             </Link>
           </div>
@@ -295,7 +298,7 @@ function AppSidebar({ onNavigate, collapsed = false, onToggle, toggleRef, classN
       ) : (
         <>
           <div className="flex h-16 shrink-0 items-center justify-between gap-1.5 px-5">
-            <Link to="/" onClick={onNavigate} className="min-w-0 shrink-0">
+            <Link to={brandTarget} onClick={onNavigate} className="min-w-0 shrink-0">
               <BrandLogo />
             </Link>
             {onToggle && (

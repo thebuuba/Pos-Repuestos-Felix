@@ -80,7 +80,7 @@ test('real reports export a confirmed sale and versioned settings and formulas s
   page.setDefaultTimeout(7000);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto(origin);
+  await page.goto(origin + '/panel');
   await page.getByRole('main').getByText('Cliente de reportes').waitFor();
   await page.getByText('1 cliente con saldo pendiente').waitFor();
   await page.goto(origin + '/reportes');

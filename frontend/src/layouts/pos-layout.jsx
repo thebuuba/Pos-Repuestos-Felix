@@ -141,12 +141,13 @@ function PosLayout({ children }) {
           event.preventDefault();
           if (event.repeat) return;
           if (!mod.ownerOnly || isOwner) {
-            if (pathname === mod.path) {
+            const targetPath = mod.path === "/" ? "/panel" : mod.path;
+            if (pathname === targetPath) {
               if (!dispatchShortcut("focus-search")) {
                 focusFirstSelector("[data-shortcut-search]", { select: true });
               }
             } else {
-              navigate(mod.path);
+              navigate(targetPath);
             }
           }
           return;

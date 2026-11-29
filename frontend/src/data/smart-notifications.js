@@ -762,7 +762,7 @@ export function buildSmartNotifications({
       description: `Llevas ${formatMoney(salesTodayTotal)} en ${plural(salesTodayCount, "venta", "ventas")} hoy (${pct}% de tu meta de ${formatMoney(dailyGoal)}).`,
       metric: `${pct}%`,
       actionLabel: "Ver Panel",
-      to: "/",
+      to: hasRuntime ? "/panel" : "/",
       fingerprint: `daily-goal:${todayIso}`,
       snoozeable: true,
     });

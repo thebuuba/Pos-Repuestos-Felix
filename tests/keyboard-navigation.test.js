@@ -74,9 +74,13 @@ test('E2E operación completa por teclado: navegación, Ctrl+K, Inventario, Caja
     const evidence = resolve('dist/verification/keyboard');
     await mkdir(evidence, { recursive: true });
 
-    // 1. Entrar al Panel y abrir la guía rápida de atajos (Alt+H)
+    // 1. La raíz (/) entra directo a Punto de venta (/ventas); Alt+1 abre Panel (/panel) y Alt+H abre la guía
     await page.goto(appOrigin + '/');
+    await page.getByRole('heading', { name: 'Agregar productos', exact: true }).waitFor();
+    assert.equal(new URL(page.url()).pathname, '/ventas');
+    await page.keyboard.press('Alt+1');
     await page.getByRole('heading', { name: 'Panel', exact: true }).waitFor();
+    assert.equal(new URL(page.url()).pathname, '/panel');
     await page.keyboard.press('Alt+h');
     const shortcutsDlg = page.getByRole('dialog');
     await shortcutsDlg.getByRole('heading', { name: 'Atajos de teclado', exact: true }).waitFor();
