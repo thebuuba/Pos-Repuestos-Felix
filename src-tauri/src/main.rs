@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::{
-    fs,
+    fs::{self, OpenOptions},
     io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -9,7 +9,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc, Mutex,
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::{webview::NewWindowResponse, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_updater::{Update, UpdaterExt};
@@ -110,6 +110,65 @@ fn error_message(line: &str) -> Option<String> {
 fn default_data_dir() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA")
         .map(|local| Path::new(&local).join("RepuestosFelix").join("POS"))
+}
+
+const UPDATE_LOG_MAX_BYTES: usize = 256 * 1024;
+const UPDATE_LOG_KEEP_BYTES: usize = 64 * 1024;
+
+fn format_utc_timestamp(unix_secs: u64) -> String {
+    let days = (unix_secs / 86_400) as i64;
+    let rem = unix_secs % 86_400;
+    let hour = rem / 3_600;
+    let minute = (rem % 3_600) / 60;
+    let second = rem % 60;
+
+    // Civil date from days since 1970-01-01 (Howard Hinnant algorithm).
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let mut year = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    if month <= 2 {
+        year += 1;
+    }
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
+}
+
+fn now_utc_timestamp() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    format_utc_timestamp(secs)
+}
+
+fn append_update_log(data_dir: Option<&Path>, stage: &str, detail: &str) {
+    let Some(dir) = data_dir else { return; };
+    let log_path = dir.join("update.log");
+    let _ = fs::create_dir_all(dir);
+    if let Ok(meta) = fs::metadata(&log_path) {
+        if meta.len() as usize > UPDATE_LOG_MAX_BYTES {
+            if let Ok(raw) = fs::read(&log_path) {
+                let start = raw.len().saturating_sub(UPDATE_LOG_KEEP_BYTES);
+                let cut = raw[start..]
+                    .iter()
+                    .position(|&b| b == b'\n')
+                    .map(|offset| start + offset + 1)
+                    .unwrap_or(start);
+                let _ = fs::write(&log_path, &raw[cut..]);
+            }
+        }
+    }
+    let clean_stage = sanitize_diagnostic(stage);
+    let clean_detail = sanitize_diagnostic(detail);
+    let line = format!("[{}] [{}] {}\r\n", now_utc_timestamp(), clean_stage, clean_detail);
+    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&log_path) {
+        let _ = file.write_all(line.as_bytes());
+    }
 }
 
 fn record_native_startup_error(data_dir: Option<&Path>, detail: &str) -> Option<PathBuf> {
@@ -514,6 +573,15 @@ fn record_version_change(data_dir: &Path, version: &str) -> bool {
 
 fn refresh_shell_icons_if_version_changed(data_dir: &Path, version: &str) {
     if record_version_change(data_dir, version) {
+        let exe = std::env::current_exe()
+            .ok()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "desconocido".to_string());
+        append_update_log(
+            Some(data_dir),
+            "APP_START",
+            &format!("version_changed version={version} exe={exe}"),
+        );
         notify_shell_icon_change();
     }
 }
@@ -610,6 +678,12 @@ async fn check_for_update(app: tauri::AppHandle, manual: bool) {
                 *pending = Some(update);
             }
             if manual || prev_version.as_deref() != Some(version.as_str()) {
+                let data_dir = default_data_dir();
+                append_update_log(
+                    data_dir.as_deref(),
+                    "UPDATER_CHECK",
+                    &format!("available current={current_version} target={version} manual={manual}"),
+                );
                 emit_update_event(&app, "available", &version, None);
             }
         }
@@ -621,8 +695,14 @@ async fn check_for_update(app: tauri::AppHandle, manual: bool) {
                 emit_update_event(&app, "up_to_date", &current_version, None);
             }
         }
-        Err(_) => {
+        Err(err) => {
             if manual {
+                let data_dir = default_data_dir();
+                append_update_log(
+                    data_dir.as_deref(),
+                    "UPDATER_CHECK",
+                    &format!("error current={current_version} detail={err}"),
+                );
                 if let Some(ver) = prev_version {
                     emit_update_event(&app, "available", &ver, None);
                 } else {
@@ -647,6 +727,8 @@ async fn apply_pending_update(app: tauri::AppHandle) {
     {
         return;
     }
+    let current_version = app.package_info().version.to_string();
+    let data_dir = default_data_dir();
     let update = {
         let taken = controller.pending.lock().ok().and_then(|mut guard| guard.take());
         if let Some(found) = taken {
@@ -659,6 +741,11 @@ async fn apply_pending_update(app: tauri::AppHandle) {
             match checked {
                 Some(found) => found,
                 None => {
+                    append_update_log(
+                        data_dir.as_deref(),
+                        "UPDATER_APPLY",
+                        &format!("verify_failed current={current_version}"),
+                    );
                     controller.busy.store(false, Ordering::SeqCst);
                     emit_update_event(
                         &app,
@@ -672,10 +759,27 @@ async fn apply_pending_update(app: tauri::AppHandle) {
         }
     };
     let version = update.version.clone();
+    append_update_log(
+        data_dir.as_deref(),
+        "UPDATER_APPLY",
+        &format!("start current={current_version} target={version}"),
+    );
     emit_update_event(&app, "downloading", &version, None);
     let bytes = match update.download(|_, _| {}, || {}).await {
-        Ok(bytes) => bytes,
-        Err(_) => {
+        Ok(bytes) => {
+            append_update_log(
+                data_dir.as_deref(),
+                "UPDATER_DOWNLOAD",
+                &format!("ok target={version} bytes={}", bytes.len()),
+            );
+            bytes
+        }
+        Err(err) => {
+            append_update_log(
+                data_dir.as_deref(),
+                "UPDATER_DOWNLOAD",
+                &format!("error target={version} detail={err}"),
+            );
             if let Ok(mut pending) = controller.pending.lock() {
                 *pending = Some(update);
             }
@@ -692,21 +796,41 @@ async fn apply_pending_update(app: tauri::AppHandle) {
     emit_update_event(&app, "installing", &version, None);
     std::thread::sleep(Duration::from_millis(150));
     // Cerrar el servidor local Node/SQLite antes de que NSIS reemplace app/ y runtime/node.exe.
+    append_update_log(
+        data_dir.as_deref(),
+        "UPDATER_STOP_SERVER",
+        &format!("stopping target={version}"),
+    );
     if let Some(server) = app.try_state::<LocalServer>() {
         server.stop();
     }
-    if update.install(bytes).is_err() {
+    append_update_log(
+        data_dir.as_deref(),
+        "UPDATER_INSTALL",
+        &format!("launching_nsis target={version}"),
+    );
+    if let Err(err) = update.install(bytes) {
+        append_update_log(
+            data_dir.as_deref(),
+            "UPDATER_INSTALL",
+            &format!("error target={version} detail={err}"),
+        );
         // Intentar recuperar el servidor local en el mismo puerto guardado para no dejar la ventana muerta.
         let sender = controller.sender.clone();
         let restarted = (|| -> Result<(), String> {
             let resources = app.path().resource_dir().map_err(|e| e.to_string())?;
-            let data_dir = default_data_dir().ok_or_else(|| "Falta LOCALAPPDATA.".to_string())?;
-            let (next_server, _) = start_server_with_commands(&resources, &data_dir, Some(sender))?;
+            let dir = default_data_dir().ok_or_else(|| "Falta LOCALAPPDATA.".to_string())?;
+            let (next_server, _) = start_server_with_commands(&resources, &dir, Some(sender))?;
             if let Some(server) = app.try_state::<LocalServer>() {
                 server.replace(next_server);
             }
             Ok(())
         })();
+        append_update_log(
+            data_dir.as_deref(),
+            "UPDATER_RECOVERY",
+            &format!("target={version} local_server_restarted={}", restarted.is_ok()),
+        );
         controller.busy.store(false, Ordering::SeqCst);
         if restarted.is_ok() {
             emit_update_event(
@@ -837,7 +961,51 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{error_message, escpos_drawer_bytes, format_update_event, ready_url, record_version_change, start_server};
+    use super::{
+        append_update_log, error_message, escpos_drawer_bytes, format_update_event,
+        format_utc_timestamp, ready_url, record_version_change, start_server, UPDATE_LOG_KEEP_BYTES,
+        UPDATE_LOG_MAX_BYTES,
+    };
+
+    #[test]
+    fn formats_utc_timestamps_accurately() {
+        assert_eq!(format_utc_timestamp(0), "1970-01-01T00:00:00Z");
+        // 2024-02-29T23:59:59Z (leap day)
+        assert_eq!(format_utc_timestamp(1_709_251_199), "2024-02-29T23:59:59Z");
+        // 2026-11-30T14:18:23Z
+        assert_eq!(format_utc_timestamp(1_796_048_303), "2026-11-30T14:18:23Z");
+    }
+
+    #[test]
+    fn appends_and_rotates_update_log_safely() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("felix-upd-log-{}-{unique}", std::process::id()));
+        append_update_log(Some(&dir), "UPDATER_APPLY", "start\ncon\tcontrol");
+        let log_path = dir.join("update.log");
+        let first = std::fs::read_to_string(&log_path).unwrap();
+        assert!(first.contains("[UPDATER_APPLY] start con control\r\n"));
+
+        // Seed oversized log including a non-UTF-8 Windows-1252 byte (simulating NSIS FileWrite).
+        let mut oversized = vec![b'a'; UPDATE_LOG_MAX_BYTES + 2048];
+        oversized[10] = 0xE9; // 'é' in Windows-1252
+        for chunk in oversized.chunks_mut(128) {
+            if let Some(last) = chunk.last_mut() {
+                *last = b'\n';
+            }
+        }
+        std::fs::write(&log_path, &oversized).unwrap();
+
+        append_update_log(Some(&dir), "UPDATER_INSTALL", "launching_nsis target=1.2.44");
+        let rotated = std::fs::read(&log_path).unwrap();
+        assert!(rotated.len() <= UPDATE_LOG_KEEP_BYTES + 512);
+        let tail = String::from_utf8_lossy(&rotated);
+        assert!(tail.contains("[UPDATER_INSTALL] launching_nsis target=1.2.44\r\n"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn builds_standard_escpos_cash_drawer_kick_sequences() {
