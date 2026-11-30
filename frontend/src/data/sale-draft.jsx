@@ -132,6 +132,8 @@ export function SaleDraftProvider({ children }) {
   const [holdBusy, setHoldBusy] = useState(false);
   const holdBusyRef = useRef(false);
   const [receipt, setReceipt] = useState(null);
+  const [lastCashChange, setLastCashChange] = useState(null);
+  const pendingCashReceivedRef = useRef(undefined);
   const [failure, setFailure] = useState(null);
   const [sending, setSending] = useState(false);
   const inFlight = useRef(false);
@@ -266,9 +268,22 @@ export function SaleDraftProvider({ children }) {
   function showReceipt(snapshot, cashReceived) {
     const config = snapshot.state.configuracion;
     const baseSale = receiptFromConfirmation(snapshot);
-    const sale = Number.isFinite(cashReceived) && baseSale.paymentLabel === "Efectivo"
-      ? { ...baseSale, received: cashReceived }
+    const resolvedCash = Number.isFinite(cashReceived) ? cashReceived : pendingCashReceivedRef.current;
+    pendingCashReceivedRef.current = undefined;
+    const isCashWithReceived = Number.isFinite(resolvedCash) && baseSale.paymentLabel === "Efectivo";
+    const sale = isCashWithReceived
+      ? { ...baseSale, received: resolvedCash }
       : baseSale;
+    if (isCashWithReceived) {
+      setLastCashChange({
+        invoiceNumber: baseSale.invoiceNumber,
+        total: baseSale.totals.total,
+        received: resolvedCash,
+        change: Math.max(0, Math.round((resolvedCash - baseSale.totals.total) * 100) / 100),
+      });
+    } else {
+      setLastCashChange(null);
+    }
     setReceipt({
       sale,
       footer: config.pieTicket,
@@ -435,6 +450,7 @@ export function SaleDraftProvider({ children }) {
     }
     itemsRef.current = restored;
     updateItems(restored);
+    setLastCashChange(null);
     setCustomerId(customers.some((c) => c.id === entry.customerId) ? entry.customerId : cashCustomer?.id ?? null);
     setComprobante(entry.comprobante || "B02");
     setCondition(entry.condition || "contado");
@@ -581,6 +597,10 @@ export function SaleDraftProvider({ children }) {
     setSending(true);
     const requestDatabase = currentDatabase.current;
     const wasCashSale = condition === "contado" && paymentMethod === "efectivo";
+    const attemptedCashReceived = wasCashSale && received !== "" && Number.isFinite(Number(received))
+      ? Number(received)
+      : undefined;
+    if (!retry) pendingCashReceivedRef.current = attemptedCashReceived;
     const holdRef = activeHoldId && activeHoldVersion ? { id: activeHoldId, version: activeHoldVersion } : null;
     try {
       const snapshot = retry
@@ -591,7 +611,7 @@ export function SaleDraftProvider({ children }) {
       if (requestDatabase !== currentDatabase.current) return;
       resolved.current = snapshot.confirmation.operationId;
       const soldItems = itemsRef.current;
-      const cashReceived = wasCashSale && received !== "" ? Number(received) : undefined;
+      const cashReceived = attemptedCashReceived ?? pendingCashReceivedRef.current;
       showReceipt(snapshot, cashReceived);
       clearSale();
       if (wasCashSale) maybeAutoOpenDrawerOnCashSale();
@@ -639,19 +659,28 @@ export function SaleDraftProvider({ children }) {
     const updated = typeof next === 'function' ? next(itemsRef.current) : next;
     itemsRef.current = updated;
     updateItems(updated);
+    if (updated.length > 0) setLastCashChange(null);
     if (!updated.length) {
       setActiveHoldId(null);
       setActiveHoldVersion(null);
       setActiveHoldLabel('');
     }
   }
+  function clearLastCashChange() {
+    setLastCashChange(null);
+  }
   function resetSale() {
-    if (!locked && !inFlight.current && !receipt) clearSale();
+    if (!locked && !inFlight.current && !receipt) {
+      clearSale();
+      setLastCashChange(null);
+    }
   }
   if (draftDatabase !== runtime.databaseId) {
     setDraftDatabase(runtime.databaseId);
     clearSale();
     setReceipt(null);
+    setLastCashChange(null);
+    pendingCashReceivedRef.current = undefined;
     initialRecovery.current = null;
     setSending(false);
     setHoldBusy(false);
@@ -665,7 +694,7 @@ export function SaleDraftProvider({ children }) {
     paymentMethod, setPaymentMethod, discountMode, setDiscountMode, discountValue, setDiscountValue, discountError,
     discountPercent, setDiscountPercent, received, setReceived, priceLevel, setPriceLevel,
     items, setItems, heldSales, activeHoldId, activeHoldLabel, setActiveHoldLabel, holdBusy, holdCurrentSale, resumeHeldSale, renameHeldSale, removeHeldSale, openQuote,
-    showReceipt, showSaleDocument,
+    showReceipt, showSaleDocument, lastCashChange, clearLastCashChange,
     receipt, failure, sending, customer, lines, totals, cartQuantities,
     locked, disabledReason, resetSale, editQuantity, editPrice, setLineUpdateCatalogPrice, checkout }}>
     {children}

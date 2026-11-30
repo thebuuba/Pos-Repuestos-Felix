@@ -106,6 +106,9 @@ function CatalogBrowserBody({
   mode,
   initialQuery,
   initialScope,
+  initialSortBy,
+  initialSortDir,
+  initialStockFilter,
   showCosts,
   priceLevel,
   supplierName,
@@ -120,9 +123,9 @@ function CatalogBrowserBody({
   const [query, setQuery] = useState(initialQuery || "");
   const deferredQuery = useDeferredValue(query);
   const [scope, setScope] = useState(initialScope || "all");
-  const [stockFilter, setStockFilter] = useState("all");
-  const [sortBy, setSortBy] = useState("default");
-  const [sortDir, setSortDir] = useState("asc");
+  const [stockFilter, setStockFilter] = useState(initialStockFilter || "all");
+  const [sortBy, setSortBy] = useState(initialSortBy || "default");
+  const [sortDir, setSortDir] = useState(initialSortDir || "asc");
   const [highlight, setHighlight] = useState(0);
   const [draftQty, setDraftQty] = useState({});
   const [addedFlash, setAddedFlash] = useState(null);
@@ -137,6 +140,7 @@ function CatalogBrowserBody({
   const scrollRef = useRef(null);
   const startIndexRef = useRef(0);
   const flashTimerRef = useRef(null);
+  const keyboardNavRef = useRef(false);
   const keyboardScanRef = useRef(null);
   if (!keyboardScanRef.current) keyboardScanRef.current = createKeyboardScan();
 
@@ -346,35 +350,72 @@ function CatalogBrowserBody({
     [mode, onQuickAdd, isDesktop, focusRowQty, onSelect, onClose, handleQuickAddRow, onInspect],
   );
 
-  const handleSearchKeyDown = (e) => {
-    if (e.nativeEvent.isComposing) return;
+  const moveHighlight = useCallback(
+    (nextIndex) => {
+      if (!filtered.length) return;
+      const clamped = Math.max(0, Math.min(nextIndex, filtered.length - 1));
+      keyboardNavRef.current = true;
+      setHighlight(clamped);
+      scrollToIndex(clamped);
+    },
+    [filtered.length, scrollToIndex],
+  );
+
+  const handleDialogKeyDown = (e) => {
+    if (e.nativeEvent.isComposing || e.ctrlKey || e.altKey || e.metaKey) return;
+    const target = e.target;
+    if (target instanceof HTMLElement && target.hasAttribute("data-catalog-qty")) return;
+    if (typeof document !== "undefined" && document.querySelector("[data-radix-popper-content-wrapper]")) return;
+    if (target instanceof HTMLElement && target.getAttribute("role") === "combobox") return;
+
+    const isSearchInput = target === searchRef.current;
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      if (!filtered.length) return;
-      const next = Math.min(highlight + 1, filtered.length - 1);
-      setHighlight(next);
-      scrollToIndex(next);
+      moveHighlight(highlight + 1);
+      if (!isSearchInput && target !== scrollRef.current) {
+        scrollRef.current?.focus({ preventScroll: true });
+      }
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      if (!filtered.length) return;
-      const next = Math.max(highlight - 1, 0);
-      setHighlight(next);
-      scrollToIndex(next);
+      moveHighlight(highlight - 1);
+      if (!isSearchInput && target !== scrollRef.current) {
+        scrollRef.current?.focus({ preventScroll: true });
+      }
     } else if (e.key === "PageDown") {
       e.preventDefault();
-      if (!filtered.length) return;
       const step = Math.max(5, Math.floor(viewportHeight / rowHeight) - 1);
-      const next = Math.min(highlight + step, filtered.length - 1);
-      setHighlight(next);
-      scrollToIndex(next);
+      moveHighlight(highlight + step);
+      if (!isSearchInput && target !== scrollRef.current) {
+        scrollRef.current?.focus({ preventScroll: true });
+      }
     } else if (e.key === "PageUp") {
       e.preventDefault();
-      if (!filtered.length) return;
       const step = Math.max(5, Math.floor(viewportHeight / rowHeight) - 1);
-      const next = Math.max(highlight - step, 0);
-      setHighlight(next);
-      scrollToIndex(next);
-    } else if (e.key === "Enter") {
+      moveHighlight(highlight - step);
+      if (!isSearchInput && target !== scrollRef.current) {
+        scrollRef.current?.focus({ preventScroll: true });
+      }
+    } else if (e.key === "Home" && !isSearchInput) {
+      e.preventDefault();
+      moveHighlight(0);
+    } else if (e.key === "End" && !isSearchInput) {
+      e.preventDefault();
+      moveHighlight(filtered.length - 1);
+    } else if (e.key === "Enter" && !isSearchInput && (target === scrollRef.current || target === e.currentTarget)) {
+      if (!filtered.length) return;
+      e.preventDefault();
+      const idx = Math.min(highlight, filtered.length - 1);
+      handleAcceptRow(filtered[idx], idx);
+    }
+  };
+
+  const handleSearchKeyDown = (e) => {
+    if (e.nativeEvent.isComposing) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "PageDown" || e.key === "PageUp") {
+      // Manejado a nivel del diálogo (handleDialogKeyDown) para que funcione desde cualquier elemento.
+      return;
+    }
+    if (e.key === "Enter") {
       const fastScan = keyboardScanRef.current.push(e);
       if (mode === "sale" && fastScan !== null) {
         e.preventDefault();
@@ -447,6 +488,7 @@ function CatalogBrowserBody({
     <DialogContent
       instant
       className="catalog-browser-dialog gap-0 overflow-hidden p-0"
+      onKeyDown={handleDialogKeyDown}
       onOpenAutoFocus={(e) => {
         e.preventDefault();
         if (!isTouchMobile()) {
@@ -553,6 +595,11 @@ function CatalogBrowserBody({
 
             <Select
               value={stockFilter}
+              onOpenChange={(isOpen) => {
+                if (!isOpen && !isTouchMobile()) {
+                  window.setTimeout(() => scrollRef.current?.focus({ preventScroll: true }), 20);
+                }
+              }}
               onValueChange={(val) => {
                 setStockFilter(val);
                 setHighlight(0);
@@ -673,10 +720,12 @@ function CatalogBrowserBody({
         ) : (
           <div
             ref={scrollRef}
-            className="catalog-browser-scroll"
+            tabIndex={-1}
+            className="catalog-browser-scroll outline-none"
             role="listbox"
             aria-label="Lista completa de artículos"
             onScroll={handleScroll}
+            onMouseMove={() => { keyboardNavRef.current = false; }}
           >
             <div style={{ height: `${totalHeight}px`, position: "relative" }}>
               <div
@@ -841,8 +890,11 @@ function CatalogBrowserBody({
                       role="option"
                       aria-selected={isActive}
                       style={{ height: `${DESKTOP_ROW_HEIGHT}px` }}
-                      onMouseEnter={() => setHighlight(index)}
-                      onClick={() => setHighlight(index)}
+                      onMouseEnter={() => { if (!keyboardNavRef.current) setHighlight(index); }}
+                      onClick={() => {
+                        setHighlight(index);
+                        if (!isTouchMobile()) scrollRef.current?.focus({ preventScroll: true });
+                      }}
                       onDoubleClick={() => {
                         if (mode === "purchase" && onSelect) {
                           onSelect(p);

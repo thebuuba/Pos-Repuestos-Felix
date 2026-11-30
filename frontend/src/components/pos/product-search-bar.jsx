@@ -1,6 +1,6 @@
 // Recovered from the approved Polymet reference; see docs/design/polymet-reference.json.
 import { Label } from "../ui/label.jsx";
-import { BookOpen, ScanBarcode } from "lucide-react";
+import { ArrowDown, ArrowUp, BookOpen, Check, ScanBarcode } from "lucide-react";
 import { Input } from "../ui/input.jsx";
 import { Search } from "lucide-react";
 import { cn } from "../../lib/utils.js";
@@ -48,11 +48,15 @@ function ProductSearchBar({
   const [cameraOpen, setCameraOpen] = useState(false);
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [catalogSeed, setCatalogSeed] = useState("");
+  const [sortBy, setSortBy] = useState("relevance");
+  const [sortDir, setSortDir] = useState("desc");
+  const [onlyInStock, setOnlyInStock] = useState(false);
   const appliedInitialSearchRef = useRef("");
   const inputId = useId();
   const inputRef = useRef(null);
   const wrapRef = useRef(null);
   const optionRefs = useRef([]);
+  const keyboardNavRef = useRef(false);
   const keyboardScanRef = useRef(createKeyboardScan());
   const typedByHumanRef = useRef(false);
   const { prepareScanAudio, confirmScan, dismissScan } = useScanFeedback();
@@ -121,11 +125,37 @@ function ProductSearchBar({
     document.addEventListener("pointerdown", onPointerDown);
     return () => document.removeEventListener("pointerdown", onPointerDown);
   }, [operational, open]);
+  const effectiveSortBy = sortBy === "price" ? priceLevel : sortBy;
+  const toggleSearchSort = (column) => {
+    if (column === "relevance") {
+      setSortBy("relevance");
+      setSortDir("desc");
+    } else if (sortBy === column) {
+      setSortDir((prev) => (prev === "asc" ? "desc" : "asc"));
+    } else {
+      setSortBy(column);
+      setSortDir(column === "stock" ? "desc" : "asc");
+    }
+    setHighlight(0);
+    setSelected(false);
+  };
   const results = useMemo(
-    () => searchTopProducts(products, query, operational ? 12 : 6, { preferInStock: operational }),
-    [products, query, operational],
+    () =>
+      searchTopProducts(products, query, operational ? 12 : 6, {
+        preferInStock: operational,
+        onlyInStock: operational && onlyInStock,
+        sortBy: operational ? effectiveSortBy : "relevance",
+        sortDir,
+      }),
+    [products, query, operational, onlyInStock, effectiveSortBy, sortDir],
   );
-  const totalMatches = useMemo(() => (operational && query.trim() ? countMatchingProducts(products, query) : 0), [products, query, operational]);
+  const totalMatches = useMemo(
+    () => (operational && query.trim() ? countMatchingProducts(products, query, "all", { onlyInStock }) : 0),
+    [products, query, operational, onlyInStock],
+  );
+  useEffect(() => {
+    setHighlight((h) => (results.length === 0 ? 0 : Math.min(h, results.length - 1)));
+  }, [results.length]);
   useEffect(() => {
     if (!open || !results.length) return;
     optionRefs.current[highlight]?.scrollIntoView?.({ block: "nearest" });
@@ -184,11 +214,13 @@ function ProductSearchBar({
     if (e.key === "ArrowDown") {
       e.preventDefault();
       keyboardScanRef.current.reset();
+      keyboardNavRef.current = true;
       setSelected(true);
-      setHighlight((h) => Math.min(h + 1, results.length - 1));
+      setHighlight((h) => (results.length ? Math.min(h + 1, results.length - 1) : 0));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       keyboardScanRef.current.reset();
+      keyboardNavRef.current = true;
       setSelected(true);
       setHighlight((h) => Math.max(h - 1, 0));
     } else if (e.key === "Enter") {
@@ -434,7 +466,7 @@ function ProductSearchBar({
             className="sale-search-catalog overflow-hidden rounded-xl border border-border bg-card shadow-sm"
             onMouseDown={(e) => e.preventDefault()}
           >
-            <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/50 px-3 py-1.5 text-[11px] text-muted-foreground">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/50 px-3 py-1.5 text-[11px] text-muted-foreground">
               <span className="font-medium text-foreground">
                 {results.length === 0
                   ? "Sin coincidencias"
@@ -465,20 +497,105 @@ function ProductSearchBar({
                 </div>
               </div>
             </div>
+            <div
+              className="sale-search-sort-bar flex flex-wrap items-center justify-between gap-1.5 border-b border-border bg-muted/25 px-3 py-1.5 text-[11px]"
+              role="toolbar"
+              aria-label="Ordenar resultados de búsqueda"
+            >
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="mr-0.5 hidden text-muted-foreground sm:inline">{"Ordenar:"}</span>
+                {[
+                  { key: "relevance", label: "Relevancia" },
+                  { key: "stock", label: "Existencia" },
+                  { key: "price", label: "Precio" },
+                  { key: "name", label: "Nombre" },
+                ].map((opt) => {
+                  const active = sortBy === opt.key;
+                  const dirTitle = opt.key === "relevance"
+                    ? "Ordenar por relevancia"
+                    : active
+                      ? sortDir === "asc"
+                        ? `${opt.label}: menor a mayor (clic para invertir)`
+                        : `${opt.label}: mayor a menor (clic para invertir)`
+                      : `Ordenar por ${opt.label.toLowerCase()}`;
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      aria-pressed={active}
+                      title={dirTitle}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => toggleSearchSort(opt.key)}
+                      className={cn(
+                        "sale-search-sort-chip",
+                        active && "sale-search-sort-chip-active",
+                      )}
+                    >
+                      <span>{opt.label}</span>
+                      {active && opt.key !== "relevance" && (
+                        sortDir === "asc"
+                          ? <ArrowUp className="h-3 w-3 shrink-0" />
+                          : <ArrowDown className="h-3 w-3 shrink-0" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                aria-pressed={onlyInStock}
+                title="Mostrar solo artículos con existencia disponible"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  setOnlyInStock((prev) => !prev);
+                  setHighlight(0);
+                  setSelected(false);
+                }}
+                className={cn(
+                  "sale-search-sort-chip",
+                  onlyInStock && "sale-search-sort-chip-stock",
+                )}
+              >
+                {onlyInStock && <Check className="h-3 w-3 shrink-0" />}
+                <span>{"Solo disp."}</span>
+              </button>
+            </div>
             {results.length === 0 ? (
-              <div className="flex items-center gap-2 px-4 py-5 text-sm text-muted-foreground">
-                <Search className="h-4 w-4 shrink-0" />
-                <span>{"No se encontraron productos para “"}{query}{"”"}</span>
+              <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-5 text-sm text-muted-foreground">
+                <div className="flex items-center gap-2">
+                  <Search className="h-4 w-4 shrink-0" />
+                  <span>
+                    {onlyInStock
+                      ? <>{"No hay artículos disponibles para “"}{query}{"”"}</>
+                      : <>{"No se encontraron productos para “"}{query}{"”"}</>}
+                  </span>
+                </div>
+                {onlyInStock && (
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      setOnlyInStock(false);
+                      setHighlight(0);
+                    }}
+                    className="text-xs font-semibold text-primary hover:underline"
+                  >
+                    {"Mostrar agotados"}
+                  </button>
+                )}
               </div>
             ) : (
-              <ul className="sale-search-catalog-list divide-y divide-border overflow-y-auto">
+              <ul
+                className="sale-search-catalog-list divide-y divide-border overflow-y-auto"
+                onMouseMove={() => { keyboardNavRef.current = false; }}
+              >
                 {results.map((p, i) => (
                   <li key={p.id}>
                     <button
                       type="button"
                       ref={(el) => { optionRefs.current[i] = el; }}
                       onMouseDown={(e) => e.preventDefault()}
-                      onMouseEnter={() => setHighlight(i)}
+                      onMouseEnter={() => { if (!keyboardNavRef.current) setHighlight(i); }}
                       onClick={() => commit(p)}
                       className={cn(
                         "sale-search-result flex w-full items-center gap-3 px-3 py-2.5 text-left text-sm transition-colors",
@@ -536,6 +653,9 @@ function ProductSearchBar({
           showCosts={showCosts}
           priceLevel={priceLevel}
           initialQuery={catalogSeed}
+          initialSortBy={effectiveSortBy === "relevance" ? "default" : effectiveSortBy}
+          initialSortDir={effectiveSortBy === "relevance" ? "asc" : sortDir}
+          initialStockFilter={onlyInStock ? "in" : "all"}
           existingQuantities={cartQuantities}
           onQuickAdd={(product) => {
             const ok = onAdd(product, operational ? quantity : Math.max(1, quantity));

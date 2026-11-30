@@ -90,6 +90,24 @@ function ReceiptDialog({
             {resolvedDescription}
           </DialogDescription>
         </DialogHeader>
+        {sale && !isQuote && !isReprint && isOperational && sale.received !== undefined && (
+          <div
+            data-testid="receipt-cash-change"
+            className="mx-6 mb-3 flex items-center justify-between gap-3 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-4 py-2.5 text-emerald-800 dark:text-emerald-300"
+          >
+            <div className="min-w-0">
+              <p className="text-[11px] font-semibold uppercase tracking-wide opacity-80">
+                {"Devuelta al cliente"}
+              </p>
+              <p className="truncate text-xs opacity-85 tabular-nums">
+                {`Recibido ${formatMoney(sale.received)} · Total ${formatMoney(sale.totals.total)}`}
+              </p>
+            </div>
+            <p className="shrink-0 text-xl font-bold tracking-tight tabular-nums">
+              {formatMoney(Math.max(0, Math.round((sale.received - sale.totals.total) * 100) / 100))}
+            </p>
+          </div>
+        )}
         {sale && (
           <div className="pos-receipt-document mx-6 max-h-[46vh] overflow-y-auto rounded-xl border border-dashed border-border p-4 font-mono text-xs">
             <div className="text-center">
@@ -229,16 +247,16 @@ function ReceiptDialog({
                 <span>{"Pago"}</span>
                 <span>{sale.paymentLabel}</span>
               </div>}
-              {!isOperational && sale.received !== undefined && (
+              {!isQuote && !isReprint && sale.received !== undefined && (
                 <Fragment>
-                  <div className="flex justify-between">
+                  <div className="flex justify-between pt-1">
                     <span>{"Recibido"}</span>
                     <span>{formatMoney(sale.received)}</span>
                   </div>
-                  <div className="flex justify-between">
-                    <span>{"Cambio"}</span>
+                  <div className="flex justify-between font-bold">
+                    <span>{isOperational ? "Devuelta" : "Cambio"}</span>
                     <span>
-                      {formatMoney(sale.received - sale.totals.total)}
+                      {formatMoney(Math.max(0, Math.round((sale.received - sale.totals.total) * 100) / 100))}
                     </span>
                   </div>
                 </Fragment>

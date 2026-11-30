@@ -258,12 +258,21 @@ export function matchesScoped(entry, q, qCompact = compactSearchText(q), scope =
   return matchTokensInScope(entry, tokens, tokenCompacts, scope);
 }
 
-export function countMatchingProducts(products, rawQuery, scope = 'all') {
+export function countMatchingProducts(products, rawQuery, scope = 'all', { onlyInStock = false } = {}) {
   const parsed = parseQuery(rawQuery);
-  if (!parsed.q) return Array.isArray(products) ? products.length : 0;
+  if (!parsed.q) {
+    if (!Array.isArray(products)) return 0;
+    if (!onlyInStock) return products.length;
+    let count = 0;
+    for (let i = 0; i < products.length; i++) {
+      if (products[i].stock > 0) count += 1;
+    }
+    return count;
+  }
   const index = indexedProducts(products);
   let count = 0;
   for (let i = 0; i < index.length; i++) {
+    if (onlyInStock && !(index[i].p.stock > 0)) continue;
     if (matchTokensInScope(index[i], parsed.tokens, parsed.tokenCompacts, scope)) count += 1;
   }
   return count;
@@ -392,16 +401,33 @@ export function filterAndSortCatalog(
   return out;
 }
 
-export function searchTopProducts(products, rawQuery, limit = 6, { preferInStock = false } = {}) {
+export function searchTopProducts(
+  products,
+  rawQuery,
+  limit = 6,
+  { preferInStock = false, onlyInStock = false, sortBy = 'relevance', sortDir = 'desc' } = {},
+) {
   const parsed = parseQuery(rawQuery);
   if (!parsed.q) return [];
   const index = indexedProducts(products);
+  if (sortBy && sortBy !== 'relevance' && sortBy !== 'default') {
+    const matched = [];
+    for (let i = 0; i < index.length; i++) {
+      const entry = index[i];
+      if (onlyInStock && !(entry.p.stock > 0)) continue;
+      if (!matchTokensInScope(entry, parsed.tokens, parsed.tokenCompacts, 'all')) continue;
+      matched.push(entry.p);
+    }
+    matched.sort((a, b) => compareProducts(a, b, sortBy, sortDir));
+    return matched.slice(0, limit);
+  }
   // 7 niveles de relevancia; en niveles de nombre (3..6) se puede priorizar con existencia sin ocultar agotados.
   const buckets = preferInStock
     ? Array.from({ length: 11 }, () => [])
     : Array.from({ length: 7 }, () => []);
   for (let i = 0; i < index.length; i++) {
     const entry = index[i];
+    if (onlyInStock && !(entry.p.stock > 0)) continue;
     const tier = relevanceBucket(entry, parsed, 'all');
     if (tier < 0) continue;
     let slot = tier;

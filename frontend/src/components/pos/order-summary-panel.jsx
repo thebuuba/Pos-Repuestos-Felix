@@ -60,6 +60,8 @@ function OrderSummaryPanel({
   disabledReason,
   itbisRate = 18,
   ncf,
+  lastCashChange = null,
+  onDismissLastCashChange = null,
 }) {
   const empty = totals.items === 0;
   const [paymentOpen, setPaymentOpen] = useState(false);
@@ -309,6 +311,36 @@ function OrderSummaryPanel({
           centsClassName="text-primary/50"
         />
       </div>
+      {operational && empty && lastCashChange && (
+        <div
+          data-testid="sale-last-change-banner"
+          className="sale-last-change-banner mx-5 mt-3 flex items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-2.5 text-emerald-800 dark:text-emerald-300"
+        >
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold uppercase tracking-wide opacity-80">
+              {`Devuelta · ${lastCashChange.invoiceNumber}`}
+            </p>
+            <p className="truncate text-xs opacity-85 tabular-nums">
+              {`Recibido ${formatMoney(lastCashChange.received)} · Total ${formatMoney(lastCashChange.total)}`}
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <span className="text-base font-bold tabular-nums">
+              {formatCashMoney(lastCashChange.change)}
+            </span>
+            {onDismissLastCashChange && (
+              <button
+                type="button"
+                aria-label="Ocultar última devuelta"
+                onClick={onDismissLastCashChange}
+                className="flex h-6 w-6 items-center justify-center rounded-md opacity-70 hover:bg-emerald-500/15 hover:opacity-100"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
       {operational && <Button className="sale-mobile-only sale-open-payment" disabled={empty}
         aria-expanded={paymentOpen} aria-controls={paymentId}
         onClick={() => {

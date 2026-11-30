@@ -204,6 +204,50 @@ label {
 .pos-sale .sale-search-catalog-list > li + li { border-top: 1px solid hsl(var(--border)); }
 .pos-sale .sale-search-result > span:last-child { white-space: nowrap; }
 .pos-sale .sale-search-result:hover { background-color: hsl(var(--accent) / 0.65); }
+.pos-sale .sale-search-sort-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  font-size: 11px;
+  font-weight: 500;
+  color: hsl(var(--muted-foreground));
+  background: transparent;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+.pos-sale .sale-search-sort-chip:hover {
+  background: hsl(var(--muted));
+  color: hsl(var(--foreground));
+}
+.pos-sale .sale-search-sort-chip.sale-search-sort-chip-active,
+.pos-sale .sale-search-sort-chip.sale-search-sort-chip-active:hover {
+  background: hsl(var(--card));
+  border-color: hsl(var(--border));
+  color: hsl(var(--primary));
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.05);
+}
+.pos-sale .sale-search-sort-chip.sale-search-sort-chip-stock,
+.pos-sale .sale-search-sort-chip.sale-search-sort-chip-stock:hover {
+  background: rgb(16 185 129 / 0.14);
+  border-color: rgb(16 185 129 / 0.3);
+  color: rgb(4 120 87);
+  font-weight: 600;
+}
+.dark .pos-sale .sale-search-sort-chip.sale-search-sort-chip-stock,
+.dark .pos-sale .sale-search-sort-chip.sale-search-sort-chip-stock:hover {
+  color: rgb(110 231 183);
+}
+@media (max-width: 1023px) {
+  .pos-sale .sale-search-sort-chip {
+    min-height: 32px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+}
 
 /* Operational cart table: full Polymet readability with keyboard quantity input. */
 .pos-sale .sale-cart table { min-width: 0; }
@@ -387,6 +431,9 @@ label {
 }
 .pos-sale .sale-cash-change-amount {
   font-size: clamp(13.5px, calc(1.2vh + 5px), 16px);
+}
+.pos-sale .sale-last-change-banner {
+  margin-inline: clamp(14px, 1.5vw, 20px);
 }
 .pos-sale .sale-credit-note {
   margin: clamp(8px, 1.5vh, 14px) clamp(14px, 1.5vw, 20px) 0;

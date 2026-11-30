@@ -390,6 +390,7 @@ export function OperationalPointOfSalePage() {
     discountPercent, setDiscountPercent, received, setReceived, priceLevel, setPriceLevel,
     items, setItems, heldSales, activeHoldId, activeHoldLabel, holdBusy, holdCurrentSale, resumeHeldSale, renameHeldSale, removeHeldSale, openQuote,
     receipt, failure, sending, customer, lines, totals,
+    lastCashChange, clearLastCashChange,
     locked, disabledReason, resetSale, editQuantity, editPrice, setLineUpdateCatalogPrice, checkout } = useSaleDraft();
   const operationalCartQuantities = useMemo(() => {
     const map = new Map();
@@ -881,6 +882,8 @@ export function OperationalPointOfSalePage() {
             onSaveQuote={openQuote}
             onCancel={resetSale}
             disabledReason={disabledReason || ncfWarning}
+            lastCashChange={lastCashChange}
+            onDismissLastCashChange={clearLastCashChange}
             onCheckout={() => checkout()}
           />
         }
