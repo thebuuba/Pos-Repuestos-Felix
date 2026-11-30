@@ -1696,18 +1696,13 @@ label {
   position: relative;
 }
 .purchase-lines-scroll[data-scrollable="true"] {
-  max-height: clamp(230px, calc(100dvh - 430px), 520px);
+  max-height: clamp(245px, 34dvh, 295px);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 @media (max-height: 780px) {
   .purchase-lines-scroll[data-scrollable="true"] {
-    max-height: clamp(200px, calc(100dvh - 370px), 340px);
-  }
-}
-@media (min-height: 960px) {
-  .purchase-lines-scroll[data-scrollable="true"] {
-    max-height: clamp(280px, calc(100dvh - 440px), 600px);
+    max-height: clamp(220px, 34dvh, 265px);
   }
 }
 .purchase-lines-table {

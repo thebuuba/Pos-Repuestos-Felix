@@ -1,5 +1,6 @@
 // Recovered from the approved Polymet reference; see docs/design/polymet-reference.json.
 import { flushSync } from "react-dom";
+import { Link } from "react-router-dom";
 import {
   analyzePurchaseDuplicates,
   cleanPurchaseDecimal,
@@ -1392,8 +1393,18 @@ function PurchaseEntryForm({
                 </span>
               </span>
             ) : supplier && !formula ? (
-              <span>
+              <span className="inline-flex flex-wrap items-center gap-1.5">
                 {"Este suplidor aún no tiene fórmula asignada; las sugerencias de P/Mayor y Detalle se activarán al configurarla."}
+                <Link
+                  to={`/suplidores?buscar=${encodeURIComponent(supplier.name)}`}
+                  className="font-medium text-primary underline underline-offset-2 hover:opacity-80"
+                >
+                  {"Configurar fórmula en Suplidores"}
+                </Link>
+              </span>
+            ) : !supplier && lines.length > 0 ? (
+              <span>
+                {"Selecciona un suplidor arriba para activar las sugerencias de P/Mayor y Detalle."}
               </span>
             ) : null}
           </div>

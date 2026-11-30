@@ -376,6 +376,8 @@ test('E2E Compras e Inventario v1.2.35: escritura directa, división /, scroll >
       scrollableAttr: scrollBox.getAttribute('data-scrollable'),
       overflowY: scStyle.overflowY,
       maxHeightPx: parseFloat(scStyle.maxHeight),
+      scrollHeight: scrollBox.scrollHeight,
+      clientHeight: scrollBox.clientHeight,
       sugClipped: sugBtn.scrollWidth > sugBtn.clientWidth + 1,
       sugOverlap: sugRect.bottom > p2Rect.top + 0.5,
       baselineDelta: Math.abs(costRect.top - p2Rect.top),
@@ -384,7 +386,21 @@ test('E2E Compras e Inventario v1.2.35: escritura directa, división /, scroll >
   });
   assert.equal(scrollAndSugMetrics.scrollableAttr, 'true', 'Con 4 artículos debe activar scroll interno');
   assert.equal(scrollAndSugMetrics.overflowY, 'auto');
-  assert.ok(scrollAndSugMetrics.maxHeightPx > 180 && scrollAndSugMetrics.maxHeightPx <= 400, `Altura adaptable a 1366x768: ${scrollAndSugMetrics.maxHeightPx}`);
+  assert.ok(scrollAndSugMetrics.maxHeightPx > 180 && scrollAndSugMetrics.maxHeightPx <= 300, `Altura compacta (~3 filas): ${scrollAndSugMetrics.maxHeightPx}`);
+  assert.ok(scrollAndSugMetrics.scrollHeight > scrollAndSugMetrics.clientHeight, `Con 4 artículos debe existir scroll interno real (${scrollAndSugMetrics.scrollHeight} > ${scrollAndSugMetrics.clientHeight})`);
+  // Comprobar también en monitor grande (1920x1080) que con 4 artículos sigue teniendo scroll interno
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  const largeMetrics = await page.evaluate(() => {
+    const scrollBox = document.querySelector('.purchase-lines-scroll');
+    return {
+      maxHeightPx: parseFloat(getComputedStyle(scrollBox).maxHeight),
+      scrollHeight: scrollBox.scrollHeight,
+      clientHeight: scrollBox.clientHeight,
+    };
+  });
+  assert.ok(largeMetrics.maxHeightPx <= 300, `En 1920x1080 también debe quedar compacto (~3 filas): ${largeMetrics.maxHeightPx}`);
+  assert.ok(largeMetrics.scrollHeight > largeMetrics.clientHeight, `En 1920x1080 con 4 artículos debe existir scroll interno (${largeMetrics.scrollHeight} > ${largeMetrics.clientHeight})`);
+  await page.setViewportSize({ width: 1366, height: 768 });
   assert.equal(scrollAndSugMetrics.sugClipped, false, 'La sugerencia de precio no debe recortarse');
   assert.equal(scrollAndSugMetrics.sugOverlap, false, 'La sugerencia no debe tapar el campo de precio');
   assert.ok(scrollAndSugMetrics.baselineDelta <= 2, `Inputs deben quedar alineados: delta=${scrollAndSugMetrics.baselineDelta}`);
