@@ -187,9 +187,9 @@ test('E2E v1.2.48: Centro de ayuda buscable y adaptación 13 pulgadas sin desbor
   await page.goto(origin + '/ayuda');
   const helpSearch = page.getByLabel('Buscar en el Centro de ayuda');
   await helpSearch.waitFor();
-  await page.getByText('Manual completo del sistema (paso a paso)').waitFor();
+  await page.getByText('Guías más consultadas').waitFor();
   await page.getByText('Abrir Catálogo completo').first().waitFor();
-  await page.getByText('Abrir Facturas recientes').first().waitFor();
+  await page.getByText('Facturas recientes / reimprimir').first().waitFor();
   await page.screenshot({ path: path.join(shotsDir, 'help-1280x720-light.png') });
 
   // Buscar "black friday" -> debe autoexpandir guía de ajuste global y ofrecer enlace a /compras
@@ -209,14 +209,12 @@ test('E2E v1.2.48: Centro de ayuda buscable y adaptación 13 pulgadas sin desbor
   await page.keyboard.press('Escape');
   assert.equal(await helpSearch.inputValue(), '');
 
-  // Chip de búsqueda rápida "Vender a crédito"
-  await page.getByRole('button', { name: 'Vender a crédito', exact: true }).click();
-  await page.getByText(/Vender a crédito \(fiado\)/i).waitFor();
-  await page.getByRole('button', { name: 'Ver todo' }).click();
-
-  // Filtro de categoría "Compras"
-  await page.getByRole('group', { name: 'Filtrar guías por módulo' }).getByRole('button', { name: /^Compras/ }).click();
-  await page.getByText('Guías de Compras').waitFor();
+  // Expandir todos los atajos y luego filtrar sección "Compras"
+  await page.getByRole('button', { name: 'Ver todos los atajos' }).click();
+  await page.getByText('Abrir Facturas recientes').first().waitFor();
+  await page.getByRole('button', { name: 'Mostrar solo los principales' }).click();
+  await page.getByRole('group', { name: 'Filtrar guías por sección' }).getByRole('button', { name: 'Compras', exact: true }).click();
+  await page.getByRole('heading', { name: 'Compras' }).waitFor();
 
   // 2. Auditoría de los 13 paneles en 1280x720, 1280x660, 1093x640 y 1366x768
   const routes = [
