@@ -26,8 +26,8 @@ function PeakHoursHeatmap({
         </span>
       </div>
       <div className="mt-4 overflow-x-auto">
-        <div className="min-w-[340px]">
-          <div className="grid grid-cols-[32px_repeat(11,minmax(0,1fr))] gap-1.5">
+        <div className="peak-heatmap-inner">
+          <div className="peak-heatmap-grid grid grid-cols-[32px_repeat(11,minmax(0,1fr))] gap-1.5">
             {days.map((day, d) => (
               <div className="contents" key={day}>
                 <span className="flex items-center text-[11px] text-muted-foreground">

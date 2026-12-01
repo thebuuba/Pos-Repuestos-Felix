@@ -160,8 +160,8 @@ export const SHORTCUT_SECTIONS = [
     title: "Recibos y formularios",
     paths: ["*"],
     items: [
-      { keys: "Enter / P", label: "Imprimir factura al terminar la venta" },
-      { keys: "N / Esc", label: "Iniciar nueva venta y volver al buscador" },
+      { keys: "Enter / N / Esc", label: "Iniciar nueva venta y volver al buscador al terminar la factura" },
+      { keys: "P", label: "Imprimir factura al terminar la venta" },
       { keys: "Ctrl+Enter", label: "Guardar o confirmar el formulario o diálogo abierto" },
       { keys: "Esc", label: "Cerrar diálogo, menú o búsqueda" },
     ],

@@ -189,7 +189,7 @@ function SuppliersPage() {
       ) : view === "list" ? (
       <section className="overflow-hidden rounded-2xl border border-border bg-card">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[860px] text-sm">
+          <table className="suppliers-desktop-table w-full text-sm">
             <thead>
               <tr className="border-b border-border bg-muted/50 text-left text-xs text-muted-foreground">
                 <th className="px-5 py-2.5 font-medium">{"Suplidor"}</th>
@@ -243,7 +243,7 @@ function SuppliersPage() {
                           setFormOpen(true);
                         }}
                         aria-label={`Editar cálculo de ${s.name}`}
-                        className="inline-flex max-w-xs items-center gap-2 rounded-xl bg-muted px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-accent"
+                        className="suppliers-formula-btn inline-flex max-w-xs items-center gap-2 rounded-xl bg-muted px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-accent"
                       >
                         <Calculator className="h-3.5 w-3.5 shrink-0 text-primary" />
                         <span className="min-w-0 truncate">

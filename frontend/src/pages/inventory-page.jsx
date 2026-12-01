@@ -153,7 +153,7 @@ function InventoryPage() {
           to="/inventario?existencia=out"
         />
       </div>
-      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
+      <div className="inv-workspace-grid">
         <InventoryTable
           products={products}
           categories={categories}

@@ -39,7 +39,7 @@ function RecentSalesTable({ sales, showAllLink = true, onSelect }) {
         )}
       </div>
       <div className="mt-3 overflow-x-auto">
-        <table className="w-full min-w-[620px] border-separate border-spacing-y-1.5 text-sm">
+        <table className="recent-sales-table w-full border-separate border-spacing-y-1.5 text-sm">
           <thead>
             <tr className="text-left text-xs text-muted-foreground">
               <th className="px-3 py-1 font-medium">{"Factura"}</th>

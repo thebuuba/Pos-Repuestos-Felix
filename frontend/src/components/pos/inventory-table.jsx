@@ -563,7 +563,7 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
             })}
           </div>
           <div className="hidden overflow-x-auto lg:block">
-            <table className="w-full min-w-[980px] text-sm">
+            <table className="inv-desktop-table w-full text-sm">
             <thead>
               <tr className="border-y border-border bg-muted/50 text-left text-xs text-muted-foreground">
                 <th className="px-5 py-2.5 font-medium">
@@ -693,10 +693,10 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                       {p.location}
                     </td>
                     <td className="px-3 py-3">
-                      <div className="flex items-center gap-3">
+                      <div className="inv-stock-wrap flex items-center gap-3">
                         <span
                           className={cn(
-                            "inline-flex w-[92px] items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium",
+                            "inv-stock-badge inline-flex w-[92px] items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium",
                             ui.bg,
                             ui.text,
                           )}
@@ -706,7 +706,7 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                           />
                           {ui.label}
                         </span>
-                        <div className="w-24" style={{ minWidth: "max-content" }}>
+                        <div className="inv-stock-meter w-24" style={{ minWidth: "max-content" }}>
                           <div className="flex justify-between gap-2 whitespace-nowrap text-xs tabular-nums">
                             <span className="font-semibold">{formatNumber(p.stock)}</span>
                             <span className="text-muted-foreground">
