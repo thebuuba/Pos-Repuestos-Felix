@@ -149,6 +149,8 @@ function PurchaseEntryForm({
   const costRef = useRef(null);
   const nameRef = useRef(null);
   const tableRef = useRef(null);
+  const linesScrollRef = useRef(null);
+  const prevLinesCountRef = useRef(lines.length);
   const submitRef = useRef(null);
   const typeSearchRef = useRef(null);
   const supplierBoxRef = useRef(null);
@@ -594,11 +596,23 @@ function PurchaseEntryForm({
     return sum;
   }
   useEffect(() => {
+    const prevCount = prevLinesCountRef.current;
+    prevLinesCountRef.current = lines.length;
     if (lines.length === 0 && (invoiceAdjustment || invoiceAdjustmentNote || paperTotal)) {
       setInvoiceAdjustment("");
       setInvoiceAdjustmentNote("");
       setPaperTotal("");
     }
+    if (lines.length > prevCount) {
+      const scrollToBottom = () => {
+        const container = linesScrollRef.current;
+        if (container) container.scrollTop = container.scrollHeight;
+      };
+      scrollToBottom();
+      const raf = window.requestAnimationFrame(scrollToBottom);
+      return () => window.cancelAnimationFrame(raf);
+    }
+    return undefined;
   }, [lines.length]);
   const duplicateInfo = useMemo(() => analyzePurchaseDuplicates(lines), [lines]);
   const entryDuplicateMatch = useMemo(() => {
@@ -1681,6 +1695,7 @@ function PurchaseEntryForm({
           </div>
         ) : (
           <div
+            ref={linesScrollRef}
             className="purchase-lines-scroll rounded-xl border border-border"
             data-scrollable={visibleLines.length > 3 ? "true" : "false"}
           >

@@ -378,6 +378,8 @@ test('E2E Compras e Inventario v1.2.35: escritura directa, división /, scroll >
       maxHeightPx: parseFloat(scStyle.maxHeight),
       scrollHeight: scrollBox.scrollHeight,
       clientHeight: scrollBox.clientHeight,
+      scrollTop: scrollBox.scrollTop,
+      atBottom: scrollBox.scrollTop > 0 && scrollBox.scrollTop + scrollBox.clientHeight >= scrollBox.scrollHeight - 2,
       sugClipped: sugBtn.scrollWidth > sugBtn.clientWidth + 1,
       sugOverlap: sugRect.bottom > p2Rect.top + 0.5,
       baselineDelta: Math.abs(costRect.top - p2Rect.top),
@@ -388,6 +390,7 @@ test('E2E Compras e Inventario v1.2.35: escritura directa, división /, scroll >
   assert.equal(scrollAndSugMetrics.overflowY, 'auto');
   assert.ok(scrollAndSugMetrics.maxHeightPx > 180 && scrollAndSugMetrics.maxHeightPx <= 300, `Altura compacta (~3 filas): ${scrollAndSugMetrics.maxHeightPx}`);
   assert.ok(scrollAndSugMetrics.scrollHeight > scrollAndSugMetrics.clientHeight, `Con 4 artículos debe existir scroll interno real (${scrollAndSugMetrics.scrollHeight} > ${scrollAndSugMetrics.clientHeight})`);
+  assert.equal(scrollAndSugMetrics.atBottom, true, `Al agregar el 4.º artículo el scroll debe bajar al final (scrollTop=${scrollAndSugMetrics.scrollTop}, client=${scrollAndSugMetrics.clientHeight}, total=${scrollAndSugMetrics.scrollHeight})`);
   // Comprobar también en monitor grande (1920x1080) que con 4 artículos sigue teniendo scroll interno
   await page.setViewportSize({ width: 1920, height: 1080 });
   const largeMetrics = await page.evaluate(() => {
