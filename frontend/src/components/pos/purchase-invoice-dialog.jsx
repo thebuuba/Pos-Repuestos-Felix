@@ -233,6 +233,24 @@ export function PurchaseInvoiceDialog({
                   {formatNumber(totalUnits)} uds.
                 </span>
               </div>
+              {Number(purchase.adjustment || 0) !== 0 && (
+                <>
+                  <div className="flex justify-between text-muted-foreground">
+                    <span>Subtotal artículos</span>
+                    <span>{formatMoney(purchase.subtotal ?? purchase.total)}</span>
+                  </div>
+                  <div className="flex justify-between text-primary">
+                    <span>
+                      {purchase.adjustmentNote ? `Ajuste (${purchase.adjustmentNote})` : "Ajuste en factura"}
+                    </span>
+                    <span>
+                      {Number(purchase.adjustment) < 0
+                        ? `− ${formatMoney(Math.abs(Number(purchase.adjustment)))}`
+                        : `+ ${formatMoney(Number(purchase.adjustment))}`}
+                    </span>
+                  </div>
+                </>
+              )}
               <div className="flex justify-between pt-1 text-sm font-bold text-foreground">
                 <span>TOTAL COMPRA</span>
                 <span className={cn(isVoided && "line-through text-muted-foreground")}>

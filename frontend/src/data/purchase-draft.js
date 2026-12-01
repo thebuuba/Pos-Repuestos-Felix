@@ -1,0 +1,105 @@
+const PURCHASE_DRAFT_PREFIX = 'felix-compra-borrador:';
+
+export function hasPurchaseDraftContent(draft) {
+  if (!draft || typeof draft !== 'object') return false;
+  if (Array.isArray(draft.lines) && draft.lines.length > 0) return true;
+  if (typeof draft.supplierId === 'string' && draft.supplierId.trim() !== '') return true;
+  if (typeof draft.invoice === 'string' && draft.invoice.trim() !== '') return true;
+  if (typeof draft.paperTotal === 'string' && draft.paperTotal.trim() !== '') return true;
+  if (typeof draft.invoiceAdjustment === 'string' && draft.invoiceAdjustment.trim() !== '') return true;
+  if (typeof draft.invoiceAdjustmentNote === 'string' && draft.invoiceAdjustmentNote.trim() !== '') return true;
+  if (draft.entry && typeof draft.entry === 'object') {
+    if (typeof draft.entry.code === 'string' && draft.entry.code.trim() !== '') return true;
+    if (typeof draft.entry.name === 'string' && draft.entry.name.trim() !== '') return true;
+    if (typeof draft.entry.reference === 'string' && draft.entry.reference.trim() !== '') return true;
+  }
+  return false;
+}
+
+function sanitizeLine(line) {
+  if (!line || typeof line !== 'object' || typeof line.key !== 'string') return null;
+  return {
+    key: line.key,
+    productId: Number.isSafeInteger(line.productId) ? line.productId : null,
+    productVersion: Number.isSafeInteger(line.productVersion) ? line.productVersion : null,
+    catalogPrices: line.catalogPrices && typeof line.catalogPrices === 'object' ? line.catalogPrices : undefined,
+    code: typeof line.code === 'string' ? line.code : '',
+    reference: typeof line.reference === 'string' ? line.reference : '',
+    name: typeof line.name === 'string' ? line.name : '',
+    category: typeof line.category === 'string' ? line.category : 'Motor',
+    quantity: typeof line.quantity === 'string' ? line.quantity : String(line.quantity ?? '1'),
+    listPrice: typeof line.listPrice === 'string' ? line.listPrice : '',
+    listPriceAuto: Boolean(line.listPriceAuto),
+    cost: typeof line.cost === 'string' ? line.cost : String(line.cost ?? ''),
+    costManual: Boolean(line.costManual),
+    overrides: line.overrides && typeof line.overrides === 'object' && !Array.isArray(line.overrides)
+      ? line.overrides
+      : {},
+  };
+}
+
+function sanitizeEntry(entry, emptyEntry) {
+  if (!entry || typeof entry !== 'object') return emptyEntry;
+  return {
+    ...emptyEntry,
+    ...(Number.isSafeInteger(entry.productId) ? { productId: entry.productId } : {}),
+    ...(Number.isSafeInteger(entry.productVersion) ? { productVersion: entry.productVersion } : {}),
+    ...(entry.catalogPrices && typeof entry.catalogPrices === 'object' ? { catalogPrices: entry.catalogPrices } : {}),
+    code: typeof entry.code === 'string' ? entry.code : '',
+    reference: typeof entry.reference === 'string' ? entry.reference : '',
+    name: typeof entry.name === 'string' ? entry.name : '',
+    category: typeof entry.category === 'string' ? entry.category : emptyEntry.category,
+    quantity: typeof entry.quantity === 'string' ? entry.quantity : emptyEntry.quantity,
+    listPrice: typeof entry.listPrice === 'string' ? entry.listPrice : '',
+    listPriceAuto: Boolean(entry.listPriceAuto),
+    cost: typeof entry.cost === 'string' ? entry.cost : '',
+    costManual: Boolean(entry.costManual),
+  };
+}
+
+export function readPurchaseDraft(databaseId, emptyEntry) {
+  if (!databaseId || typeof sessionStorage === 'undefined') return null;
+  try {
+    const raw = JSON.parse(sessionStorage.getItem(PURCHASE_DRAFT_PREFIX + databaseId) || 'null');
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const isoDate = (value) => (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null);
+    const draft = {
+      supplierId: typeof raw.supplierId === 'string' ? raw.supplierId : '',
+      invoice: typeof raw.invoice === 'string' ? raw.invoice : '',
+      invoiceDate: isoDate(raw.invoiceDate),
+      condition: raw.condition === 'contado' ? 'contado' : 'credito',
+      dueDate: isoDate(raw.dueDate),
+      dueDateManual: Boolean(raw.dueDateManual),
+      entry: sanitizeEntry(raw.entry, emptyEntry),
+      lines: Array.isArray(raw.lines) ? raw.lines.map(sanitizeLine).filter(Boolean) : [],
+      paperTotal: typeof raw.paperTotal === 'string' ? raw.paperTotal : '',
+      invoiceAdjustment: typeof raw.invoiceAdjustment === 'string' ? raw.invoiceAdjustment : '',
+      invoiceAdjustmentNote: typeof raw.invoiceAdjustmentNote === 'string' ? raw.invoiceAdjustmentNote : '',
+    };
+    return hasPurchaseDraftContent(draft) ? draft : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writePurchaseDraft(databaseId, draft) {
+  if (!databaseId || typeof sessionStorage === 'undefined') return;
+  try {
+    if (!hasPurchaseDraftContent(draft)) {
+      sessionStorage.removeItem(PURCHASE_DRAFT_PREFIX + databaseId);
+    } else {
+      sessionStorage.setItem(PURCHASE_DRAFT_PREFIX + databaseId, JSON.stringify(draft));
+    }
+  } catch {
+    /* Optional session storage. */
+  }
+}
+
+export function clearPurchaseDraft(databaseId) {
+  if (!databaseId || typeof sessionStorage === 'undefined') return;
+  try {
+    sessionStorage.removeItem(PURCHASE_DRAFT_PREFIX + databaseId);
+  } catch {
+    /* Optional session storage. */
+  }
+}

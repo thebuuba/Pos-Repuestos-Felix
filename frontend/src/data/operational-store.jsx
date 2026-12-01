@@ -87,6 +87,7 @@ function presentationDocsAndCash(state, databaseId) {
     condition: c.condicion === 'Credito' ? 'credito' : 'contado', dueDate: c.vencimiento ?? null,
     status: c.estado === 'anulada' ? 'anulada' : c.condicion === 'Credito' ? ((c.pagado ?? 0) >= c.total ? 'pagada' : 'pendiente') : 'pagada',
     voidedAt: c.anuladaEn ?? null, voidedBy: c.anuladaPor ?? null, voidReason: c.motivoAnulacion ?? null,
+    subtotal: c.subtotal ?? c.total, adjustment: c.ajuste ?? 0, adjustmentNote: c.notaAjuste ?? '',
     total: c.total, paid: c.pagado ?? 0, payments: paymentsByPurchase.get(c.id) ?? [],
     lines: c.items.map(line => ({ ...documentLine(line),
       cost: line.costo, costExact: line.costoExacto ?? line.costo.toFixed(4),
@@ -96,11 +97,13 @@ function presentationDocsAndCash(state, databaseId) {
     .filter(s => s.condition === 'credito' && s.status !== 'anulada')
     .map(s => ({ id: s.id, version: s.version, databaseId, document: s.ncf || s.number,
       partyId: s.customerId, partyName: s.customerName, date: s.date, dueDate: s.dueDate,
+      discount: s.discount ?? 0,
       amount: s.total, paid: s.paid, returnedCredit: s.returnedCredit ?? 0, payments: s.payments }));
   const payables = purchases
     .filter(c => c.condition === 'credito' && c.status !== 'anulada')
     .map(c => ({ id: c.id, version: c.version, databaseId, document: c.supplierInvoice,
       partyId: c.supplierId, partyName: c.supplierName, date: c.date, dueDate: c.dueDate,
+      subtotal: c.subtotal ?? c.total, adjustment: c.adjustment ?? 0, adjustmentNote: c.adjustmentNote ?? '',
       amount: c.total, paid: c.paid, payments: c.payments }));
   const saleLabels = new Map(sales.map(s => [s.id, `${s.ncf || s.number} · ${s.customerName}`]));
   const purchaseLabels = new Map(purchases.map(c => [c.id, `${c.supplierInvoice || c.number} · ${c.supplierName}`]));

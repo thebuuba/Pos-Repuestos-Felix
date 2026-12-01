@@ -33,6 +33,7 @@ function ReceiptDialog({
   const isOperational = Boolean(isReprint || isQuote || sale?.dateOnly || sale?.useExactUnitMoney || sale?.localReference);
   const closeAction = onNewSale ?? (() => onOpenChange?.(false));
   const printBtnRef = useRef(null);
+  const newSaleBtnRef = useRef(null);
   const resolvedTitle = title !== "Venta registrada"
     ? title
     : isQuote
@@ -61,9 +62,11 @@ function ReceiptDialog({
         data-print-format={printFormat}
         className="pos-receipt-dialog max-w-md gap-0 rounded-2xl p-0"
         onOpenAutoFocus={(event) => {
-          if (isOperational && !isTouchMobile() && printBtnRef.current) {
+          if (!isOperational || isTouchMobile()) return;
+          const targetBtn = !isQuote && !isReprint ? newSaleBtnRef.current : printBtnRef.current;
+          if (targetBtn) {
             event.preventDefault();
-            printBtnRef.current.focus();
+            targetBtn.focus();
           }
         }}
         onKeyDown={(event) => {
@@ -280,7 +283,7 @@ function ReceiptDialog({
               </kbd>
             )}
           </Button>
-          <Button className="h-11 rounded-xl" onClick={closeAction}>
+          <Button ref={newSaleBtnRef} className="h-11 rounded-xl" onClick={closeAction}>
             {isQuote || isReprint ? "Cerrar" : "Nueva venta"}
             {isOperational && !isQuote && !isReprint && (
               <kbd aria-hidden="true" className="sale-keyboard-hint ml-1 rounded bg-primary-foreground/20 px-1.5 py-0.5 font-mono text-[10px]">

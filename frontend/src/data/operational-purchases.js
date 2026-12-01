@@ -1,5 +1,5 @@
 import { calculateCascadeFormula, calculateCascadeFromCost, normalizeFormula } from '../../../src/domain/pricing.js';
-import { costUnits, decimalUnits, money, quantityUnits } from '../../../src/pos/operation-fields.js';
+import { costUnits, decimalUnits, money, quantityUnits, signedCents } from '../../../src/pos/operation-fields.js';
 
 export const purchaseDecimal = value => String(value).replace(/^\./, '0.').replace(/^0+(?=\d)/, '');
 
@@ -159,32 +159,58 @@ export function analyzePurchaseDuplicates(lines) {
   return { groups, byLineKey, byProductKey };
 }
 
+function parseTwoDecimalCents(raw, { allowSigned = false } = {}) {
+  const clean = purchaseDecimal(String(raw ?? '').trim().replace(/,/g, '.'));
+  const re = allowSigned ? /^-?\d{1,12}(?:\.\d{1,2})?$/ : /^\d{1,12}(?:\.\d{1,2})?$/;
+  if (!re.test(clean)) return null;
+  return allowSigned
+    ? signedCents(clean, 'el ajuste')
+    : (() => {
+        const [whole, frac = ''] = clean.split('.');
+        return BigInt(whole) * 100n + BigInt(frac.padEnd(2, '0'));
+      })();
+}
+
+export function signedPurchaseMoney(raw) {
+  return parseTwoDecimalCents(raw, { allowSigned: true });
+}
+
+function solveUnitCostForTargetCents(qty2, targetLineCents, oldCost4) {
+  if (!qty2 || qty2 <= 0n || targetLineCents < 0n) return null;
+  const approxNewCost4 = (targetLineCents * 10000n + qty2 / 2n) / qty2;
+  for (const offset of [0n, -1n, 1n, -2n, 2n]) {
+    const candCost4 = approxNewCost4 + offset;
+    if (candCost4 < 0n || candCost4 > MAX_COST_UNITS) continue;
+    const checkCents = (candCost4 * qty2 + 5000n) / 10000n;
+    if (checkCents === targetLineCents && (oldCost4 === undefined || candCost4 >= 0n)) {
+      return decimalUnits(candCost4, 4);
+    }
+  }
+  return null;
+}
+
 /**
  * Compares the calculated purchase total against the physical paper invoice total
- * and computes an exact 4-decimal unit cost adjustment when the difference is small.
+ * and computes both an invoice-level difference (any amount) and a 1-line exact
+ * 4-decimal unit cost adjustment when the difference is small.
  */
 export function computePaperInvoiceComparison(pricedLines, systemTotalStr, paperTotalRaw) {
   const raw = String(paperTotalRaw ?? '').trim();
   if (!raw || systemTotalStr === null || systemTotalStr === undefined) {
     return { active: false };
   }
-  let paperCents;
-  try {
-    const clean = purchaseDecimal(raw);
-    if (!/^\d{1,12}(?:\.\d{1,2})?$/.test(clean)) {
-      return { active: true, invalid: true, error: 'Escribe el total en papel con hasta 2 decimales.' };
-    }
-    const [whole, frac = ''] = clean.split('.');
-    paperCents = BigInt(whole) * 100n + BigInt(frac.padEnd(2, '0'));
-  } catch {
-    return { active: true, invalid: true, error: 'Escribe un monto válido.' };
+  const paperCents = parseTwoDecimalCents(raw, { allowSigned: false });
+  if (paperCents === null) {
+    return { active: true, invalid: true, error: 'Escribe el total en papel con hasta 2 decimales.' };
   }
-  const [sysWhole, sysFrac = ''] = String(systemTotalStr).split('.');
-  const systemCents = BigInt(sysWhole) * 100n + BigInt(sysFrac.padEnd(2, '0'));
+  const systemCents = parseTwoDecimalCents(systemTotalStr, { allowSigned: false });
+  if (systemCents === null) {
+    return { active: false };
+  }
   const diffCents = paperCents - systemCents;
   const absDiff = diffCents < 0n ? -diffCents : diffCents;
   if (diffCents === 0n) {
-    return { active: true, status: 'exact', paperCents, systemCents, diffCents: 0n, absDiffMoney: '0.00', signedDiffMoney: '0.00' };
+    return { active: true, status: 'exact', paperCents, systemCents, paperMoney: money(paperCents), diffCents: 0n, absDiffMoney: '0.00', signedDiffMoney: '0.00' };
   }
   const withinThreshold = absDiff <= 500n || (systemCents > 0n && absDiff * 100n <= systemCents);
   const absDiffMoney = money(absDiff);
@@ -196,7 +222,6 @@ export function computePaperInvoiceComparison(pricedLines, systemTotalStr, paper
     const candidates = pricedLines
       .filter(l => l.units !== undefined && l.cents !== undefined && !l.error && !l.changed)
       .sort((a, b) => {
-        // Prefer quantity = 1.00 first (exact cent-for-cent), then smallest quantity, then highest subtotal
         const aOne = a.units === 100n ? 0 : 1;
         const bOne = b.units === 100n ? 0 : 1;
         if (aOne !== bOne) return aOne - bOne;
@@ -210,28 +235,17 @@ export function computePaperInvoiceComparison(pricedLines, systemTotalStr, paper
       } catch {
         continue;
       }
-      const qty2 = line.units;
-      const targetLineCents = line.cents + diffCents;
-      if (targetLineCents < 0n) continue;
-      // Solve (newCost4 * qty2 + 5000n) / 10000n === targetLineCents
-      const approxNewCost4 = (targetLineCents * 10000n + qty2 / 2n) / qty2;
-      for (const offset of [0n, -1n, 1n, -2n, 2n]) {
-        const candCost4 = approxNewCost4 + offset;
-        if (candCost4 < 0n || candCost4 > MAX_COST_UNITS) continue;
-        const checkCents = (candCost4 * qty2 + 5000n) / 10000n;
-        if (checkCents === targetLineCents) {
-          const exactCost = decimalUnits(candCost4, 4);
-          adjustment = {
-            lineKey: line.key,
-            lineName: line.name,
-            oldCost: cleanPurchaseDecimal(decimalUnits(oldCost4, 4)),
-            newCost: cleanPurchaseDecimal(exactCost),
-            newCostExact: exactCost,
-          };
-          break;
-        }
+      const exactCost = solveUnitCostForTargetCents(line.units, line.cents + diffCents, oldCost4);
+      if (exactCost) {
+        adjustment = {
+          lineKey: line.key,
+          lineName: line.name,
+          oldCost: cleanPurchaseDecimal(decimalUnits(oldCost4, 4)),
+          newCost: cleanPurchaseDecimal(exactCost),
+          newCostExact: exactCost,
+        };
+        break;
       }
-      if (adjustment) break;
     }
   }
 
@@ -239,12 +253,75 @@ export function computePaperInvoiceComparison(pricedLines, systemTotalStr, paper
     active: true,
     status: withinThreshold ? 'small-diff' : 'large-diff',
     paperCents,
+    paperMoney: money(paperCents),
     systemCents,
     diffCents,
     absDiffMoney,
     signedDiffMoney,
     withinThreshold,
     adjustment,
+  };
+}
+
+/**
+ * Proportionally distributes a target invoice total across all valid lines' unit costs
+ * using 4-decimal precision and absorbs any rounding penny on a matching line.
+ */
+export function prorateCostsAcrossLines(pricedLines, targetCents) {
+  if (targetCents < 0n || !Array.isArray(pricedLines) || !pricedLines.length) return null;
+  const eligible = pricedLines.filter(
+    l => l.units !== undefined && l.units > 0n && l.cents !== undefined && !l.error && !l.changed,
+  );
+  if (eligible.length !== pricedLines.length) return null;
+  const currentTotalCents = eligible.reduce((sum, l) => sum + l.cents, 0n);
+  if (currentTotalCents <= 0n) return null;
+
+  const updates = new Map();
+  let appliedCents = 0n;
+  const rows = [];
+  for (const line of eligible) {
+    let oldCost4;
+    try {
+      oldCost4 = costUnits(resolvePurchaseMoneyInput(line.cost), 'el costo');
+    } catch {
+      return null;
+    }
+    const scaledTarget = (line.cents * targetCents + currentTotalCents / 2n) / currentTotalCents;
+    const solved = solveUnitCostForTargetCents(line.units, scaledTarget, oldCost4);
+    const exactCost = solved ?? decimalUnits((scaledTarget * 10000n + line.units / 2n) / line.units, 4);
+    const actualCost4 = costUnits(exactCost, 'el costo');
+    const actualCents = (actualCost4 * line.units + 5000n) / 10000n;
+    appliedCents += actualCents;
+    updates.set(line.key, exactCost);
+    rows.push({ line, oldCost4, actualCents });
+  }
+
+  let remainderCents = targetCents - appliedCents;
+  if (remainderCents !== 0n) {
+    const candidates = [...rows].sort((a, b) => {
+      const aOne = a.line.units === 100n ? 0 : 1;
+      const bOne = b.line.units === 100n ? 0 : 1;
+      if (aOne !== bOne) return aOne - bOne;
+      if (a.line.units !== b.line.units) return a.line.units < b.line.units ? -1 : 1;
+      return b.actualCents > a.actualCents ? 1 : b.actualCents < a.actualCents ? -1 : 0;
+    });
+    for (const item of candidates) {
+      const exactCost = solveUnitCostForTargetCents(item.line.units, item.actualCents + remainderCents, item.oldCost4);
+      if (exactCost) {
+        const nextCents = (costUnits(exactCost, 'el costo') * item.line.units + 5000n) / 10000n;
+        appliedCents += nextCents - item.actualCents;
+        updates.set(item.line.key, exactCost);
+        remainderCents = targetCents - appliedCents;
+        break;
+      }
+    }
+  }
+
+  return {
+    updates,
+    appliedCents,
+    residualCents: targetCents - appliedCents,
+    count: updates.size,
   };
 }
 
@@ -302,6 +379,7 @@ export function purchasePrices(cost, _formula, _rounding, existingPrices) {
 }
 
 export function purchaseOperation(input) {
+  const hasAdj = input.adjustment !== undefined && input.adjustment !== null && String(input.adjustment).trim() !== '' && Number(input.adjustment) !== 0;
   return {
     databaseId: input.databaseId, method: 'POST', path: '/api/compras',
     payload: {
@@ -309,6 +387,10 @@ export function purchaseOperation(input) {
       ...(input.date ? { fecha: input.date } : {}),
       ...(input.condition ? { condicion: input.condition === 'credito' ? 'Credito' : 'Contado' } : {}),
       ...(input.condition === 'credito' && input.dueDate ? { vencimiento: input.dueDate } : {}),
+      ...(hasAdj ? {
+        ajuste: typeof input.adjustment === 'number' ? input.adjustment.toFixed(2) : String(input.adjustment).trim(),
+        ...(input.adjustmentNote ? { notaAjuste: String(input.adjustmentNote).trim() } : {}),
+      } : {}),
       items: input.lines.map(line => {
         const p1 = purchaseDecimal(line.prices.p1);
         const p2 = purchaseDecimal(line.prices.p2);

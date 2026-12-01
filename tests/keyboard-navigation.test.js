@@ -178,10 +178,11 @@ test('E2E operación completa por teclado: navegación, Ctrl+K, Inventario, Caja
     assert.equal(receiptBgDark, 'rgb(255, 255, 255)', 'El fondo de la factura debe mantenerse blanco en tema oscuro');
     await page.screenshot({ path: join(evidence, 'receipt-white-1366-dark.png'), animations: 'disabled' });
     await page.evaluate(() => document.documentElement.classList.remove('dark'));
-    // Imprimir está enfocado por defecto -> Enter imprime, N inicia nueva venta y devuelve foco al buscador
+    // Nueva venta recibe el foco por defecto -> P imprime sin cerrar, Enter (o N) inicia nueva venta y devuelve foco al buscador
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent?.includes('Nueva venta')), true);
+    await page.keyboard.press('p');
+    assert.equal(await page.evaluate(() => window.__printCalls), 1, 'La tecla P en el recibo debe imprimir');
     await page.keyboard.press('Enter');
-    assert.equal(await page.evaluate(() => window.__printCalls), 1, 'Enter en el recibo debe imprimir');
-    await page.keyboard.press('n');
     await receiptDialog.waitFor({ state: 'hidden' });
     await page.waitForFunction(() => document.activeElement?.getAttribute('data-sale-search') === 'true');
     assert.equal(await page.locator('.sale-cart tbody tr').count(), 0);
@@ -237,7 +238,7 @@ test('E2E operación completa por teclado: navegación, Ctrl+K, Inventario, Caja
     await page.keyboard.press('Enter');
     await page.getByRole('heading', { name: 'Subir factura de compra', exact: true }).waitFor();
 
-    // 6. Compras por teclado: Alt+S suplidor -> Enter -> escribir factura -> Enter -> código -> Enter -> cant -> Enter -> F9 confirmar
+    // 6. Compras por teclado: Alt+S suplidor -> Enter -> No. Fact. -> Enter -> Fecha -> Enter -> Condición -> Enter -> Vencimiento -> Enter -> código -> F9 confirmar
     await page.keyboard.press('Alt+s');
     await page.getByLabel('Buscar suplidor').waitFor();
     await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Buscar suplidor');
@@ -245,6 +246,13 @@ test('E2E operación completa por teclado: navegación, Ctrl+K, Inventario, Caja
     await page.waitForFunction(() => document.activeElement?.id === 'purchase-invoice');
     await page.keyboard.type('FAC-KB-100');
     await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.activeElement?.id === 'purchase-date');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Condición');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.activeElement?.id === 'purchase-due-date');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Código');
     await page.keyboard.type('KB-001');
     await page.keyboard.press('Enter');
     await page.keyboard.type('4');

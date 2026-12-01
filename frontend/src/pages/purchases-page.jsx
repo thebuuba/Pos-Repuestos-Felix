@@ -15,6 +15,7 @@ import { PurchaseEntryForm } from "../components/pos/purchase-entry-form.jsx";
 import { toast as ue } from "sonner";
 import { PurchasesHistoryTable } from "../components/pos/purchases-history-table.jsx";
 import { BarcodeLabelsDialog } from "../components/pos/barcode-labels-dialog.jsx";
+import { ProductFormSheet } from "../components/pos/product-form-sheet.jsx";
 import { cents, decimalUnits } from "../../../src/pos/operation-fields.js";
 import { needsRestock } from "../components/pos/inventory-table.jsx";
 import { buildRestockIntelligence } from "../data/restock-intelligence.js";
@@ -25,10 +26,14 @@ function PurchasesPage() {
   const initialSearch = params.get("buscar") ?? "";
   const [restockOpen, setRestockOpen] = useState(false);
   const [barcodeItems, setBarcodeItems] = useState(null);
+  const [editSheetOpen, setEditSheetOpen] = useState(false);
+  const [editDraft, setEditDraft] = useState(null);
+  const [editCallback, setEditCallback] = useState(null);
   const {
     suppliers,
     formulas,
     products,
+    categories,
     sales = [],
     purchases,
     payables,
@@ -38,6 +43,19 @@ function PurchasesPage() {
     saveProduct,
     runtime,
   } = usePosStore();
+  const existingCodes = useMemo(() => new Set(products.map((p) => p.code)), [products]);
+  const openEditProduct = saveProduct && (!runtime || runtime.isOwner) ? (product, onUpdated) => {
+    setEditDraft({
+      product,
+      id: product.id,
+      databaseId: product.databaseId ?? runtime?.databaseId,
+      version: product.version,
+      existingCodes,
+      categories,
+    });
+    setEditCallback(() => onUpdated ?? null);
+    setEditSheetOpen(true);
+  } : null;
   const { monthCount, monthTotal } = useMemo(() => {
     const month = businessMonthIso();
     let count = 0;
@@ -168,6 +186,7 @@ function PurchasesPage() {
         onRestockOpenChange={setRestockOpen}
         onApplySuggestedMin={handleApplySuggestedMin}
         onPrintLineBarcode={(line) => setBarcodeItems([toBarcodeEntry(line)])}
+        onEditProduct={openEditProduct}
         onSubmit={async (input) => {
           const result = await registerPurchase(input);
           const purchase = runtime ? result.state.compras.find(row => row.id === result.result.id) : result;
@@ -211,6 +230,56 @@ function PurchasesPage() {
         businessName={settings.business?.name || "Repuestos Félix"}
         title="Etiquetas de compra (códigos de barras)"
       />
+      {saveProduct && (
+        <ProductFormSheet
+          open={editSheetOpen}
+          onOpenChange={(open) => {
+            setEditSheetOpen(open);
+            if (!open) setEditCallback(null);
+          }}
+          draft={editDraft}
+          formulas={formulas}
+          rounding={settings.rounding}
+          restockInsight={editDraft?.product && restockInsights ? restockInsights.byProductId.get(editDraft.product.id) ?? null : null}
+          onSave={async (p) => {
+            const result = await saveProduct(p);
+            const fresh = result?.state?.productos?.find((row) => row.id === p.id);
+            const updatedProduct = fresh
+              ? {
+                  id: fresh.id,
+                  version: fresh.version,
+                  code: fresh.codigo,
+                  reference: fresh.referencia ?? "",
+                  altCodes: fresh.codigosAlternativos ?? [],
+                  name: fresh.nombre,
+                  category: fresh.categoria ?? "",
+                  cost: fresh.costo,
+                  costExact: fresh.costoExacto ?? String(fresh.costo),
+                  pricesExact: fresh.preciosExactos,
+                  prices: { p1: fresh.precio1, p2: fresh.precio2, p3: fresh.precio3 },
+                }
+              : {
+                  id: p.id,
+                  version: (p.version ?? 0) + 1,
+                  code: p.code,
+                  reference: p.reference ?? "",
+                  altCodes: p.altCodes ?? [],
+                  name: p.name,
+                  category: p.category ?? "",
+                  cost: Number(p.cost),
+                  costExact: String(p.cost),
+                  pricesExact: p.pricesExact ?? p.prices,
+                  prices: { p1: Number(p.prices.p1), p2: Number(p.prices.p2), p3: Number(p.prices.p3) },
+                };
+            editCallback?.(updatedProduct);
+            ue.success("Artículo actualizado", {
+              description: `${updatedProduct.code} · ${updatedProduct.name}`,
+            });
+            setEditSheetOpen(false);
+            setEditCallback(null);
+          }}
+        />
+      )}
     </div>
   );
 }

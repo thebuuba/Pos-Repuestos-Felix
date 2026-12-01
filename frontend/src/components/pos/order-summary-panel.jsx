@@ -165,8 +165,8 @@ function OrderSummaryPanel({
                     title="Descuento en porcentaje (%)"
                     onClick={(e) => {
                       e.stopPropagation();
-                      onDiscountModeChange(discountMode === "percent" ? "amount" : "percent");
-                      onDiscountValueChange?.("");
+                      if (discountMode !== "percent") onDiscountModeChange("percent");
+                      window.requestAnimationFrame(() => focusFirstSelector("[data-sale-discount]"));
                     }}
                     className={cn(
                       "h-7 rounded-md px-1.5 text-[11px] font-semibold transition-colors",
@@ -184,8 +184,8 @@ function OrderSummaryPanel({
                     title="Rebaja fija en pesos (RD$)"
                     onClick={(e) => {
                       e.stopPropagation();
-                      onDiscountModeChange(discountMode === "amount" ? "percent" : "amount");
-                      onDiscountValueChange?.("");
+                      if (discountMode !== "amount") onDiscountModeChange("amount");
+                      window.requestAnimationFrame(() => focusFirstSelector("[data-sale-discount]"));
                     }}
                     className={cn(
                       "h-7 rounded-md px-1.5 text-[11px] font-semibold transition-colors",
@@ -203,12 +203,8 @@ function OrderSummaryPanel({
                     title="Escribe el total acordado (ej. 3000) y el descuento se calcula solo"
                     onClick={(e) => {
                       e.stopPropagation();
-                      const nextMode = discountMode === "target" ? "percent" : "target";
-                      onDiscountModeChange(nextMode);
-                      onDiscountValueChange?.("");
-                      if (nextMode === "target") {
-                        window.requestAnimationFrame(() => focusFirstSelector("[data-sale-discount]", { select: true }));
-                      }
+                      if (discountMode !== "target") onDiscountModeChange("target");
+                      window.requestAnimationFrame(() => focusFirstSelector("[data-sale-discount]", { select: true }));
                     }}
                     className={cn(
                       "h-7 rounded-md px-1.5 text-[11px] font-semibold whitespace-nowrap transition-colors",

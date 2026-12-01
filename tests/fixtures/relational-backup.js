@@ -11,11 +11,17 @@ function centAmount(value) {
 }
 
 export function historicalBackup(backup, version) {
-  assert.equal(backup.version, 14);
-  assert.ok([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].includes(version));
+  assert.equal(backup.version, 15);
+  assert.ok([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14].includes(version));
   const historical = structuredClone(backup);
   historical.version = version;
   const { tables } = historical;
+  if (version < 15) {
+    for (const row of tables.compras) {
+      for (const col of ['subtotal', 'ajuste', 'nota_ajuste']) delete row[col];
+    }
+  }
+  if (version === 14) return historical;
   if (version < 14) {
     delete tables.devoluciones_venta;
     delete tables.devoluciones_venta_items;

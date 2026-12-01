@@ -7,6 +7,7 @@ import {
   computePaperInvoiceComparison,
   evaluatePurchaseDivision,
   evaluatePurchaseQuantity,
+  prorateCostsAcrossLines,
   purchaseCostFromList,
   purchaseDecimal,
   purchaseLineAmounts,
@@ -16,8 +17,9 @@ import {
   purchaseTotals,
   resolvePurchaseMoneyInput,
   resolvePurchaseQuantityInput,
+  signedPurchaseMoney,
 } from "../../data/operational-purchases.js";
-import { costUnits, decimalUnits, quantityUnits } from "../../../../src/pos/operation-fields.js";
+import { costUnits, decimalUnits, money, quantityUnits } from "../../../../src/pos/operation-fields.js";
 import { Field } from "./form-field.jsx";
 import { Select } from "../ui/select.jsx";
 import { SelectTrigger } from "../ui/select.jsx";
@@ -28,7 +30,7 @@ import { SelectItem } from "../ui/select.jsx";
 import { Input } from "../ui/input.jsx";
 import { cn } from "../../lib/utils.js";
 import { Button } from "../ui/button.jsx";
-import { AlertTriangle, Barcode, BookOpen, Check, ChevronDown, Merge, Plus, Scale, Search, Sparkles, X } from "lucide-react";
+import { AlertTriangle, Barcode, BookOpen, Check, ChevronDown, Merge, Pencil, Plus, RotateCcw, Scale, Search, Sparkles, X } from "lucide-react";
 import { CircleCheck } from "lucide-react";
 import { toast as ue } from "sonner";
 import { formatMoney, formatNumber, formatUnitMoney } from "../../lib/format.js";
@@ -45,6 +47,7 @@ import { countMatchingProducts, searchTopProducts } from "../../data/product-sea
 import { CatalogBrowserDialog } from "./catalog-browser-dialog.jsx";
 import { RestockRecommendationsDialog } from "./restock-recommendations-dialog.jsx";
 import { hasOpenModal, isEditableElement, isPlainAlt, isPrimaryMod, isTouchMobile } from "../../data/keyboard-shortcuts.js";
+import { clearPurchaseDraft, hasPurchaseDraftContent, readPurchaseDraft, writePurchaseDraft } from "../../data/purchase-draft.js";
 const PURCHASE_PRICE_COLUMNS = [
   { key: "p2", label: "P/Mayor" },
   { key: "p1", label: "Detalle" },
@@ -98,30 +101,48 @@ function PurchaseEntryForm({
   onRestockOpenChange = null,
   onApplySuggestedMin = null,
   onPrintLineBarcode = null,
+  onEditProduct = null,
   onSubmit,
 }) {
+  const initialDraftRef = useRef(undefined);
+  if (initialDraftRef.current === undefined) {
+    initialDraftRef.current = runtime?.databaseId
+      ? readPurchaseDraft(runtime.databaseId, EMPTY_ENTRY)
+      : null;
+  }
+  const savedDraft = initialDraftRef.current;
+  const savedMatchedSupplier = savedDraft?.supplierId
+    ? suppliers.find((s) => String(s.id) === String(savedDraft.supplierId))
+    : undefined;
   const initialMatchedSupplier = initialSupplierId
     ? suppliers.find((s) => String(s.id) === String(initialSupplierId))
     : undefined;
-  const [supplierId, setSupplierId] = useState(() => (initialMatchedSupplier ? String(initialMatchedSupplier.id) : ""));
-  const [invoice, setInvoice] = useState("");
-  const [invoiceDate, setInvoiceDate] = useState(() => businessTodayIso());
-  const [condition, setCondition] = useState("credito");
-  const [dueDate, setDueDate] = useState(() => defaultDueDate(initialMatchedSupplier?.creditDays ?? 30));
-  const [dueDateManual, setDueDateManual] = useState(false);
-  const appliedInitialSupplierRef = useRef(initialMatchedSupplier ? String(initialSupplierId) : "");
-  const [entry, setEntry] = useState(EMPTY_ENTRY);
+  const effectiveInitialSupplier = savedMatchedSupplier ?? (!savedDraft?.lines?.length ? initialMatchedSupplier : undefined);
+  const [supplierId, setSupplierId] = useState(() => (effectiveInitialSupplier ? String(effectiveInitialSupplier.id) : ""));
+  const [invoice, setInvoice] = useState(() => savedDraft?.invoice ?? "");
+  const [invoiceDate, setInvoiceDate] = useState(() => savedDraft?.invoiceDate ?? businessTodayIso());
+  const [condition, setCondition] = useState(() => savedDraft?.condition ?? "credito");
+  const [dueDate, setDueDate] = useState(() => savedDraft?.dueDate ?? defaultDueDate(effectiveInitialSupplier?.creditDays ?? 30, savedDraft?.invoiceDate ?? businessTodayIso()));
+  const [dueDateManual, setDueDateManual] = useState(() => Boolean(savedDraft?.dueDateManual));
+  const appliedInitialSupplierRef = useRef(effectiveInitialSupplier && initialSupplierId && String(effectiveInitialSupplier.id) === String(initialSupplierId) ? String(initialSupplierId) : "");
+  const [entry, setEntry] = useState(() => savedDraft?.entry ?? EMPTY_ENTRY);
   const entryCodeRef = useRef(entry.code);
   entryCodeRef.current = entry.code;
-  const [lines, setLines] = useState([]);
+  const [lines, setLines] = useState(() => savedDraft?.lines ?? []);
   const [tried, setTried] = useState(false);
   const [listFilter, setListFilter] = useState("");
   const [onlyDuplicates, setOnlyDuplicates] = useState(false);
   const [activeRowKey, setActiveRowKey] = useState(null);
-  const [paperTotal, setPaperTotal] = useState("");
+  const [paperTotal, setPaperTotal] = useState(() => savedDraft?.paperTotal ?? "");
+  const [invoiceAdjustment, setInvoiceAdjustment] = useState(() => savedDraft?.invoiceAdjustment ?? "");
+  const [invoiceAdjustmentNote, setInvoiceAdjustmentNote] = useState(() => savedDraft?.invoiceAdjustmentNote ?? "");
   const [localRestockOpen, setLocalRestockOpen] = useState(false);
   const isRestockDialogOpen = onRestockOpenChange ? restockOpen : localRestockOpen;
   const setRestockDialogOpen = onRestockOpenChange || setLocalRestockOpen;
+  const invoiceInputRef = useRef(null);
+  const invoiceDateRef = useRef(null);
+  const conditionTriggerRef = useRef(null);
+  const dueDateRef = useRef(null);
   const codeRef = useRef(null);
   const qtyRef = useRef(null);
   const listPriceRef = useRef(null);
@@ -136,6 +157,7 @@ function PurchaseEntryForm({
   const [supplierQuery, setSupplierQuery] = useState("");
   const [supplierHighlight, setSupplierHighlight] = useState(0);
   const [productMenuOpen, setProductMenuOpen] = useState(false);
+  const productBlurTimerRef = useRef(null);
   const [productHighlight, setProductHighlight] = useState(0);
   const [productSelected, setProductSelected] = useState(false);
   const [catalogOpen, setCatalogOpen] = useState(false);
@@ -154,21 +176,23 @@ function PurchaseEntryForm({
   const formula = supplier?.formulaId != null
     ? formulas.find(f => String(f.id) === String(supplier.formulaId))
     : undefined;
-  const { productsByCode, productsByLowerCode, altCodeMap } = useMemo(() => {
+  const { productsByCode, productsByLowerCode, productsById, altCodeMap } = useMemo(() => {
     const byCode = new Map();
     const byLower = new Map();
+    const byId = new Map();
     const byAlt = new Map();
     for (let i = 0; i < products.length; i++) {
       const p = products[i];
       byCode.set(p.code, p);
       byLower.set(p.code.toLowerCase(), p);
+      byId.set(p.id, p);
       if (p.altCodes?.length) {
         for (let j = 0; j < p.altCodes.length; j++) {
           byAlt.set(p.altCodes[j].toLowerCase(), p);
         }
       }
     }
-    return { productsByCode: byCode, productsByLowerCode: byLower, altCodeMap: byAlt };
+    return { productsByCode: byCode, productsByLowerCode: byLower, productsById: byId, altCodeMap: byAlt };
   }, [products]);
   const findProduct = (code) => runtime ? productsByCode.get(code) : productsByLowerCode.get(code.trim().toLowerCase());
   const altCodeOwner = useMemo(() => {
@@ -190,6 +214,7 @@ function PurchaseEntryForm({
   }, [suppliers, supplierQuery]);
   useEffect(() => {
     if (!initialSupplierId || appliedInitialSupplierRef.current === String(initialSupplierId)) return;
+    if (supplierId || linesRef.current.length > 0) return;
     const found = suppliers.find((s) => String(s.id) === String(initialSupplierId));
     if (!found) return;
     appliedInitialSupplierRef.current = String(initialSupplierId);
@@ -202,7 +227,67 @@ function PurchaseEntryForm({
         if (inv && !inv.value.trim()) inv.focus();
       });
     }
-  }, [initialSupplierId, suppliers, invoiceDate, runtime]);
+  }, [initialSupplierId, suppliers, invoiceDate, runtime, supplierId]);
+  const currentDraft = useMemo(() => ({
+    supplierId,
+    invoice,
+    invoiceDate,
+    condition,
+    dueDate,
+    dueDateManual,
+    entry,
+    lines,
+    paperTotal,
+    invoiceAdjustment,
+    invoiceAdjustmentNote,
+  }), [supplierId, invoice, invoiceDate, condition, dueDate, dueDateManual, entry, lines, paperTotal, invoiceAdjustment, invoiceAdjustmentNote]);
+  const hasDraft = useMemo(() => hasPurchaseDraftContent(currentDraft), [currentDraft]);
+  useEffect(() => {
+    if (!runtime?.databaseId || databaseChanged) return;
+    writePurchaseDraft(runtime.databaseId, currentDraft);
+  }, [runtime?.databaseId, databaseChanged, currentDraft]);
+  const editableEntryProduct = match ?? altCodeOwner ?? null;
+  const handleEditProduct = (product) => {
+    if (!onEditProduct || !product || locked) return;
+    onEditProduct(product, (updated) => {
+      if (!updated) return;
+      const nextCatalog = catalogFields(updated);
+      setEntry((prev) => {
+        const matchesEntry =
+          prev.productId === updated.id ||
+          prev.code === product.code ||
+          (product.altCodes || []).some((ac) => ac.toLowerCase() === prev.code.trim().toLowerCase());
+        if (!matchesEntry) return prev;
+        return {
+          ...prev,
+          ...nextCatalog,
+          code: updated.code,
+          reference: updated.reference ?? "",
+          name: updated.name,
+          category: updated.category,
+          ...(prev.costManual ? {} : {
+            listPrice: purchaseListFromCost(updated.costExact ?? String(updated.cost), formula),
+            listPriceAuto: true,
+            cost: cleanPurchaseDecimal(updated.costExact ?? String(updated.cost)),
+          }),
+        };
+      });
+      setLines((prev) =>
+        prev.map((l) => {
+          if (l.productId !== updated.id && l.code !== product.code) return l;
+          return {
+            ...l,
+            ...nextCatalog,
+            code: updated.code,
+            reference: updated.reference ?? "",
+            name: updated.name,
+            category: updated.category,
+          };
+        }),
+      );
+      setError(null);
+    });
+  };
 
   useEffect(() => {
     if (!supplierOpen) return;
@@ -251,10 +336,26 @@ function PurchaseEntryForm({
     setSupplierQuery("");
     setSupplierHighlight(0);
     if (runtime && !isTouchMobile()) {
-      const inv = document.getElementById("purchase-invoice");
-      if (inv && !invoice.trim()) inv.focus();
-      else codeRef.current?.focus();
+      invoiceInputRef.current?.focus();
+      invoiceInputRef.current?.select();
+      window.requestAnimationFrame(() => {
+        const active = document.activeElement;
+        if (!active || active === document.body || supplierBoxRef.current?.contains(active)) {
+          invoiceInputRef.current?.focus();
+          invoiceInputRef.current?.select();
+        }
+      });
     }
+  };
+  const focusAfterCondition = (nextCondition = condition) => {
+    if (!runtime || isTouchMobile()) return;
+    window.requestAnimationFrame(() => {
+      if (nextCondition === "credito" && dueDateRef.current) {
+        dueDateRef.current.focus();
+      } else {
+        codeRef.current?.focus();
+      }
+    });
   };
   const onInvoiceDateChange = (nextDate) => {
     setInvoiceDate(nextDate);
@@ -434,12 +535,12 @@ function PurchaseEntryForm({
       ? "Indica un costo unitario mayor que cero." : entryResult.error;
   const entrySuggested = !entryError ? entryResult.suggested : null;
   const canAddLine = !locked && !entryChanged && !altCodeOwner && !entryError && entryResult.units && entry.code.trim() && entry.name.trim() && lines.length < 1000;
-  const { pricedLines, total, units, error: totalError } = useMemo(() => {
+  const { pricedLines, linesSubtotal, total, adjustmentCents, adjustmentError, units, error: totalError } = useMemo(() => {
     const projectedStock = new Map();
     const evaluated = lines.map(line => {
       const result = evaluate(line, line.catalogPrices);
-      const existing = productsByCode.get(line.code);
-      result.changed = runtime && catalogChanged(line, existing);
+      const existing = productsByCode.get(line.code) ?? (line.productId != null ? productsById.get(line.productId) : undefined);
+      result.changed = runtime && (catalogChanged(line, existing) || (existing && existing.code !== line.code));
       const stockBefore = projectedStock.get(line.code) ?? quantityUnits(existing?.stock ?? 0, "las existencias");
       if (result.units === undefined) return { ...line, ...result, existing, stockBefore };
       const stockAfter = stockBefore + result.units;
@@ -451,8 +552,54 @@ function PurchaseEntryForm({
       }
       return { ...line, ...result, existing, stockBefore, stockAfter };
     });
-    return { pricedLines: evaluated, ...purchaseTotals(evaluated) };
-  }, [lines, formula, rounding, productsByCode, runtime]);
+    const base = purchaseTotals(evaluated);
+    let adjCents = 0n;
+    let adjErr = null;
+    const rawAdj = String(invoiceAdjustment ?? "").trim();
+    if (rawAdj && rawAdj !== "-" && rawAdj !== "+") {
+      const parsedAdj = signedPurchaseMoney(rawAdj);
+      if (parsedAdj === null) adjErr = "El ajuste debe ser un monto válido con hasta 2 decimales (ej. -500 o 250).";
+      else adjCents = parsedAdj;
+    }
+    let netTotal = base.total;
+    if (!adjErr && base.total !== null && adjCents !== 0n) {
+      const sumCents = pricedLinesCents(evaluated) + adjCents;
+      if (sumCents < 0n) {
+        adjErr = "El ajuste no puede dejar el total de la compra por debajo de RD$ 0.00.";
+        netTotal = null;
+      } else {
+        try {
+          netTotal = money(sumCents);
+        } catch (cause) {
+          adjErr = cause.message;
+          netTotal = null;
+        }
+      }
+    }
+    return {
+      pricedLines: evaluated,
+      linesSubtotal: base.total,
+      total: netTotal,
+      adjustmentCents: adjCents,
+      adjustmentError: adjErr,
+      units: base.units,
+      error: base.error || adjErr,
+    };
+  }, [lines, formula, rounding, productsByCode, productsById, runtime, invoiceAdjustment]);
+  function pricedLinesCents(evaluated) {
+    let sum = 0n;
+    for (let i = 0; i < evaluated.length; i++) {
+      if (evaluated[i].cents !== undefined) sum += evaluated[i].cents;
+    }
+    return sum;
+  }
+  useEffect(() => {
+    if (lines.length === 0 && (invoiceAdjustment || invoiceAdjustmentNote || paperTotal)) {
+      setInvoiceAdjustment("");
+      setInvoiceAdjustmentNote("");
+      setPaperTotal("");
+    }
+  }, [lines.length]);
   const duplicateInfo = useMemo(() => analyzePurchaseDuplicates(lines), [lines]);
   const entryDuplicateMatch = useMemo(() => {
     const cleanCode = entry.code.trim().toLowerCase();
@@ -529,6 +676,49 @@ function PurchaseEntryForm({
       description: `${group.name} · ${formatNumber(group.totalQuantity)} uds. en 1 línea`,
     });
   };
+  const applyPaperInvoiceAdjustment = () => {
+    if (!paperComparison?.active || paperComparison.invalid || paperComparison.status === "exact" || locked) return;
+    if (adjustmentError) return;
+    const nextAdjCents = adjustmentCents + paperComparison.diffCents;
+    if (nextAdjCents === 0n) {
+      setInvoiceAdjustment("");
+      setInvoiceAdjustmentNote("");
+      ue.success("Ajuste retirado; factura cuadrada");
+      return;
+    }
+    const nextAdjStr = decimalUnits(nextAdjCents, 2);
+    setInvoiceAdjustment(nextAdjStr);
+    if (!invoiceAdjustmentNote && paperComparison.diffCents < 0n) {
+      setInvoiceAdjustmentNote("Descuento en factura");
+    }
+    ue.success("Diferencia ajustada en el total de la factura", {
+      description: `Ajuste aplicado: ${nextAdjCents > 0n ? "+" : "−"} ${formatMoney(decimalUnits(nextAdjCents < 0n ? -nextAdjCents : nextAdjCents, 2))} → Total ${formatMoney(paperComparison.paperMoney)}`,
+    });
+  };
+  const applyProratedCostAdjustment = () => {
+    if (!paperComparison?.active || paperComparison.invalid || paperComparison.status === "exact" || locked) return;
+    const result = prorateCostsAcrossLines(pricedLines, paperComparison.paperCents);
+    if (!result) {
+      ue.error("No se pudo repartir en costos mientras haya líneas con error o pendientes de actualizar.");
+      return;
+    }
+    setLines((prev) =>
+      prev.map((l) => {
+        const nextCost = result.updates.get(l.key);
+        if (!nextCost) return l;
+        return { ...l, cost: nextCost, costManual: true, listPriceAuto: false };
+      }),
+    );
+    if (result.residualCents !== 0n) {
+      setInvoiceAdjustment(decimalUnits(result.residualCents, 2));
+    } else {
+      setInvoiceAdjustment("");
+      setInvoiceAdjustmentNote("");
+    }
+    ue.success("Diferencia repartida en los costos", {
+      description: `Se ajustaron ${result.count} ${result.count === 1 ? "artículo" : "artículos"} para cuadrar en ${formatMoney(paperComparison.paperMoney)}`,
+    });
+  };
   const applyPaperAdjustment = () => {
     const adj = paperComparison?.adjustment;
     if (!adj || locked) return;
@@ -538,7 +728,7 @@ function PurchaseEntryForm({
       listPriceAuto: false,
     });
     setActiveRowKey(adj.lineKey);
-    ue.success("Diferencia ajustada al centavo", {
+    ue.success("Diferencia ajustada al centavo en 1 línea", {
       description: `${adj.lineName}: costo ${formatUnitMoney(adj.oldCost)} → ${formatUnitMoney(adj.newCostExact)}`,
     });
   };
@@ -685,6 +875,10 @@ function PurchaseEntryForm({
     const input = retryInput ?? {
       databaseId, supplierId: supplier.id, supplierInvoice: invoice.trim(), date: invoiceDate, formulaId: formula?.id, condition,
       dueDate: condition === "credito" ? dueDate || null : null,
+      ...(adjustmentCents !== 0n ? {
+        adjustment: decimalUnits(adjustmentCents, 2),
+        adjustmentNote: invoiceAdjustmentNote.trim(),
+      } : {}),
       lines: pricedLines.map(l => {
         const cleanQty = resolvePurchaseQuantityInput(l.quantity);
         const cleanCost = resolvePurchaseMoneyInput(l.cost);
@@ -709,6 +903,8 @@ function PurchaseEntryForm({
       setOnlyDuplicates(false);
       setActiveRowKey(null);
       setPaperTotal("");
+      setInvoiceAdjustment("");
+      setInvoiceAdjustmentNote("");
       setInvoice("");
       setInvoiceDate(today);
       setCondition("credito");
@@ -716,6 +912,7 @@ function PurchaseEntryForm({
       setDueDateManual(false);
       setTried(false);
       setRetryInput(null);
+      clearPurchaseDraft(runtime?.databaseId);
     } catch (cause) {
       setError(cause.message || "No se pudo confirmar la compra.");
       if (cause.uncertain) setRetryInput(input);
@@ -789,7 +986,11 @@ function PurchaseEntryForm({
   }, [runtime]);
   const restart = () => {
     const today = businessTodayIso();
-    setDatabaseId(runtime.databaseId);
+    clearPurchaseDraft(databaseId);
+    if (runtime?.databaseId) {
+      clearPurchaseDraft(runtime.databaseId);
+      setDatabaseId(runtime.databaseId);
+    }
     setSupplierId("");
     setInvoice("");
     setInvoiceDate(today);
@@ -802,6 +1003,8 @@ function PurchaseEntryForm({
     setOnlyDuplicates(false);
     setActiveRowKey(null);
     setPaperTotal("");
+    setInvoiceAdjustment("");
+    setInvoiceAdjustmentNote("");
     setError(null);
     setRetryInput(null);
     setTried(false);
@@ -926,6 +1129,7 @@ function PurchaseEntryForm({
             error={tried && runtime && !invoice.trim() ? "Escribe el número" : undefined}
           >
             <Input
+              ref={invoiceInputRef}
               id="purchase-invoice" maxLength={2000}
               aria-label="No. factura del suplidor"
               value={invoice}
@@ -933,7 +1137,7 @@ function PurchaseEntryForm({
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
                   e.preventDefault();
-                  codeRef.current?.focus();
+                  invoiceDateRef.current?.focus();
                 }
               }}
               placeholder="Ej. FAC-4589"
@@ -947,17 +1151,41 @@ function PurchaseEntryForm({
             error={tried && invalidInvoiceDate ? "Indica la fecha" : undefined}
           >
             <Input
+              ref={invoiceDateRef}
               id="purchase-date"
               type="date"
               aria-label="Fecha de factura"
               value={invoiceDate}
               onChange={(e) => onInvoiceDateChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  conditionTriggerRef.current?.focus();
+                }
+              }}
               className={inputClass}
             />
           </Field>
           <Field label="Condición" className="purchase-field-compact">
-            <Select disabled={locked} value={condition} onValueChange={(v) => setCondition(v)}>
-              <SelectTrigger aria-label="Condición" className={inputClass}>
+            <Select
+              disabled={locked}
+              value={condition}
+              onValueChange={(v) => {
+                setCondition(v);
+                focusAfterCondition(v);
+              }}
+            >
+              <SelectTrigger
+                ref={conditionTriggerRef}
+                aria-label="Condición"
+                className={inputClass}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
+                    e.preventDefault();
+                    focusAfterCondition(condition);
+                  }
+                }}
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -974,6 +1202,7 @@ function PurchaseEntryForm({
               error={invalidDueDate ? "No puede ser anterior a la factura" : undefined}
             >
               <Input
+                ref={dueDateRef}
                 id="purchase-due-date"
                 type="date"
                 min={invoiceDate || undefined}
@@ -981,6 +1210,12 @@ function PurchaseEntryForm({
                 onChange={(e) => {
                   setDueDate(e.target.value);
                   setDueDateManual(true);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    codeRef.current?.focus();
+                  }
                 }}
                 className={inputClass}
               />
@@ -997,8 +1232,22 @@ function PurchaseEntryForm({
                   data-shortcut-search="true"
                   autoComplete="off"
                   value={entry.code}
-                  onFocus={() => { setProductMenuOpen(true); setProductHighlight(0); setProductSelected(false); }}
-                  onBlur={() => setTimeout(() => setProductMenuOpen(false), 150)}
+                  onFocus={() => {
+                    if (productBlurTimerRef.current) {
+                      window.clearTimeout(productBlurTimerRef.current);
+                      productBlurTimerRef.current = null;
+                    }
+                    setProductMenuOpen(true);
+                    setProductHighlight(0);
+                    setProductSelected(false);
+                  }}
+                  onBlur={() => {
+                    if (productBlurTimerRef.current) window.clearTimeout(productBlurTimerRef.current);
+                    productBlurTimerRef.current = window.setTimeout(() => {
+                      productBlurTimerRef.current = null;
+                      setProductMenuOpen(false);
+                    }, 150);
+                  }}
                   onChange={(e) => {
                     onCodeChange(e.target.value);
                     setProductMenuOpen(true);
@@ -1273,6 +1522,19 @@ function PurchaseEntryForm({
               <Plus />
               {"Agregar"}
             </Button>
+            {onEditProduct && editableEntryProduct && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={locked}
+                onClick={() => handleEditProduct(editableEntryProduct)}
+                className="purchase-entry-edit h-10 rounded-xl bg-card"
+                title={`Editar producto ${editableEntryProduct.code} (código, referencia, precios…)`}
+              >
+                <Pencil className="h-4 w-4 text-primary" />
+                <span>{"Editar producto"}</span>
+              </Button>
+            )}
           </div>
           {(entryListEval.isExpression && !entryListEval.error) || (entryCostEval.isExpression && !entryCostEval.error) || (entryQtyEval.isExpression && !entryQtyEval.error) ? (
             <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -1626,7 +1888,7 @@ function PurchaseEntryForm({
                             </p>
                             <p className="text-muted-foreground">Al aceptar se reemplazan la descripción, el costo y los precios de esta línea.</p>
                             <Button variant="outline" size="sm" onClick={() => {
-                              updateLine(l.key, { ...catalogFields(existing), reference: existing.reference ?? "", name: existing.name, category: existing.category,
+                              updateLine(l.key, { ...catalogFields(existing), code: existing.code, reference: existing.reference ?? "", name: existing.name, category: existing.category,
                                 listPrice: purchaseListFromCost(existing.costExact ?? String(existing.cost), formula), listPriceAuto: true,
                                 cost: cleanPurchaseDecimal(existing.costExact ?? String(existing.cost)), costManual: false, overrides: {} });
                               setError(null);
@@ -1813,6 +2075,20 @@ function PurchaseEntryForm({
                       </td>
                       <td className="px-1.5 py-2.5">
                         <div className="inline-flex items-center gap-0.5">
+                          {onEditProduct && existing && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              disabled={locked}
+                              className="h-8 w-8 text-muted-foreground hover:bg-accent hover:text-foreground"
+                              onClick={() => handleEditProduct(existing)}
+                              aria-label={`Editar producto ${existing.code}`}
+                              title="Editar producto (código, referencia, precios…)"
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </Button>
+                          )}
                           {onPrintLineBarcode && l.code?.trim() && (
                             <Button
                               type="button"
@@ -1852,13 +2128,26 @@ function PurchaseEntryForm({
       </fieldset>
       <div className="purchase-summary-card rounded-2xl border border-border bg-card p-5">
         <div className="space-y-3">
-          <div>
-            <p className="text-xs text-muted-foreground">
-              {"Resumen de la compra"}
-            </p>
-            <p className="mt-0.5 truncate font-semibold">
-              {supplier?.name ?? "Sin suplidor"}
-            </p>
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-xs text-muted-foreground">
+                {"Resumen de la compra"}
+              </p>
+              <p className="mt-0.5 truncate font-semibold">
+                {supplier?.name ?? "Sin suplidor"}
+              </p>
+            </div>
+            {hasDraft && !locked && (
+              <button
+                type="button"
+                onClick={restart}
+                title="Descartar el borrador actual y empezar una compra nueva"
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-border bg-card px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>{"Limpiar"}</span>
+              </button>
+            )}
           </div>
           <div className="space-y-2 text-sm">
             <div className="flex justify-between">
@@ -1917,6 +2206,47 @@ function PurchaseEntryForm({
           </p>
         </div>
         <div className="space-y-3">
+          {adjustmentCents !== 0n && linesSubtotal !== null && (
+            <div className="space-y-1.5 rounded-xl border border-border bg-muted/40 px-3.5 py-2.5 text-xs tabular-nums">
+              <div className="flex justify-between text-muted-foreground">
+                <span>{"Subtotal artículos"}</span>
+                <span>{formatMoney(linesSubtotal)}</span>
+              </div>
+              <div className="flex items-center justify-between gap-2 font-medium text-primary">
+                <span className="truncate">
+                  {invoiceAdjustmentNote.trim() ? `Ajuste (${invoiceAdjustmentNote.trim()})` : "Ajuste en factura"}
+                </span>
+                <div className="flex shrink-0 items-center gap-2">
+                  <span>
+                    {adjustmentCents < 0n
+                      ? `− ${formatMoney(decimalUnits(-adjustmentCents, 2))}`
+                      : `+ ${formatMoney(decimalUnits(adjustmentCents, 2))}`}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={locked}
+                    onClick={() => {
+                      setInvoiceAdjustment("");
+                      setInvoiceAdjustmentNote("");
+                    }}
+                    className="text-[11px] underline opacity-80 hover:opacity-100"
+                  >
+                    {"Quitar"}
+                  </button>
+                </div>
+              </div>
+              <Input
+                type="text"
+                maxLength={200}
+                disabled={locked}
+                aria-label="Motivo del ajuste o descuento"
+                value={invoiceAdjustmentNote}
+                onChange={(e) => setInvoiceAdjustmentNote(e.target.value)}
+                placeholder="Motivo opcional (ej. Black Friday, flete)"
+                className="mt-1 h-7 rounded-lg bg-card px-2.5 text-[11px]"
+              />
+            </div>
+          )}
           <div className="rounded-xl bg-accent px-4 py-3.5">
             <p className="text-xs font-medium uppercase tracking-wider text-accent-foreground/80">
               {"Total compra"}
@@ -1980,27 +2310,38 @@ function PurchaseEntryForm({
                         ? `Faltan ${formatMoney(paperComparison.absDiffMoney)} respecto al papel`
                         : `Sobran ${formatMoney(paperComparison.absDiffMoney)} respecto al papel`}
                     </p>
-                    {paperComparison.status === "small-diff" && paperComparison.adjustment ? (
-                      <Button
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={locked || Boolean(adjustmentError)}
+                      onClick={applyPaperInvoiceAdjustment}
+                      title="Cuadra el total de esta factura con el papel sin alterar los costos del catálogo"
+                      className="h-8 w-full rounded-lg bg-card text-xs font-semibold"
+                    >
+                      <Scale className="h-3.5 w-3.5" />
+                      <span>{`Ajustar diferencia (${paperComparison.signedDiffMoney})`}</span>
+                    </Button>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <button
                         type="button"
-                        variant="outline"
-                        size="sm"
                         disabled={locked}
-                        onClick={applyPaperAdjustment}
-                        className="h-8 w-full rounded-lg bg-card text-xs font-semibold"
+                        onClick={applyProratedCostAdjustment}
+                        className="font-medium text-muted-foreground underline hover:text-foreground disabled:opacity-50"
                       >
-                        <Scale className="h-3.5 w-3.5" />
-                        <span>{`Ajustar diferencia (${paperComparison.signedDiffMoney})`}</span>
-                      </Button>
-                    ) : paperComparison.status === "small-diff" ? (
-                      <p className="text-[11px] text-muted-foreground">
-                        {"Ajusta manualmente el costo de una línea para cuadrar esta diferencia."}
-                      </p>
-                    ) : (
-                      <p className="text-[11px] text-muted-foreground">
-                        {"Diferencia alta: revisa cantidades, costos o artículos duplicados antes de subir."}
-                      </p>
-                    )}
+                        {"Repartir diferencia en los costos"}
+                      </button>
+                      {paperComparison.status === "small-diff" && paperComparison.adjustment && (
+                        <button
+                          type="button"
+                          disabled={locked}
+                          onClick={applyPaperAdjustment}
+                          className="font-medium text-muted-foreground underline hover:text-foreground disabled:opacity-50"
+                        >
+                          {"En 1 línea"}
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )
               )}

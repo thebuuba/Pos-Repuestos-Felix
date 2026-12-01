@@ -1,4 +1,4 @@
-import { cents, costUnits, fail, integer, productCode, quantityUnits, text } from './operation-fields.js';
+import { cents, costUnits, fail, integer, productCode, quantityUnits, signedCents, text } from './operation-fields.js';
 import { formulaValues, settingValue } from './contact-operations.js';
 
 // Fixed column lists are shared by export/import; no names come from uploaded SQL.
@@ -84,8 +84,7 @@ const v13 = {
     'id', 'espera_id', 'producto_id', 'nivel_precio', 'cantidad',
   ],
 };
-// Parent rows precede children; reverse order is safe for transactional restore.
-export const tables = {
+const v14 = {
   ...v13,
   devoluciones_venta: [
     'id', 'venta_id', 'caja_id', 'movimiento_caja_id', 'metodo_reembolso',
@@ -96,9 +95,14 @@ export const tables = {
     'nombre', 'cantidad', 'precio', 'total',
   ],
 };
-export const CURRENT_BACKUP_VERSION = 14;
+// Parent rows precede children; reverse order is safe for transactional restore.
+export const tables = {
+  ...v14,
+  compras: [...v14.compras, 'subtotal', 'ajuste', 'nota_ajuste'],
+};
+export const CURRENT_BACKUP_VERSION = 15;
 export const LEGACY_SYNC_BACKUP_VERSION = 9;
-const versionLayouts = { 2: v2, 3: v3, 4: v4, 5: v5, 6: v6, 7: v7, 8: v8, 9: v9, 10: v10, 11: v11, 12: v12, 13: v13, 14: tables };
+const versionLayouts = { 2: v2, 3: v3, 4: v4, 5: v5, 6: v6, 7: v7, 8: v8, 9: v9, 10: v10, 11: v11, 12: v12, 13: v13, 14: v14, 15: tables };
 export function layoutForVersion(version) {
   return versionLayouts[version] ?? null;
 }
@@ -114,8 +118,8 @@ function validIsoDate(value, label = 'Fecha documental inválida.') {
 }
 const preferenceFields = { redondeo: 'redondeo', nivel_precio_predeterminado: 'nivelPrecioPredeterminado',
   formato_impresion: 'formatoImpresion', permitir_stock_negativo: 'permitirStockNegativo' };
-const moneyColumns = new Set(['costo', 'costo_unitario', 'precio', 'precio1', 'precio2', 'precio3', 'base', 'itbis', 'total','fondo','esperado','contado','ventas','monto','descuento']);
-const optionalTextColumns = new Set(['rnc', 'tel', 'cliente_rnc', 'motivo', 'correo', 'direccion', 'contacto', 'pie_ticket', 'marca', 'categoria', 'ubicacion', 'referencia', 'nota', 'mecanico', 'vehiculo', 'retirado_por', 'hora_limite', 'creado_por', 'completado_por', 'descuento_valor']);
+const moneyColumns = new Set(['costo', 'costo_unitario', 'precio', 'precio1', 'precio2', 'precio3', 'base', 'itbis', 'subtotal', 'total','fondo','esperado','contado','ventas','monto','descuento']);
+const optionalTextColumns = new Set(['rnc', 'tel', 'cliente_rnc', 'motivo', 'nota_ajuste', 'correo', 'direccion', 'contacto', 'pie_ticket', 'marca', 'categoria', 'ubicacion', 'referencia', 'nota', 'mecanico', 'vehiculo', 'retirado_por', 'hora_limite', 'creado_por', 'completado_por', 'descuento_valor']);
 function validateBackupRow(table, row, columns, version) {
   if (!exactKeys(row, columns)) fail(`Fila inválida en ${table}.`);
   if (table === 'formulas_precios') formulaValues(row.factor_costo, row.recargo1, row.recargo2, row.recargo3);
@@ -147,6 +151,7 @@ function validateBackupRow(table, row, columns, version) {
       if (pct > 10000n) fail('Porcentaje de descuento inválido.');
     } else if (key === 'codigo' && version >= 5) productCode(value);
     else if (version >= 5 && ['costo','costo_unitario','precio','precio1','precio2','precio3'].includes(key)) costUnits(value, key);
+    else if (key === 'ajuste') signedCents(value, key);
     else if (moneyColumns.has(key)) cents(value, key);
     else if (key === 'saldo_apertura') {
       if (!['string', 'number'].includes(typeof value)) fail('Saldo de apertura inválido.');

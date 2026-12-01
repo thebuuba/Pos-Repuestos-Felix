@@ -1681,6 +1681,9 @@ label {
   align-items: end;
   gap: 12px;
 }
+.purchase-entry-edit {
+  margin-left: auto;
+}
 .purchase-entry-qty {
   flex: 0 1 92px;
   width: 92px;
@@ -1870,7 +1873,8 @@ label {
     width: auto;
     min-width: 0;
   }
-  .purchase-entry-add {
+  .purchase-entry-add,
+  .purchase-entry-edit {
     grid-column: 1 / -1;
     width: 100%;
   }

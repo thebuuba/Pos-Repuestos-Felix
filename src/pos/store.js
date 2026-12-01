@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { saleDocumentTotals, saleLineAmounts } from '../domain/sale-pricing.js';
 import { validateState } from './legacy-state.js';
-import { OperationError, fail, text, productCode, id, money, cents, quantityUnits, costUnits, decimalUnits } from './operation-fields.js';
+import { OperationError, fail, text, productCode, id, money, cents, signedCents, quantityUnits, costUnits, decimalUnits } from './operation-fields.js';
 import { contactOperation, settingsOperation } from './contact-operations.js';
 import { backupLayout, exportBackup, rows, tables } from './relational-backup.js';
 import { cashOperation, cashPresentation, lockCash, validateCashRestore } from './cash-operations.js';
@@ -84,17 +84,28 @@ function presentSale(v, items) {
   };
 }
 function presentPurchase(c, items) {
+  const total = Number(c.total);
+  const subtotal = c.subtotal !== undefined && c.subtotal !== null ? Number(c.subtotal) : total;
+  const ajuste = c.ajuste !== undefined && c.ajuste !== null ? Number(c.ajuste) : 0;
   return {
     id: number(c.id), version: number(c.version), suplidorId: number(c.suplidor_id),
     suplidor: c.suplidor_nombre, numero: c.numero, fecha: displayDate(c.fecha), fechaISO: date(c.fecha),
     condicion: c.condicion, vencimiento: c.vencimiento ? date(c.vencimiento) : null,
-    total: Number(c.total), pagado: Number(c.pagado ?? 0),
+    subtotal, ajuste, notaAjuste: c.nota_ajuste ?? '',
+    total, pagado: Number(c.pagado ?? 0),
     estado: c.estado ?? 'activa',
     anuladaEn: c.anulada_en ? iso(c.anulada_en) : null,
     anuladaPor: c.anulada_por ?? null,
     motivoAnulacion: c.motivo_anulacion ?? null,
     items,
   };
+}
+
+async function hasPurchaseAdjustmentColumns(client) {
+  const res = await client.query(
+    "SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='compras' AND column_name='ajuste' LIMIT 1",
+  );
+  return res.rowCount > 0;
 }
 function presentAbono(a) {
   return {
@@ -154,6 +165,10 @@ export async function snapshot(client, databaseLabel, { compact = false } = {}) 
         'preciosExactos', json_build_object('p1', p.precio1::text, 'p2', p.precio2::text, 'p3', p.precio3::text),
         'precio1', p.precio1::double precision, 'precio2', p.precio2::double precision, 'precio3', p.precio3::double precision
       )`;
+  const withAdj = await hasPurchaseAdjustmentColumns(client);
+  const purchaseSelect = withAdj
+    ? `'subtotal', c.subtotal::text, 'ajuste', c.ajuste::text, 'nota_ajuste', c.nota_ajuste,`
+    : `'subtotal', c.total::text, 'ajuste', '0.00', 'nota_ajuste', '',`;
   const row = (await client.query(`
     WITH alt_codes AS (
       SELECT producto_id, json_agg(codigo ORDER BY id) AS codigos
@@ -299,6 +314,7 @@ export async function snapshot(client, databaseLabel, { compact = false } = {}) 
       'compras', COALESCE((SELECT json_agg(json_build_object(
         'id', c.id, 'version', c.version, 'suplidor_id', c.suplidor_id, 'suplidor_nombre', c.suplidor_nombre,
         'numero', c.numero, 'fecha', c.fecha::text, 'condicion', c.condicion, 'vencimiento', c.vencimiento::text,
+        ${purchaseSelect}
         'total', c.total::text, 'pagado', COALESCE(pp.pagado, 0)::double precision,
         'estado', c.estado, 'anulada_en', c.anulada_en, 'anulada_por', c.anulada_por, 'motivo_anulacion', c.motivo_anulacion,
         'items', COALESCE(pl.items, '[]'::json)
@@ -374,6 +390,10 @@ export async function snapshot(client, databaseLabel, { compact = false } = {}) 
 }
 
 async function fetchCashSlice(client) {
+  const withAdj = await hasPurchaseAdjustmentColumns(client);
+  const purchaseSelect = withAdj
+    ? `'subtotal', c.subtotal::text, 'ajuste', c.ajuste::text, 'nota_ajuste', c.nota_ajuste,`
+    : `'subtotal', c.total::text, 'ajuste', '0.00', 'nota_ajuste', '',`;
   const row = (await client.query(`
     WITH active_turn AS (SELECT id FROM public.turnos_caja WHERE cerrado_en IS NULL LIMIT 1)
     SELECT json_build_object(
@@ -489,10 +509,15 @@ async function fetchSalesSlice(client, ids) {
 
 async function fetchPurchasesSlice(client, ids) {
   if (!ids.length) return [];
+  const withAdj = await hasPurchaseAdjustmentColumns(client);
+  const purchaseSelect = withAdj
+    ? `'subtotal', c.subtotal::text, 'ajuste', c.ajuste::text, 'nota_ajuste', c.nota_ajuste,`
+    : `'subtotal', c.total::text, 'ajuste', '0.00', 'nota_ajuste', '',`;
   const list = (await client.query(`
     SELECT COALESCE(json_agg(json_build_object(
       'id', c.id, 'version', c.version, 'suplidor_id', c.suplidor_id, 'suplidor_nombre', c.suplidor_nombre,
       'numero', c.numero, 'fecha', c.fecha::text, 'condicion', c.condicion, 'vencimiento', c.vencimiento::text,
+      ${purchaseSelect}
       'total', c.total::text,
       'pagado', COALESCE((SELECT sum(a.monto) FROM public.abonos_cuentas a WHERE a.compra_id=c.id), 0)::double precision,
       'estado', c.estado, 'anulada_en', c.anulada_en, 'anulada_por', c.anulada_por, 'motivo_anulacion', c.motivo_anulacion,
@@ -1054,10 +1079,28 @@ async function purchase(client, body, occurredAt) {
   const purchaseDate = requestedDate ?? (await client.query("SELECT (COALESCE($1::timestamptz,clock_timestamp()) AT TIME ZONE 'America/Santo_Domingo')::date::text AS d", [occurredAt ?? null])).rows[0].d;
   const dueDate = condition === 'Credito' ? (requestedDue ?? addDaysIso(purchaseDate, supplier.dias_credito ?? 30)) : null;
   if (dueDate && dueDate < purchaseDate) fail('La fecha de vencimiento no puede ser anterior a la fecha de compra.');
-  const total = lines.reduce((sum, line) => sum + line.total, 0n);
-  const header = (await client.query(`INSERT INTO compras(suplidor_id,suplidor_nombre,numero,fecha,total,condicion,vencimiento,creado_en)
-    VALUES($1,$2,$3,$4::date,$5,$6,$7,COALESCE($8::timestamptz,clock_timestamp())) RETURNING id`,
-    [supplier.id, supplier.nombre, invoice, purchaseDate, money(total), condition, dueDate, occurredAt ?? null])).rows[0];
+  const subtotal = lines.reduce((sum, line) => sum + line.total, 0n);
+  const adjustment = body.ajuste !== undefined && body.ajuste !== null && body.ajuste !== ''
+    ? signedCents(body.ajuste, 'el ajuste de la factura')
+    : 0n;
+  const adjustmentNote = body.notaAjuste !== undefined && body.notaAjuste !== null
+    ? text(String(body.notaAjuste), 'la nota del ajuste', false)
+    : '';
+  if (adjustmentNote.length > 200) fail('La nota del ajuste no puede superar 200 caracteres.');
+  if (adjustmentNote && adjustment === 0n) fail('Indica un ajuste distinto de cero o limpia la nota.');
+  const total = subtotal + adjustment;
+  if (total < 0n) fail('El ajuste no puede dejar el total de la compra por debajo de RD$ 0.00.');
+  const withAdj = await hasPurchaseAdjustmentColumns(client);
+  if (!withAdj && adjustment !== 0n) {
+    fail('Actualiza el esquema de la base de datos (ajuste_compras) antes de guardar un ajuste en compras.', 409);
+  }
+  const header = withAdj
+    ? (await client.query(`INSERT INTO compras(suplidor_id,suplidor_nombre,numero,fecha,subtotal,ajuste,nota_ajuste,total,condicion,vencimiento,creado_en)
+        VALUES($1,$2,$3,$4::date,$5,$6,$7,$8,$9,$10,COALESCE($11::timestamptz,clock_timestamp())) RETURNING id`,
+        [supplier.id, supplier.nombre, invoice, purchaseDate, money(subtotal), decimalUnits(adjustment, 2), adjustmentNote, money(total), condition, dueDate, occurredAt ?? null])).rows[0]
+    : (await client.query(`INSERT INTO compras(suplidor_id,suplidor_nombre,numero,fecha,total,condicion,vencimiento,creado_en)
+        VALUES($1,$2,$3,$4::date,$5,$6,$7,COALESCE($8::timestamptz,clock_timestamp())) RETURNING id`,
+        [supplier.id, supplier.nombre, invoice, purchaseDate, money(total), condition, dueDate, occurredAt ?? null])).rows[0];
   for (const line of lines) {
     const product = (await client.query(`INSERT INTO productos(codigo,nombre,costo,precio1,precio2,precio3,stock,referencia)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8)
@@ -1087,22 +1130,30 @@ async function restore(client, body, context = {}) {
   for (const table of Object.keys(tables).reverse()) await client.query(`DELETE FROM public.${table}`);
   if (legacy) await client.query('SELECT pos_privado.importar_estado_legacy($1::jsonb)', [legacy]);
   else {
+    const withAdj = await hasPurchaseAdjustmentColumns(client);
     for (const [table, columns] of Object.entries(layout)) {
       const rows = backup.tables[table];
       if (!rows.length) continue;
-      const chunkSize = Math.max(1, Math.floor(2000 / columns.length));
-      const colList = columns.join(',');
+      const injectPurchaseDefaults = table === 'compras' && withAdj && !columns.includes('subtotal');
+      const insertColumns = injectPurchaseDefaults ? [...columns, 'subtotal', 'ajuste', 'nota_ajuste'] : columns;
+      const chunkSize = Math.max(1, Math.floor(2000 / insertColumns.length));
+      const colList = insertColumns.join(',');
       for (let offset = 0; offset < rows.length; offset += chunkSize) {
         const slice = rows.slice(offset, offset + chunkSize);
         const params = [];
         const placeholders = [];
         for (let r = 0; r < slice.length; r++) {
           const row = slice[r];
-          const base = r * columns.length;
+          const base = r * insertColumns.length;
           const tuple = [];
           for (let c = 0; c < columns.length; c++) {
             params.push(row[columns[c]]);
             tuple.push('$' + (base + c + 1));
+          }
+          if (injectPurchaseDefaults) {
+            const pBase = base + columns.length;
+            params.push(row.total, '0.00', '');
+            tuple.push('$' + (pBase + 1), '$' + (pBase + 2), '$' + (pBase + 3));
           }
           placeholders.push('(' + tuple.join(',') + ')');
         }
@@ -1111,12 +1162,15 @@ async function restore(client, body, context = {}) {
     }
     if (backup.version < 5 && (await client.query('SELECT 1 FROM productos GROUP BY lower(codigo) HAVING count(*) > 1 LIMIT 1')).rowCount)
       fail('El respaldo contiene códigos duplicados.', 409);
+    const purchaseIntegritySql = withAdj
+      ? 'UNION ALL SELECT 1 FROM compras c LEFT JOIN compra_detalles d ON d.compra_id=c.id GROUP BY c.id HAVING count(d.id)=0 OR c.subtotal<>sum(d.total) OR c.subtotal+c.ajuste<>c.total OR c.total<0'
+      : 'UNION ALL SELECT 1 FROM compras c LEFT JOIN compra_detalles d ON d.compra_id=c.id GROUP BY c.id HAVING count(d.id)=0 OR c.total<>sum(d.total)';
     const invalid = await client.query(`SELECT 1 FROM ventas v LEFT JOIN venta_detalles d ON d.venta_id=v.id GROUP BY v.id
       HAVING count(d.id)=0
         OR (v.total<>sum(d.total)-v.descuento AND v.total<>CASE WHEN sum(d.total)-v.descuento<=0 THEN 0::numeric ELSE GREATEST(1::numeric, ROUND(sum(d.total)-v.descuento)) END)
         OR v.base+v.itbis<>v.total
         OR (v.descuento=0 AND v.total=sum(d.total) AND (v.base<>sum(d.base) OR v.itbis<>sum(d.itbis)))
-      UNION ALL SELECT 1 FROM compras c LEFT JOIN compra_detalles d ON d.compra_id=c.id GROUP BY c.id HAVING count(d.id)=0 OR c.total<>sum(d.total)
+      ${purchaseIntegritySql}
       UNION ALL SELECT 1 FROM productos p LEFT JOIN LATERAL (SELECT existencia_posterior FROM movimientos_inventario m WHERE m.producto_id=p.id ORDER BY id DESC LIMIT 1) m ON true WHERE p.stock<>COALESCE(m.existencia_posterior,0)
       UNION ALL SELECT 1 FROM (SELECT cantidad,existencia_posterior,lag(existencia_posterior,1,0) OVER(PARTITION BY producto_id ORDER BY id) previa FROM movimientos_inventario) m WHERE existencia_posterior<>previa+cantidad
       UNION ALL SELECT 1 FROM movimientos_inventario m JOIN venta_detalles d ON d.id=m.venta_detalle_id WHERE m.producto_id<>d.producto_id OR m.cantidad<>-d.cantidad

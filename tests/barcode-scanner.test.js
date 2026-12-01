@@ -315,13 +315,17 @@ test('la pantalla de venta 60/40 adapta 14 pulgadas sin scroll derecho, permite 
   assert.match(await rows.nth(0).innerText(), /Repuesto del taller 19/);
   assert.equal(await rowQty(rows.nth(0)), '2');
 
-  // El interruptor % / RD$ alterna al otro modo al pulsar en cualquiera de sus lados.
+  // Los botones de modo % / RD$ seleccionan su modo sin borrar ni alternar al revés al pulsar el activo.
   const pctBtn = page.getByRole('button', { name: 'Descuento en porcentaje', exact: true });
   const rdsBtn = page.getByRole('button', { name: 'Descuento en pesos', exact: true });
   assert.equal(await pctBtn.getAttribute('aria-pressed'), 'true');
   await pctBtn.click();
+  assert.equal(await pctBtn.getAttribute('aria-pressed'), 'true');
+  await rdsBtn.click();
   assert.equal(await rdsBtn.getAttribute('aria-pressed'), 'true');
   await rdsBtn.click();
+  assert.equal(await rdsBtn.getAttribute('aria-pressed'), 'true');
+  await pctBtn.click();
   assert.equal(await pctBtn.getAttribute('aria-pressed'), 'true');
 
   // La barra lateral operativa es más estrecha (208 px) y conserva los enlaces sin truncar.

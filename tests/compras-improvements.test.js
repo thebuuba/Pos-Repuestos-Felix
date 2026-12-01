@@ -77,7 +77,7 @@ test('Puntos 1-5 de Compras: Referencia global, fecha de factura, descripción c
 
   // Validar respaldo v11 con referencia + compatibilidad hacia atrás con respaldo v9
   const backupV10 = await (await fetch(origin + '/api/backup')).json();
-  assert.equal(backupV10.version, 14);
+  assert.equal(backupV10.version, 15);
   assert.equal(backupV10.tables.productos.find(p => p.codigo === 'CAD-001').referencia, 'OEM-94701-A');
   const backupV9 = structuredClone(backupV10);
   backupV9.version = 9;
@@ -87,6 +87,9 @@ test('Puntos 1-5 de Compras: Referencia global, fecha de factura, descripción c
   delete backupV9.tables.devoluciones_venta;
   delete backupV9.tables.devoluciones_venta_items;
   for (const row of backupV9.tables.productos) delete row.referencia;
+  for (const row of backupV9.tables.compras) {
+    for (const col of ['subtotal', 'ajuste', 'nota_ajuste']) delete row[col];
+  }
   // Rechazar fecha de vencimiento anterior a fecha de factura en API
   const badDateRes = await fetch(origin + '/api/compras', {
     method: 'POST',

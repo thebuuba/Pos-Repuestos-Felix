@@ -31,6 +31,8 @@ const columnDefaults = {
     version: '1',
   },
   compras: {
+    ajuste: '0.00',
+    nota_ajuste: '',
     condicion: 'Contado',
     estado: 'activa',
     version: '1',
@@ -64,7 +66,7 @@ const legacyEffectDefaults = (method, path) => {
     };
   }
   if (method === 'POST' && path === '/api/compras') {
-    return { condicion: 'Contado', vencimiento: null, estado: 'activa', anulada_en: null, anulada_por: null, motivo_anulacion: null };
+    return { ajuste: '0.00', nota_ajuste: '', condicion: 'Contado', vencimiento: null, estado: 'activa', anulada_en: null, anulada_por: null, motivo_anulacion: null };
   }
   if ((method === 'POST' && path === '/api/productos') || (method === 'PUT' && /^\/api\/productos\/\d+$/.test(path))) {
     return { altCodes: [], referencia: '' };
@@ -117,6 +119,9 @@ export class DesktopLedger {
         for (const [column, value] of Object.entries(columnDefaults[table] || {})) {
           this.database.prepare(`UPDATE local_${table} SET ${column}=? WHERE ${column} IS NULL`).run(value);
         }
+        if (table === 'compras') {
+          this.database.exec('UPDATE local_compras SET subtotal=total WHERE subtotal IS NULL');
+        }
       }
       const pendingRows = this.database.prepare("SELECT operation_id,record FROM operations WHERE status='pending' AND wire IS NULL").all();
       const updateOperation = this.database.prepare('UPDATE operations SET record=? WHERE operation_id=?');
@@ -126,6 +131,10 @@ export class DesktopLedger {
         const effect = record.expected?.effect;
         if (!defaults || !effect || typeof effect !== 'object') continue;
         let changed = false;
+        if (record.method === 'POST' && record.path === '/api/compras' && !Object.hasOwn(effect, 'subtotal') && Object.hasOwn(effect, 'total')) {
+          effect.subtotal = effect.total;
+          changed = true;
+        }
         for (const [key, value] of Object.entries(defaults)) {
           if (!Object.hasOwn(effect, key)) { effect[key] = value; changed = true; }
         }

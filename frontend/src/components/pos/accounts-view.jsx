@@ -315,7 +315,19 @@ function AccountsView({
                         )}
                       </td>
                       <td className="px-3 py-3 text-right tabular-nums text-muted-foreground">
-                        {formatMoney(d.amount)}
+                        <span>{formatMoney(d.amount)}</span>
+                        {(d.discount ?? 0) > 0 && (
+                          <p className="text-[11px] text-primary/80">
+                            {`Incl. desc. −${formatMoney(d.discount)}`}
+                          </p>
+                        )}
+                        {(d.adjustment ?? 0) !== 0 && (
+                          <p className="text-[11px] text-primary/80">
+                            {d.adjustment < 0
+                              ? `Incl. desc. −${formatMoney(Math.abs(d.adjustment))}`
+                              : `Incl. aj. +${formatMoney(d.adjustment)}`}
+                          </p>
+                        )}
                       </td>
                       <td className="px-3 py-3 text-right tabular-nums text-muted-foreground">
                         {(d.payments?.length ?? 0) > 0 ? (

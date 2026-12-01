@@ -45,6 +45,7 @@ const rate = decimal(/^\d{1,3}(?:\.\d{1,4})?$/);
 const percentage = value => rate(value) && Number(value) <= 100;
 const string = value => typeof value === 'string';
 const amount = decimal(/^\d{1,12}(?:\.\d{1,2})?$/);
+const signedAmount = decimal(/^-?\d{1,12}(?:\.\d{1,2})?$/);
 const productFields = { codigo: string, referencia: text, nombre: string, marca: string, categoria: string, ubicacion: string,
   stockMinimo: decimalQuantity, gravado: bool, notificarMinimo: bool, stock: decimalQuantity,
   costo: cost, precio1: cost, precio2: cost, precio3: cost, motivoAjuste: text,
@@ -265,8 +266,10 @@ function checkPayload(method, resource, payload) {
       vencimiento: nullable(documentDate),
       esperaId: id,
       versionEspera: id }
-      : { suplidorId: id, numero: name, fecha: nullable(documentDate), condicion: oneOf('Contado','Credito'), vencimiento: nullable(documentDate) };
-    const optionalHeader = sale ? ['cajaId','metodoPago','descuentoPorcentaje','descuentoMonto','vencimiento','esperaId','versionEspera'] : ['fecha','condicion','vencimiento'];
+      : { suplidorId: id, numero: name, fecha: nullable(documentDate), condicion: oneOf('Contado','Credito'), vencimiento: nullable(documentDate),
+        ajuste: signedAmount, notaAjuste: value => text(value) && value.length <= 200 };
+    const optionalHeader = sale ? ['cajaId','metodoPago','descuentoPorcentaje','descuentoMonto','vencimiento','esperaId','versionEspera']
+      : ['fecha','condicion','vencimiento','ajuste','notaAjuste'];
     const fields = sale ? { productoId: id, cantidad: v => decimalQuantity(v) && Number(v) > 0,
       nivelPrecio: oneOf('precio1','precio2','precio3'), versionProducto: id,
       precioUnitario: v => cost(v) && Number(v) > 0,

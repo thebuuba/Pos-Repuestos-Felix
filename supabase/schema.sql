@@ -872,3 +872,10 @@ DO $$ DECLARE rol text; BEGIN
 END $$;
 GRANT SELECT,INSERT,UPDATE,DELETE ON public.ventas_espera,public.ventas_espera_items,public.devoluciones_venta,public.devoluciones_venta_items TO pos_app;
 GRANT USAGE,SELECT,UPDATE ON SEQUENCE public.ventas_espera_id_seq,public.ventas_espera_items_id_seq,public.devoluciones_venta_id_seq,public.devoluciones_venta_items_id_seq TO pos_app;
+
+-- Ajuste o descuento global en facturas de compra.
+ALTER TABLE public.compras
+  ADD COLUMN subtotal numeric(14,2) NOT NULL DEFAULT 0 CHECK(subtotal BETWEEN 0 AND 999999999999.99),
+  ADD COLUMN ajuste numeric(14,2) NOT NULL DEFAULT 0 CHECK(ajuste BETWEEN -999999999999.99 AND 999999999999.99),
+  ADD COLUMN nota_ajuste text NOT NULL DEFAULT '' CHECK(length(nota_ajuste) <= 200),
+  ADD CONSTRAINT compras_total_ajuste_check CHECK (subtotal + ajuste = total AND total >= 0);

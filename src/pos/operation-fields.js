@@ -31,9 +31,19 @@ function scaledUnits(value, label, scale, pattern) {
   return BigInt(whole + fraction.padEnd(scale, '0'));
 }
 const twoDecimals = /^(\d{1,12})(?:\.(\d{1,2}))?$/;
+const signedTwoDecimals = /^(-?)(\d{1,12})(?:\.(\d{1,2}))?$/;
 const fourDecimals = /^(\d{1,12})(?:\.(\d{1,4}))?$/;
 export function cents(value, label = 'el importe') {
   return scaledUnits(value, label, 2, twoDecimals);
+}
+export function signedCents(value, label = 'el importe') {
+  const decimal = ['number', 'string'].includes(typeof value) ? String(value) : '';
+  const match = signedTwoDecimals.exec(decimal);
+  if (!match || match[0] !== decimal) fail(`Revisa ${label}: usa hasta dos decimales.`);
+  const [, sign, whole, fraction = ''] = match;
+  const amount = BigInt(whole + fraction.padEnd(2, '0'));
+  if (amount > maxCents) fail(`El importe de ${label} es demasiado alto.`);
+  return sign === '-' && amount > 0n ? -amount : amount;
 }
 export function wholePesos(value, label = 'el importe') {
   const amount = cents(value, label);

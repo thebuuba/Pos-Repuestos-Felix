@@ -106,7 +106,7 @@ test('ventas_espera multi-PC, cierre atómico anti-doble-cobro, crédito abierto
   // 4. Respaldo v13 incluye ventas_espera y se restaura íntegro en db2; negociación v12 las omite
   const backupV13 = await readSnapshot(pool, 'Nube', true);
   assert.equal(backupV13.version, CURRENT_BACKUP_VERSION);
-  assert.equal(backupV13.version, 14);
+  assert.equal(backupV13.version, 15);
   assert.equal(backupV13.tables.ventas_espera.length, 1);
   assert.equal(backupV13.tables.ventas_espera_items.length, 2);
   const init2 = await readSnapshot(pool2, 'Restaurada');
