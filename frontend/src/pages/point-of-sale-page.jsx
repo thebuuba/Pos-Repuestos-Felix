@@ -850,6 +850,14 @@ export function OperationalPointOfSalePage() {
                     if (id === cashCustomer?.id) {
                       setCondition("contado");
                       setComprobante("B02");
+                    } else {
+                      setCondition("credito");
+                      if (!isTouchMobile()) {
+                        window.requestAnimationFrame(() => {
+                          if (items.length > 0) focusFirstSelector(".sale-checkout-btn");
+                          else focusFirstSelector("[data-sale-search]");
+                        });
+                      }
                     }
                   }}
                   comprobante={comprobante}

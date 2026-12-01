@@ -18,6 +18,7 @@ import { UsersSettings } from "../components/pos/users-settings.jsx";
 import { TrashSettings } from "../components/pos/trash-settings.jsx";
 import { CashDrawerSettings } from "../components/pos/cash-drawer-settings.jsx";
 import { BarcodeLabelSettings } from "../components/pos/barcode-label-settings.jsx";
+import { ThermalTicketSettings } from "../components/pos/thermal-ticket-settings.jsx";
 import { TabsContent } from "../components/ui/tabs.jsx";
 import { SectionCard } from "../components/pos/section-card.jsx";
 import { Field } from "../components/pos/form-field.jsx";
@@ -817,6 +818,13 @@ function SettingsPage() {
             {controls("facturacion")}
           </SectionCard>
           {runtime && isOwner && <CashDrawerSettings />}
+          {isOwner && (
+            <ThermalTicketSettings
+              printFormat={billing.printFormat || settings.printFormat}
+              business={settings.business}
+              footer={billing.ticketFooter ?? settings.ticketFooter}
+            />
+          )}
           {isOwner && <BarcodeLabelSettings businessName={settings.business?.name || "Repuestos Félix"} />}
         </TabsContent>}
       </Tabs>

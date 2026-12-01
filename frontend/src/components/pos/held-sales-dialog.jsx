@@ -87,16 +87,16 @@ export function HeldSalesDialog({
             skipReturnFocusRef.current = false;
           }
         }}
-        className="max-w-md gap-4 rounded-2xl p-6"
-        style={{ width: "calc(100vw - 2rem)", maxHeight: "calc(100dvh - 2rem)" }}
+        className="held-sales-dialog max-w-lg gap-3 rounded-2xl p-4 sm:p-5"
+        style={{ width: "calc(100vw - 2rem)", maxHeight: "calc(100dvh - 1.5rem)" }}
       >
-        <DialogHeader className="space-y-1.5 text-left">
+        <DialogHeader className="space-y-1 text-left">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent text-primary">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-accent text-primary">
               <CirclePause className="h-4 w-4" />
             </div>
             <div className="min-w-0">
-              <DialogTitle className="text-base font-semibold">Ventas en espera</DialogTitle>
+              <DialogTitle className="text-base font-semibold leading-tight">Ventas en espera</DialogTitle>
               <DialogDescription className="text-xs">
                 Compartidas en todos los equipos. Se conservan hasta facturarlas o retirarlas.
               </DialogDescription>
@@ -107,9 +107,9 @@ export function HeldSalesDialog({
         {hasCurrentItems && (
           <form
             onSubmit={handleSaveHold}
-            className="space-y-3 rounded-xl border border-border bg-muted/40 p-3.5"
+            className="space-y-2 rounded-xl border border-border bg-muted/40 p-2.5"
           >
-            <div className="space-y-1.5">
+            <div className="space-y-1">
               <div className="flex items-center justify-between gap-2">
                 <Label htmlFor="held-sale-name" className="text-xs text-muted-foreground">
                   Nombre o referencia (opcional)
@@ -118,28 +118,30 @@ export function HeldSalesDialog({
                   {currentItemCount} {currentItemCount === 1 ? "línea" : "líneas"} · {formatMoney(currentTotal)}
                 </span>
               </div>
-              <Input
-                id="held-sale-name"
-                ref={inputRef}
-                disabled={busy}
-                value={holdName}
-                onChange={(e) => setHoldName(e.target.value)}
-                placeholder={
-                  customer && !customer.isCashCustomer
-                    ? customer.name
-                    : "Ej. Luis - Corolla (opcional)"
-                }
-                className="h-11 rounded-xl bg-card"
-              />
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <Input
+                  id="held-sale-name"
+                  ref={inputRef}
+                  disabled={busy}
+                  value={holdName}
+                  onChange={(e) => setHoldName(e.target.value)}
+                  placeholder={
+                    customer && !customer.isCashCustomer
+                      ? customer.name
+                      : "Ej. Luis - Corolla (opcional)"
+                  }
+                  className="h-9 min-w-0 flex-1 rounded-xl bg-card"
+                />
+                <Button type="submit" disabled={busy} className="h-9 shrink-0 rounded-xl px-3">
+                  <CirclePause className="h-4 w-4" />
+                  <span>{busy ? "Guardando…" : "Poner en espera"}</span>
+                </Button>
+              </div>
             </div>
-            <Button type="submit" disabled={busy} className="h-11 w-full rounded-xl">
-              <CirclePause className="h-4 w-4" />
-              <span>{busy ? "Guardando…" : "Poner venta actual en espera"}</span>
-            </Button>
           </form>
         )}
 
-        <div className="space-y-2">
+        <div className="space-y-1.5">
           {heldSales.length > 0 && (
             <div className="flex items-center justify-between text-xs text-muted-foreground">
               <span>En pausa</span>
@@ -150,11 +152,11 @@ export function HeldSalesDialog({
           )}
 
           {heldSales.length === 0 ? (
-            <p className="rounded-xl border border-dashed border-border py-6 text-center text-sm text-muted-foreground">
+            <p className="rounded-xl border border-dashed border-border py-5 text-center text-sm text-muted-foreground">
               No hay ventas en espera.
             </p>
           ) : (
-            <ul className="max-h-72 space-y-2 overflow-y-auto pr-0.5">
+            <ul className="held-sales-list space-y-1 overflow-y-auto pr-0.5">
               {heldSales.map((entry) => {
                 const displayName = entry.label || entry.customerName || "Cliente Contado";
                 const showCustomerSub =
@@ -168,7 +170,7 @@ export function HeldSalesDialog({
                 return (
                   <li
                     key={entry.id}
-                    className="rounded-xl border border-border bg-card p-3 text-sm"
+                    className="held-sale-row rounded-lg border border-border bg-card px-2.5 py-1.5 text-sm"
                   >
                     {isEditing ? (
                       <form
@@ -218,32 +220,32 @@ export function HeldSalesDialog({
                         </Button>
                       </form>
                     ) : (
-                      <div className="flex items-center justify-between gap-2.5">
-                        <div className="min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0 leading-tight">
                           <div className="flex items-center gap-1.5">
-                            <p className="truncate font-medium text-foreground">{displayName}</p>
+                            <p className="truncate text-[13px] font-medium text-foreground">{displayName}</p>
                             {isActiveInCart && (
-                              <span className="shrink-0 rounded-full bg-accent px-2 py-0.5 text-[11px] font-medium text-accent-foreground">
+                              <span className="shrink-0 rounded-full bg-accent px-1.5 py-0.5 text-[10px] font-medium text-accent-foreground">
                                 En carrito
                               </span>
                             )}
                           </div>
-                          <p className="truncate text-xs text-muted-foreground tabular-nums">
+                          <p className="truncate text-[11px] text-muted-foreground tabular-nums">
                             {entry.items.length} {entry.items.length === 1 ? "línea" : "líneas"} ·{" "}
                             {formatMoney(entry.total)}
                             {showCustomerSub ? ` · ${entry.customerName}` : ""}
                             {entry.createdBy ? ` · ${entry.createdBy}` : ""}
                           </p>
                         </div>
-                        <div className="flex shrink-0 items-center gap-1">
+                        <div className="held-sale-actions flex shrink-0 items-center gap-1">
                           <Button
                             type="button"
                             disabled={busy}
                             size="sm"
-                            className="h-10 rounded-xl"
+                            className="h-9 rounded-lg px-2.5 text-xs"
                             onClick={() => handleResume(entry.id)}
                           >
-                            <Play className="h-3.5 w-3.5" />
+                            <Play className="h-3 w-3" />
                             <span>Retomar</span>
                           </Button>
                           <Button
@@ -251,7 +253,7 @@ export function HeldSalesDialog({
                             disabled={busy}
                             size="icon"
                             variant="ghost"
-                            className="h-10 w-10 rounded-xl text-muted-foreground hover:text-foreground"
+                            className="h-9 w-9 rounded-lg text-muted-foreground hover:text-foreground"
                             aria-label={`Renombrar venta en espera de ${displayName}`}
                             title="Cambiar nombre"
                             onClick={() => {
@@ -259,19 +261,19 @@ export function HeldSalesDialog({
                               setDraftName(displayName);
                             }}
                           >
-                            <Pencil className="h-4 w-4" />
+                            <Pencil className="h-3.5 w-3.5" />
                           </Button>
                           <Button
                             type="button"
                             disabled={busy}
                             size="icon"
                             variant="ghost"
-                            className="h-10 w-10 rounded-xl text-muted-foreground hover:text-primary"
+                            className="h-9 w-9 rounded-lg text-muted-foreground hover:text-primary"
                             aria-label={`Eliminar venta en espera de ${displayName}`}
                             title="Eliminar"
                             onClick={() => onRemove(entry.id)}
                           >
-                            <Trash2 className="h-4 w-4" />
+                            <Trash2 className="h-3.5 w-3.5" />
                           </Button>
                         </div>
                       </div>

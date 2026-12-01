@@ -1,4 +1,5 @@
-import { History, Printer, ReceiptText } from "lucide-react";
+import { Link } from "react-router-dom";
+import { History, Printer, ReceiptText, ShoppingCart } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -257,17 +258,31 @@ export function PaymentReceiptDialog({
           </div>
         )}
 
-        <div className="grid grid-cols-2 gap-2 p-6">
+        <div className="flex flex-wrap items-center gap-2 p-6">
           <Button
             type="button"
             variant="outline"
-            className="h-11 rounded-xl bg-card"
+            className="h-11 flex-1 rounded-xl bg-card"
             onClick={() => window.print()}
           >
             <Printer />
             {"Imprimir"}
           </Button>
-          <Button type="button" className="h-11 rounded-xl" onClick={() => onOpenChange?.(false)}>
+          {isReceivable && (
+            <Button
+              asChild
+              type="button"
+              variant="outline"
+              className="h-11 flex-1 rounded-xl bg-card"
+              onClick={() => onOpenChange?.(false)}
+            >
+              <Link to="/ventas">
+                <ShoppingCart />
+                {"Ir a Ventas"}
+              </Link>
+            </Button>
+          )}
+          <Button type="button" className="h-11 flex-1 rounded-xl" onClick={() => onOpenChange?.(false)}>
             {"Cerrar"}
           </Button>
         </div>

@@ -317,9 +317,19 @@ function CartTable({
                     key={line.key}
                   >
                     <td className="sale-cart-product px-5 py-3">
-                      <p className="font-medium text-foreground">
-                        {line.product.name}
-                      </p>
+                      <div className="pos-hover-desc-anchor" title={line.product.name}>
+                        <p className="font-medium text-foreground">
+                          {line.product.name}
+                        </p>
+                        <div className="pos-hover-desc-pop" role="tooltip" data-cart-hover-desc="true">
+                          <p className="font-semibold text-foreground">{line.product.name}</p>
+                          <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+                            {line.product.code}
+                            {line.product.reference ? ` · Ref. ${line.product.reference}` : ""}
+                            {line.product.brand ? ` · ${line.product.brand}` : ""}
+                          </p>
+                        </div>
+                      </div>
                       <div className="mt-0.5 flex items-center gap-2 text-xs text-muted-foreground">
                         <span className="font-mono">{line.product.code}</span>
                         {line.product.reference && (

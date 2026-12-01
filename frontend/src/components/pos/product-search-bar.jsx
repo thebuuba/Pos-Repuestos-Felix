@@ -594,6 +594,7 @@ function ProductSearchBar({
                     <button
                       type="button"
                       ref={(el) => { optionRefs.current[i] = el; }}
+                      title={p.name}
                       onMouseDown={(e) => e.preventDefault()}
                       onMouseEnter={() => { if (!keyboardNavRef.current) setHighlight(i); }}
                       onClick={() => commit(p)}
@@ -635,6 +636,21 @@ function ProductSearchBar({
                   </li>
                 ))}
               </ul>
+            )}
+            {results.length > 0 && results[highlight] && (
+              <div
+                data-hover-full-desc="true"
+                className="border-t border-border bg-muted/50 px-3 py-2 text-xs leading-snug"
+              >
+                <p className="font-medium text-foreground">
+                  {results[highlight].name}
+                </p>
+                <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+                  {results[highlight].code}
+                  {results[highlight].reference ? ` · Ref. ${results[highlight].reference}` : ""}
+                  {results[highlight].brand ? ` · ${results[highlight].brand}` : ""}
+                </p>
+              </div>
             )}
           </div>
         )}

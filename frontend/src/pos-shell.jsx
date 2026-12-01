@@ -280,8 +280,12 @@ function ModuleContent({ children }) {
   return <ModuleBoundary key={pathname}><Suspense fallback={<ModuleLoad />}>{children}</Suspense></ModuleBoundary>;
 }
 
+import { applyThermalTicketVars } from "./lib/thermal-ticket-settings.js";
 export function PosShell({ pages, homePath }) {
   const { runtime } = usePosStore();
+  useEffect(() => {
+    applyThermalTicketVars();
+  }, []);
   const Draft = runtime ? SaleDraftProvider : Fragment;
   if (runtime?.authenticationRequired) return (
     <main className="mx-auto max-w-sm space-y-4 p-6">
@@ -308,7 +312,7 @@ export function PosShell({ pages, homePath }) {
           <Route path="*" element={<ModulePlaceholderPage operational={!!runtime} />} />
         </Routes></ModuleContent>
       </PosLayout></Draft>}
-      <Toaster position="top-center" richColors={true} mobileOffset={{ top: 'calc(72px + env(safe-area-inset-top))' }} />
+      <Toaster position="top-center" offset={8} richColors={true} mobileOffset={{ top: 'calc(64px + env(safe-area-inset-top))' }} />
     </BrowserRouter></PwaProvider>
   );
 }

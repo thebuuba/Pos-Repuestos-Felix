@@ -2827,3 +2827,47 @@ label {
     max-height: calc(100dvh - 20px);
   }
 }
+
+/* Ventas en espera: cuadro más arriba y filas compactas para ver más clientes a la vez */
+.held-sales-list {
+  max-height: min(56dvh, 420px);
+}
+@media (min-width: 640px) {
+  .held-sales-dialog {
+    top: 6% !important;
+    transform: translate(-50%, 0) !important;
+  }
+  .held-sale-actions button {
+    height: 28px;
+  }
+  .held-sale-actions button.w-9 {
+    width: 28px;
+  }
+}
+
+/* Descripción completa instantánea al pasar el mouse sobre una pieza en el carrito de Ventas */
+.pos-hover-desc-anchor {
+  position: relative;
+}
+.pos-hover-desc-pop {
+  display: none;
+  pointer-events: none;
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 6px);
+  z-index: 40;
+  width: max-content;
+  max-width: min(440px, 75vw);
+  border-radius: 10px;
+  border: 1px solid hsl(var(--border));
+  background: hsl(var(--popover));
+  padding: 6px 10px;
+  font-size: 12px;
+  line-height: 1.35;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+}
+@media (hover: hover) and (pointer: fine) {
+  .pos-hover-desc-anchor:hover .pos-hover-desc-pop {
+    display: block;
+  }
+}

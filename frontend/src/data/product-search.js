@@ -362,6 +362,8 @@ export function filterAndSortCatalog(
   const index = indexedProducts(products);
   const rankByRelevance = Boolean(parsed.q) && (!sortBy || sortBy === 'default');
   const buckets = rankByRelevance ? [[], [], [], [], [], [], []] : null;
+  const exact0 = rankByRelevance ? null : [];
+  const exact1 = rankByRelevance ? null : [];
   const out = rankByRelevance ? null : [];
   for (let i = 0; i < index.length; i++) {
     const entry = index[i];
@@ -380,12 +382,15 @@ export function filterAndSortCatalog(
       if (p.stock <= 0 || productNeedsRestock(p)) continue;
     }
     if (parsed.q) {
+      const tier = relevanceBucket(entry, parsed, scope);
+      if (tier < 0) continue;
       if (rankByRelevance) {
-        const tier = relevanceBucket(entry, parsed, scope);
-        if (tier < 0) continue;
         buckets[tier].push(p);
+      } else if (tier === 0) {
+        exact0.push(p);
+      } else if (tier === 1) {
+        exact1.push(p);
       } else {
-        if (!matchTokensInScope(entry, parsed.tokens, parsed.tokenCompacts, scope)) continue;
         out.push(p);
       }
     } else {
@@ -396,9 +401,11 @@ export function filterAndSortCatalog(
     return buckets[0].concat(buckets[1], buckets[2], buckets[3], buckets[4], buckets[5], buckets[6]);
   }
   if (sortBy && sortBy !== 'default') {
+    exact0.sort((a, b) => compareProducts(a, b, sortBy, sortDir));
+    exact1.sort((a, b) => compareProducts(a, b, sortBy, sortDir));
     out.sort((a, b) => compareProducts(a, b, sortBy, sortDir));
   }
-  return out;
+  return exact0.length || exact1.length ? exact0.concat(exact1, out) : out;
 }
 
 export function searchTopProducts(
@@ -411,15 +418,22 @@ export function searchTopProducts(
   if (!parsed.q) return [];
   const index = indexedProducts(products);
   if (sortBy && sortBy !== 'relevance' && sortBy !== 'default') {
+    const exact0 = [];
+    const exact1 = [];
     const matched = [];
     for (let i = 0; i < index.length; i++) {
       const entry = index[i];
       if (onlyInStock && !(entry.p.stock > 0)) continue;
-      if (!matchTokensInScope(entry, parsed.tokens, parsed.tokenCompacts, 'all')) continue;
-      matched.push(entry.p);
+      const tier = relevanceBucket(entry, parsed, 'all');
+      if (tier < 0) continue;
+      if (tier === 0) exact0.push(entry.p);
+      else if (tier === 1) exact1.push(entry.p);
+      else matched.push(entry.p);
     }
+    exact0.sort((a, b) => compareProducts(a, b, sortBy, sortDir));
+    exact1.sort((a, b) => compareProducts(a, b, sortBy, sortDir));
     matched.sort((a, b) => compareProducts(a, b, sortBy, sortDir));
-    return matched.slice(0, limit);
+    return exact0.concat(exact1, matched).slice(0, limit);
   }
   // 7 niveles de relevancia; en niveles de nombre (3..6) se puede priorizar con existencia sin ocultar agotados.
   const buckets = preferInStock

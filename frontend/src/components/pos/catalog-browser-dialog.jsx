@@ -1092,6 +1092,23 @@ function CatalogBrowserBody({
         )}
       </div>
 
+      {/* Vista previa completa de la pieza bajo el mouse o seleccionada */}
+      {isDesktop && filtered[highlight] && (
+        <div
+          data-catalog-hover-desc="true"
+          className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 border-t border-border bg-muted/40 px-4 py-1.5 text-xs"
+        >
+          <p className="min-w-0 flex-1 font-medium text-foreground">
+            {filtered[highlight].name}
+          </p>
+          <p className="shrink-0 font-mono text-[11px] text-muted-foreground">
+            {filtered[highlight].code}
+            {filtered[highlight].reference ? ` · Ref. ${filtered[highlight].reference}` : ""}
+            {filtered[highlight].brand ? ` · ${filtered[highlight].brand}` : ""}
+          </p>
+        </div>
+      )}
+
       {/* Footer */}
       <div className="catalog-browser-footer">
         <div className="flex min-w-0 items-center text-xs text-muted-foreground">
