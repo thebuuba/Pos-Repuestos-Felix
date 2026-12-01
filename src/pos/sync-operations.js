@@ -29,6 +29,10 @@ const tableFor = resource => ({
   'taller/devolver': 'cuentas_taller', 'taller/cancelar': 'cuentas_taller',
   'taller/facturar': 'cuentas_taller',
   espera: 'ventas_espera',
+  'productos/restaurar': 'productos',
+  'clientes/restaurar': 'clientes',
+  'suplidores/restaurar': 'suplidores',
+  'formulas/restaurar': 'formulas_precios',
 })[resource] ?? resource;
 function resourceFor(path) {
   if (/^\/api\/ventas\/\d+\/anular$/.test(path)) return 'ventas/anular';
@@ -36,6 +40,8 @@ function resourceFor(path) {
   if (/^\/api\/compras\/\d+\/anular$/.test(path)) return 'compras/anular';
   const workshopMatch = path.match(/^\/api\/taller\/\d+\/(despachar|devolver|cancelar|facturar)$/);
   if (workshopMatch) return `taller/${workshopMatch[1]}`;
+  const restoreMatch = path.match(/^\/api\/(productos|clientes|suplidores|formulas)\/\d+\/restaurar$/);
+  if (restoreMatch) return `${restoreMatch[1]}/restaurar`;
   return path.slice('/api/'.length).replace(/\/\d+$/, '');
 }
 
@@ -145,7 +151,8 @@ function validateEnvelope(envelope) {
       /^\/api\/(productos|clientes|suplidores|formulas|recordatorios|espera|ventas|compras|taller|caja\/(abrir|cerrar|movimiento)|cuentas\/(cobros|pagos))$/.test(path) ||
       /^\/api\/ventas\/[1-9]\d*\/(anular|devolver)$/.test(path) ||
       /^\/api\/compras\/[1-9]\d*\/anular$/.test(path) ||
-      /^\/api\/taller\/[1-9]\d*\/(despachar|devolver|cancelar|facturar)$/.test(path)
+      /^\/api\/taller\/[1-9]\d*\/(despachar|devolver|cancelar|facturar)$/.test(path) ||
+      /^\/api\/(productos|clientes|suplidores|formulas)\/[1-9]\d*\/restaurar$/.test(path)
     ) ||
     ['PUT', 'DELETE'].includes(method) && /^\/api\/(productos|clientes|suplidores|formulas|recordatorios|espera)\/[1-9]\d*$/.test(path) ||
     method === 'PUT' && ['/api/configuracion', '/api/ncf'].includes(path);

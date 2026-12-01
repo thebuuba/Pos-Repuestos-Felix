@@ -21,7 +21,7 @@ import { computeRecentOutOfStock } from "../data/smart-notifications.js";
 const wholeMoney = new Intl.NumberFormat("es-DO", { maximumFractionDigits: 0 });
 const roundedValue = millionths => decimalUnits((millionths + 5000n) / 10000n, 2);
 function InventoryPage() {
-  const { products, sales = [], categories, formulas, settings, saveProduct, deleteProduct, fetchProductMovements, runtime } =
+  const { products, sales = [], categories, formulas, settings, saveProduct, deleteProduct, restoreDeleted, fetchProductMovements, runtime } =
     usePosStore();
   const isOwner = !runtime || runtime.isOwner;
   const restockInsights = useMemo(
@@ -214,8 +214,25 @@ function InventoryPage() {
         description={`Se quitará ${toDelete?.name ?? ""} del catálogo. Las facturas anteriores no se modifican.`}
         onConfirm={async () => {
           if (toDelete) {
-            await deleteProduct(toDelete);
-            ue("Artículo eliminado");
+            const deletedItem = toDelete;
+            const res = await deleteProduct(deletedItem);
+            ue("Artículo eliminado", {
+              description: `${deletedItem.code} · ${deletedItem.name}`,
+              duration: 8000,
+              action: runtime && restoreDeleted && res?.result?.version ? {
+                label: "Deshacer",
+                onClick: () => {
+                  restoreDeleted({
+                    resource: "productos",
+                    id: deletedItem.id,
+                    version: res.result.version,
+                    databaseId: res.databaseId ?? deletedItem.databaseId,
+                  })
+                    .then(() => ue.success("Artículo restaurado", { description: `${deletedItem.code} · ${deletedItem.name}` }))
+                    .catch((err) => ue.error(err?.message || "No se pudo restaurar el artículo."));
+                },
+              } : undefined,
+            });
           }
         }}
       />

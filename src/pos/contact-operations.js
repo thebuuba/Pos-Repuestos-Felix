@@ -118,8 +118,8 @@ export async function contactOperation(client, resource, method, recordId, body,
       await client.query('UPDATE suplidores SET formula_id=NULL WHERE formula_id=$1 AND NOT activo', [recordId]);
     }
     const extra = table === 'suplidores' ? ',formula_id=NULL' : '';
-    await client.query(`UPDATE ${table} SET activo=false${extra},version=version+1,actualizado_en=now() WHERE id=$1`, [recordId]);
-    return { id: recordId };
+    const updated = (await client.query(`UPDATE ${table} SET activo=false${extra},version=version+1,actualizado_en=now() WHERE id=$1 RETURNING version`, [recordId])).rows[0];
+    return { id: recordId, version: Number(updated.version) };
   }
   let columns, values;
   if (isFormula) {
@@ -141,4 +141,19 @@ export async function contactOperation(client, resource, method, recordId, body,
     : await client.query(`UPDATE ${table} SET ${columns.map((col, i) => col + '=' + parameters[i]).join(',')},version=version+1,actualizado_en=now()
         WHERE id=$${values.length + 1} RETURNING id`, [...values, recordId]);
   return { id: Number(result.rows[0].id) };
+}
+
+export async function restoreContactOperation(client, resource, recordId, body, occurredAt = null) {
+  const table = resource === 'formulas' ? 'formulas_precios' : resource === 'clientes' ? 'clientes' : 'suplidores';
+  allowedKeys(body, [], true);
+  const version = id(body.version, 'la versión');
+  const previous = (await client.query(`SELECT id, activo, version FROM ${table} WHERE id=$1 FOR UPDATE`, [recordId])).rows[0];
+  if (!previous) fail('No se encontró el registro en la papelera.', 404);
+  if (previous.activo) fail('Este registro ya está activo.', 409);
+  if (Number(previous.version) !== version) fail('El registro cambió. Actualiza la papelera antes de restaurar.', 409);
+  const updated = (await client.query(
+    `UPDATE ${table} SET activo=true, version=version+1, actualizado_en=COALESCE($2::timestamptz, now()) WHERE id=$1 RETURNING version`,
+    [recordId, occurredAt ?? null],
+  )).rows[0];
+  return { id: recordId, version: Number(updated.version) };
 }

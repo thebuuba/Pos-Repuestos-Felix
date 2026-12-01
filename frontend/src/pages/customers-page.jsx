@@ -76,7 +76,7 @@ function initials(name) {
     .toUpperCase();
 }
 function CustomersPage() {
-  const { runtime, customers, sales, receivables, saveCustomer, deleteCustomer } =
+  const { runtime, customers, sales, receivables, saveCustomer, deleteCustomer, restoreDeleted } =
     usePosStore();
   const [params] = useSearchParams();
   const urlQuery = params.get("buscar") ?? "";
@@ -500,9 +500,30 @@ function CustomersPage() {
         title="¿Eliminar cliente?"
         description={`Se eliminará ${toDelete?.name ?? ""}. Sus facturas anteriores se conservan.`}
         onConfirm={async () => {
-          if (toDelete) await deleteCustomer(runtime ? toDelete : toDelete.id);
-          setToDelete(null);
-          ue("Cliente eliminado");
+          if (toDelete) {
+            const deletedItem = toDelete;
+            const res = await deleteCustomer(runtime ? deletedItem : deletedItem.id);
+            setToDelete(null);
+            ue("Cliente eliminado", {
+              description: deletedItem.name,
+              duration: 8000,
+              action: runtime && restoreDeleted && res?.result?.version ? {
+                label: "Deshacer",
+                onClick: () => {
+                  restoreDeleted({
+                    resource: "clientes",
+                    id: deletedItem.id,
+                    version: res.result.version,
+                    databaseId: res.databaseId ?? deletedItem.databaseId,
+                  })
+                    .then(() => ue.success("Cliente restaurado", { description: deletedItem.name }))
+                    .catch((err) => ue.error(err?.message || "No se pudo restaurar el cliente."));
+                },
+              } : undefined,
+            });
+          } else {
+            setToDelete(null);
+          }
         }}
       />
     </div>

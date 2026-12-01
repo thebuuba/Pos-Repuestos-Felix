@@ -104,6 +104,10 @@ function checkTarget(method, path) {
   if (method === 'POST' && workshopMatch && id(Number(workshopMatch[1]))) return { resource: 'taller/' + workshopMatch[2], target: Number(workshopMatch[1]) };
   if (method === 'POST' && ['/api/ventas', '/api/compras'].includes(path)) return { resource: path.slice(5), target: null };
   if (method === 'PUT' && path === '/api/configuracion') return { resource: 'configuracion', target: 1 };
+  const restoreMatch = typeof path === 'string' && /^\/api\/(productos|clientes|suplidores|formulas)\/([1-9]\d*)\/restaurar$/.exec(path);
+  if (method === 'POST' && restoreMatch && id(Number(restoreMatch[2]))) {
+    return { resource: restoreMatch[1] + '/restaurar', target: Number(restoreMatch[2]) };
+  }
   const match = typeof path === 'string' && /^\/api\/(productos|clientes|suplidores|formulas|recordatorios|espera)(?:\/([1-9]\d*))?$/.exec(path);
   if (match && (match[2] ? ['PUT', 'DELETE'].includes(method) && id(Number(match[2])) : method === 'POST')) {
     return { resource: match[1], target: match[2] ? Number(match[2]) : null };
@@ -115,6 +119,10 @@ function checkPayload(method, resource, payload) {
   const mutable = resourceFields[resource];
   const invalid = () => { throw new Error('Los campos de la solicitud no son válidos.'); };
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) invalid();
+  if (/^(productos|clientes|suplidores|formulas)\/restaurar$/.test(resource)) {
+    if (Object.keys(payload).length !== 1 || !id(payload.version)) invalid();
+    return;
+  }
   if (resource === 'ventas/anular' || resource === 'compras/anular') {
     const fields = { version: id, motivo: name };
     if (Object.keys(payload).length !== 2 || !complete(payload, fields)) invalid();
@@ -661,6 +669,15 @@ function checkConfirmation(snapshot, packet, resource, expected, payload) {
   // Older journals have no baseline. Their exact operation can still be confirmed by the server.
   if (Object.hasOwn(packet, 'baseRevision') && (!Number.isSafeInteger(packet.baseRevision) ||
       packet.baseRevision < 0 || snapshot.revision <= packet.baseRevision)) throw new Error(unconfirmed);
+  const restoreMatch = /^(productos|clientes|suplidores|formulas)\/restaurar$/.exec(resource);
+  if (restoreMatch) {
+    if (!proof.replayed) {
+      const list = snapshot.state[restoreMatch[1]] || [];
+      const row = list.find(item => item.id === target);
+      if (!row || row.version !== payload.version + 1) throw new Error(unconfirmed);
+    }
+    return;
+  }
   if (resource === 'ventas/anular') {
     if (!proof.replayed) {
       const row = snapshot.state.facturas.find(item => item.id === target);

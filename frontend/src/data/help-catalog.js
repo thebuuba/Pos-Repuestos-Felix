@@ -801,6 +801,24 @@ export const HELP_ARTICLES = [
     actionLabel: 'Ir a Configuración',
     keywords: 'respaldo backup exportar restaurar copia seguridad json base datos',
   },
+  {
+    id: 'config-papelera-restaurar',
+    category: 'configuracion',
+    moduleLabel: 'Configuración · Papelera',
+    title: 'Recuperar un producto, cliente, suplidor o fórmula eliminado por error (Papelera y Deshacer)',
+    summary: 'Nada importante se borra definitivamente: deshaz al instante o restaura desde Configuración → Papelera.',
+    steps: [
+      'Justo después de eliminar un producto, cliente, suplidor o fórmula, aparece un aviso abajo con el botón «Deshacer» durante 8 segundos: tócalo para recuperarlo al instante.',
+      'Si ya pasó el aviso o borraste algo otro día, entra a Configuración → pestaña «Papelera» (exclusiva del Dueño).',
+      'Usa el buscador o los filtros (Productos, Clientes, Suplidores, Fórmulas) para encontrar el registro; los más recientes aparecen primero con su fecha de eliminación.',
+      'Pulsa «Restaurar» y el registro vuelve activo con todo su historial de facturas, compras y movimientos intacto.',
+    ],
+    tip: 'Las facturas de venta y compra nunca se eliminan (solo se anulan con motivo) y el sistema impide borrar clientes o suplidores con deuda pendiente. Si al restaurar un producto su código fue usado como código alternativo de otro artículo, el sistema te indica exactamente cuál es para resolverlo.',
+    ownerOnly: true,
+    to: '/configuracion?tab=papelera',
+    actionLabel: 'Abrir Papelera',
+    keywords: 'papelera recuperar restaurar elimine borre por error accidente deshacer producto cliente suplidor formula borrado eliminado',
+  },
 
   // ==================== WINDOWS Y OFFLINE ====================
   {

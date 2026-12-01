@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { memoryPool } from './memory-pool.js';
 import { migrateDatabase } from '../db/migrations.js';
-import { canonical, readProductMovements, readSnapshot, snapshotVersion, writeOperation } from '../pos/store.js';
+import { canonical, readProductMovements, readSnapshot, readTrash, snapshotVersion, writeOperation } from '../pos/store.js';
 import { CURRENT_BACKUP_VERSION, tables, rows as exportRows } from '../pos/relational-backup.js';
 import { cashHeadFromBackup, isCashSyncOperation, operationEffect } from '../pos/sync-operations.js';
 import { stateTag } from '../pos/state-tag.js';
@@ -106,6 +106,10 @@ export class DesktopEngine {
   async productMovements(productId, role = 'dueno') {
     if (!this.pool) throw failure('Conecta este equipo e inicia sesión una vez para descargar los datos del negocio.', 503);
     return readProductMovements(this.pool, productId, { role });
+  }
+  async trash() {
+    if (!this.pool) throw failure('Conecta este equipo e inicia sesión una vez para descargar los datos del negocio.', 503);
+    return readTrash(this.pool, label);
   }
   snapshotTag() { return stateTag({ databaseId: this.ledger.get('databaseId'), revision: this.ledger.get('revision'), databaseLabel: label }); }
   async adopt(download) {
@@ -230,6 +234,8 @@ export class DesktopEngine {
     if (workshopMatch) path = `/api/taller/${map('cuentas_taller', workshopMatch[1])}/${workshopMatch[2]}`;
     const resource = path.match(/^\/api\/(productos|clientes|suplidores|formulas|recordatorios|espera)\/(\d+)$/);
     if (resource) path = `/api/${resource[1]}/${map(resource[1] === 'formulas' ? 'formulas_precios' : resource[1] === 'espera' ? 'ventas_espera' : resource[1], resource[2])}`;
+    const restoreMatch = path.match(/^\/api\/(productos|clientes|suplidores|formulas)\/(\d+)\/restaurar$/);
+    if (restoreMatch) path = `/api/${restoreMatch[1]}/${map(restoreMatch[1] === 'formulas' ? 'formulas_precios' : restoreMatch[1], restoreMatch[2])}/restaurar`;
     for (const [key, table] of Object.entries({ clienteId: 'clientes', suplidorId: 'suplidores', formulaId: 'formulas_precios', productoId: 'productos', cajaId: 'turnos_caja', ventaId: 'ventas', compraId: 'compras', itemId: 'cuentas_taller_items', esperaId: 'ventas_espera' })) {
       if (body[key] !== undefined && body[key] !== null) body[key] = map(table, body[key]);
     }

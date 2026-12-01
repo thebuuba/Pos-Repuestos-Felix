@@ -1,4 +1,5 @@
 // Recovered from the approved Polymet reference; see docs/design/polymet-reference.json.
+import { useSearchParams } from "react-router-dom";
 import { usePosStore } from "../data/pos-context.jsx";
 import { toast as ue } from "sonner";
 import { PageHeader } from "../components/pos/page-header.jsx";
@@ -9,10 +10,12 @@ import { Building } from "lucide-react";
 import { Calculator } from "lucide-react";
 import { FileBadge } from "lucide-react";
 import { Printer } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import { UserRound } from "lucide-react";
 import { Users } from "lucide-react";
 import { AccountSettings } from "../components/pos/account-settings.jsx";
 import { UsersSettings } from "../components/pos/users-settings.jsx";
+import { TrashSettings } from "../components/pos/trash-settings.jsx";
 import { CashDrawerSettings } from "../components/pos/cash-drawer-settings.jsx";
 import { BarcodeLabelSettings } from "../components/pos/barcode-label-settings.jsx";
 import { TabsContent } from "../components/ui/tabs.jsx";
@@ -49,8 +52,23 @@ function SettingsPage() {
     suppliers,
     saveFormula,
     deleteFormula,
+    restoreDeleted,
   } = usePosStore();
+  const [params] = useSearchParams();
   const isOwner = !runtime || runtime.isOwner;
+  const requestedTab = params.get("tab") ?? "";
+  const validOwnerTabs = new Set(["negocio", "precios", "ncf", "facturacion", ...(runtime ? ["usuarios", "papelera", "cuenta"] : [])]);
+  const initialTab = isOwner
+    ? (validOwnerTabs.has(requestedTab) ? requestedTab : "negocio")
+    : "cuenta";
+  const [activeTab, setActiveTab] = useState(initialTab);
+  const lastRequestedTab = useRef(requestedTab);
+  if (requestedTab !== lastRequestedTab.current) {
+    lastRequestedTab.current = requestedTab;
+    if (isOwner && validOwnerTabs.has(requestedTab) && requestedTab !== activeTab) {
+      setActiveTab(requestedTab);
+    }
+  }
   const [drafts, setDrafts] = useState({});
   const [ncfDrafts, setNcfDrafts] = useState({});
   const [ncfRetry, setNcfRetry] = useState({});
@@ -134,7 +152,7 @@ function SettingsPage() {
         description="Datos del negocio, fórmulas de precios, comprobantes fiscales y facturación."
       />
       {error && <p role="alert" className="text-sm text-primary">{error}</p>}
-      <Tabs defaultValue={isOwner ? "negocio" : "cuenta"} key={isOwner ? "owner" : "cashier"} className="space-y-6">
+      <Tabs value={isOwner ? activeTab : "cuenta"} onValueChange={setActiveTab} key={isOwner ? "owner" : "cashier"} className="space-y-6">
         <TabsList className="settings-tabs mobile-touch-controls h-auto flex-wrap justify-start gap-1 rounded-full p-1">
           {isOwner && (
             <>
@@ -160,6 +178,12 @@ function SettingsPage() {
                   {"Usuarios"}
                 </TabsTrigger>
               )}
+              {runtime && (
+                <TabsTrigger value="papelera" className={TAB_CLASS}>
+                  <Trash2 className="h-4 w-4" />
+                  {"Papelera"}
+                </TabsTrigger>
+              )}
             </>
           )}
           {runtime && <TabsTrigger value="cuenta" className={TAB_CLASS}>
@@ -167,6 +191,7 @@ function SettingsPage() {
           </TabsTrigger>}
         </TabsList>
         {runtime && isOwner && <TabsContent value="usuarios" className="mt-0"><UsersSettings /></TabsContent>}
+        {runtime && isOwner && <TabsContent value="papelera" className="mt-0"><TrashSettings /></TabsContent>}
         {runtime && <TabsContent value="cuenta" className="mt-0"><AccountSettings /></TabsContent>}
         {(!runtime || isOwner) && <TabsContent value="negocio" className="mt-0">
           <SectionCard
@@ -266,7 +291,27 @@ function SettingsPage() {
               rounding={settings.rounding}
               usage={usage}
               onSave={saveFormula}
-              onDelete={deleteFormula}
+              onDelete={async (target) => {
+                const res = await deleteFormula(target);
+                const formulaObj = typeof target === "object" && target ? target : null;
+                ue("Fórmula eliminada", {
+                  description: formulaObj?.name,
+                  duration: 8000,
+                  action: runtime && restoreDeleted && formulaObj && res?.result?.version ? {
+                    label: "Deshacer",
+                    onClick: () => {
+                      restoreDeleted({
+                        resource: "formulas",
+                        id: formulaObj.id,
+                        version: res.result.version,
+                        databaseId: res.databaseId ?? formulaObj.databaseId,
+                      })
+                        .then(() => ue.success("Fórmula restaurada", { description: formulaObj.name }))
+                        .catch((err) => ue.error(err?.message || "No se pudo restaurar la fórmula."));
+                    },
+                  } : undefined,
+                });
+              }}
             />
           </SectionCard>
         </TabsContent>}

@@ -26,7 +26,7 @@ import { useEffect, useMemo, useState } from "react";
 import { businessMonthIso } from "../lib/dates.js";
 const VIEW_STORAGE_KEY = "felix-suppliers-view";
 function SuppliersPage() {
-  const { runtime, suppliers, formulas, purchases, settings, saveSupplier, saveFormula, deleteSupplier } =
+  const { runtime, suppliers, formulas, purchases, settings, saveSupplier, saveFormula, deleteSupplier, restoreDeleted } =
     usePosStore();
   const [params] = useSearchParams();
   const urlQuery = params.get("buscar") ?? "";
@@ -487,9 +487,30 @@ function SuppliersPage() {
         title="¿Eliminar suplidor?"
         description={`Se eliminará ${toDelete?.name ?? ""}. Las compras anteriores se conservan.`}
         onConfirm={async () => {
-          if (toDelete) await deleteSupplier(runtime ? toDelete : toDelete.id);
-          setToDelete(null);
-          ue("Suplidor eliminado");
+          if (toDelete) {
+            const deletedItem = toDelete;
+            const res = await deleteSupplier(runtime ? deletedItem : deletedItem.id);
+            setToDelete(null);
+            ue("Suplidor eliminado", {
+              description: deletedItem.name,
+              duration: 8000,
+              action: runtime && restoreDeleted && res?.result?.version ? {
+                label: "Deshacer",
+                onClick: () => {
+                  restoreDeleted({
+                    resource: "suplidores",
+                    id: deletedItem.id,
+                    version: res.result.version,
+                    databaseId: res.databaseId ?? deletedItem.databaseId,
+                  })
+                    .then(() => ue.success("Suplidor restaurado", { description: deletedItem.name }))
+                    .catch((err) => ue.error(err?.message || "No se pudo restaurar el suplidor."));
+                },
+              } : undefined,
+            });
+          } else {
+            setToDelete(null);
+          }
         }}
       />
     </div>

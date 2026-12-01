@@ -218,6 +218,33 @@ function actions(client) {
       databaseId, method: 'POST', path: '/api/compras/' + purchaseId + '/anular', payload: { version, motivo: reason },
     })),
     saveProduct: record('productos', productPayload), deleteProduct: record('productos'),
+    fetchTrash: async () => {
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 15000);
+      try {
+        const response = await fetch('/api/papelera', {
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.error || 'No se pudo cargar la papelera.');
+        return body;
+      } catch (err) {
+        if (err?.name === 'AbortError') throw new Error('Tiempo de espera agotado al consultar la papelera.');
+        if (err instanceof TypeError || /failed to fetch|networkerror|load failed/i.test(String(err?.message || ''))) {
+          throw new Error('Sin conexión al servidor. No se pudo cargar la papelera.');
+        }
+        throw err;
+      } finally {
+        window.clearTimeout(timer);
+      }
+    },
+    restoreDeleted: durableAction(client, ({ resource, id, version, databaseId }) => ({
+      databaseId,
+      method: 'POST',
+      path: '/api/' + resource + '/' + id + '/restaurar',
+      payload: { version },
+    })),
     fetchProductMovements: async (productId) => {
       const controller = new AbortController();
       const timer = window.setTimeout(() => controller.abort(), 15000);

@@ -409,6 +409,15 @@ export function desktopServer(engine, remote, assetsDirectory, desktopHost = nul
           return send(200, await engine.productMovements(Number(productMovementsMatch[1]), role));
         });
       }
+      if (path === '/api/papelera' && request.method === 'GET') {
+        if (!engine.pool && syncing) await syncing.catch(() => {});
+        return await engine.serial(async () => {
+          const profile = requireAccess();
+          const role = normalizeRole(profile.role);
+          if (!allowedOperation(role, 'GET', '/api/papelera')) throw error('Tu cuenta de cajero no tiene permiso para esta operación.', 403);
+          return send(200, await engine.trash());
+        });
+      }
       if (path === '/api/backup' && request.method === 'GET') {
         const profile = requireAccess();
         if (!allowedOperation(normalizeRole(profile.role), 'GET', '/api/backup')) throw error('Tu cuenta de cajero no tiene permiso para esta operación.', 403);

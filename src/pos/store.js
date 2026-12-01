@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { saleDocumentTotals, saleLineAmounts } from '../domain/sale-pricing.js';
 import { validateState } from './legacy-state.js';
 import { OperationError, fail, text, productCode, id, money, cents, signedCents, quantityUnits, costUnits, decimalUnits } from './operation-fields.js';
-import { contactOperation, settingsOperation } from './contact-operations.js';
+import { contactOperation, restoreContactOperation, settingsOperation } from './contact-operations.js';
 import { backupLayout, exportBackup, rows, tables } from './relational-backup.js';
 import { cashOperation, cashPresentation, lockCash, validateCashRestore } from './cash-operations.js';
 import { isOwner, MAX_CASHIER_DISCOUNT_BPS } from './roles.js';
@@ -654,18 +654,18 @@ async function buildDelta(client, method, path, body, result, databaseLabel, bas
     }
     changes.productosUpsert = await fetchProductsSlice(client, productIds);
     if (priorMovementId !== null) changes.movimientosUpsert = await fetchMovementsSince(client, priorMovementId);
-  } else if (/^\/api\/productos(?:\/\d+)?$/.test(path)) {
+  } else if (/^\/api\/productos(?:\/\d+(?:\/restaurar)?)?$/.test(path)) {
     if (method === 'DELETE') changes.productosDelete = [result.id];
     else changes.productosUpsert = await fetchProductsSlice(client, [result.id]);
     changes.catalogo = (await client.query('SELECT pos_privado.netpos_opciones() AS opciones')).rows[0].opciones;
     if (priorMovementId !== null && method !== 'DELETE') changes.movimientosUpsert = await fetchMovementsSince(client, priorMovementId);
-  } else if (/^\/api\/clientes(?:\/\d+)?$/.test(path)) {
+  } else if (/^\/api\/clientes(?:\/\d+(?:\/restaurar)?)?$/.test(path)) {
     if (method === 'DELETE') changes.clientesDelete = [result.id];
     else changes.clientesUpsert = await fetchCustomersSlice(client, [result.id]);
-  } else if (/^\/api\/suplidores(?:\/\d+)?$/.test(path)) {
+  } else if (/^\/api\/suplidores(?:\/\d+(?:\/restaurar)?)?$/.test(path)) {
     if (method === 'DELETE') changes.suplidoresDelete = [result.id];
     else changes.suplidoresUpsert = await fetchSuppliersSlice(client, [result.id]);
-  } else if (/^\/api\/formulas(?:\/\d+)?$/.test(path)) {
+  } else if (/^\/api\/formulas(?:\/\d+(?:\/restaurar)?)?$/.test(path)) {
     if (method === 'DELETE') changes.formulasDelete = [result.id];
     else {
       changes.formulasUpsert = (await client.query(`SELECT id,version,nombre,factor_costo::double precision AS "factorCosto",
@@ -782,8 +782,8 @@ async function productOperation(client, method, productId, body, occurredAt) {
     )).rowCount;
     if (openWorkshop) fail('Este artículo tiene piezas despachadas en una cuenta de taller abierta.', 409);
     await client.query('DELETE FROM productos_codigos WHERE producto_id=$1', [productId]);
-    await client.query('UPDATE productos SET activo=false,version=version+1,actualizado_en=now() WHERE id=$1', [productId]);
-    return { id: productId };
+    const deleted = (await client.query('UPDATE productos SET activo=false,version=version+1,actualizado_en=now() WHERE id=$1 RETURNING version', [productId])).rows[0];
+    return { id: productId, version: number(deleted.version) };
   }
   const clashWithAlt = (await client.query(
     'SELECT 1 FROM productos_codigos WHERE lower(codigo)=lower($1) AND ($2::bigint IS NULL OR producto_id<>$2) LIMIT 1',
@@ -1200,6 +1200,109 @@ async function restore(client, body, context = {}) {
   return { id: databaseId };
 }
 
+export async function readTrash(pool, databaseLabel = 'PostgreSQL') {
+  const client = await pool.connect();
+  let discardReason;
+  try {
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    await client.query('SELECT pg_advisory_xact_lock_shared($1)', [maintenanceLock]);
+    const version = await snapshotVersion(client, databaseLabel);
+    const [productos, clientes, suplidores, formulas] = await Promise.all([
+      client.query(`
+        SELECT id, version, codigo, referencia, nombre, marca, categoria, ubicacion,
+          stock::double precision AS stock, costo::double precision AS costo,
+          precio1::double precision AS precio1, precio2::double precision AS precio2,
+          actualizado_en
+        FROM public.productos
+        WHERE NOT activo
+        ORDER BY actualizado_en DESC, id DESC
+      `),
+      client.query(`
+        SELECT id, version, nombre, rnc, tel, correo, direccion, actualizado_en
+        FROM public.clientes
+        WHERE NOT activo
+        ORDER BY actualizado_en DESC, id DESC
+      `),
+      client.query(`
+        SELECT id, version, nombre, rnc, contacto, tel, correo, dias_credito, actualizado_en
+        FROM public.suplidores
+        WHERE NOT activo
+        ORDER BY actualizado_en DESC, id DESC
+      `),
+      client.query(`
+        SELECT id, version, nombre, factor_costo::double precision AS "factorCosto",
+          recargo1::double precision AS recargo1, recargo2::double precision AS recargo2,
+          recargo3::double precision AS recargo3, actualizado_en
+        FROM public.formulas_precios
+        WHERE NOT activo
+        ORDER BY actualizado_en DESC, id DESC
+      `),
+    ]);
+    await client.query('COMMIT');
+    return {
+      ...version,
+      productos: productos.rows.map(p => ({
+        id: number(p.id), version: number(p.version), codigo: p.codigo, referencia: p.referencia || '',
+        nombre: p.nombre, marca: p.marca || '', categoria: p.categoria || '', ubicacion: p.ubicacion || '',
+        stock: Number(p.stock), costo: Number(p.costo), precio1: Number(p.precio1), precio2: Number(p.precio2),
+        eliminadoEn: p.actualizado_en ? new Date(p.actualizado_en).toISOString() : null,
+      })),
+      clientes: clientes.rows.map(c => ({
+        id: number(c.id), version: number(c.version), nombre: c.nombre, rnc: c.rnc || '',
+        tel: c.tel || '', correo: c.correo || '', direccion: c.direccion || '',
+        eliminadoEn: c.actualizado_en ? new Date(c.actualizado_en).toISOString() : null,
+      })),
+      suplidores: suplidores.rows.map(s => ({
+        id: number(s.id), version: number(s.version), nombre: s.nombre, rnc: s.rnc || '',
+        contacto: s.contacto || '', tel: s.tel || '', correo: s.correo || '',
+        diasCredito: s.dias_credito === null ? null : number(s.dias_credito),
+        eliminadoEn: s.actualizado_en ? new Date(s.actualizado_en).toISOString() : null,
+      })),
+      formulas: formulas.rows.map(f => ({
+        id: number(f.id), version: number(f.version), nombre: f.nombre,
+        factorCosto: Number(f.factorCosto), recargo1: Number(f.recargo1), recargo2: Number(f.recargo2), recargo3: Number(f.recargo3),
+        eliminadoEn: f.actualizado_en ? new Date(f.actualizado_en).toISOString() : null,
+      })),
+    };
+  } catch (error) {
+    discardReason = await rollbackFailure(client);
+    throw error;
+  } finally {
+    client.release(discardReason);
+  }
+}
+
+async function restoreProductOperation(client, productId, body, occurredAt = null) {
+  for (const key of Object.keys(body)) {
+    if (!['databaseId', 'version'].includes(key)) fail('El formulario contiene campos no admitidos.');
+  }
+  const version = id(body.version, 'la versión');
+  const existingCode = (await client.query('SELECT codigo FROM productos WHERE id=$1', [productId])).rows[0]?.codigo;
+  if (existingCode) {
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', ['producto:' + existingCode.toLowerCase()]);
+  }
+  const previous = (await client.query('SELECT id, codigo, activo, version FROM productos WHERE id=$1 FOR UPDATE', [productId])).rows[0];
+  if (!previous) fail('No se encontró el artículo en la papelera.', 404);
+  if (previous.activo) fail('Este artículo ya está activo en el inventario.', 409);
+  if (number(previous.version) !== version) fail('El artículo cambió. Actualiza la papelera antes de restaurar.', 409);
+  const clash = (await client.query(
+    `SELECT p.codigo, p.nombre
+     FROM productos_codigos pc
+     JOIN productos p ON p.id = pc.producto_id
+     WHERE lower(pc.codigo) = lower($1) AND p.activo AND pc.producto_id <> $2
+     LIMIT 1`,
+    [previous.codigo, productId],
+  )).rows[0];
+  if (clash) {
+    fail(`No se puede restaurar: el código «${previous.codigo}» ahora está asignado como código alternativo de «${clash.codigo} · ${clash.nombre}».`, 409);
+  }
+  const updated = (await client.query(
+    'UPDATE productos SET activo=true, version=version+1, actualizado_en=COALESCE($2::timestamptz, now()) WHERE id=$1 RETURNING version',
+    [productId, occurredAt ?? null],
+  )).rows[0];
+  return { id: productId, version: number(updated.version) };
+}
+
 async function execute(client, method, path, body, actor, occurredAt, context) {
   if (method === 'POST' && ['/api/caja/abrir','/api/caja/cerrar','/api/caja/movimiento'].includes(path)) return cashOperation(client, path, body, actor, occurredAt);
   const voidMatch = path.match(/^\/api\/ventas\/(\d+)\/anular$/);
@@ -1220,6 +1323,10 @@ async function execute(client, method, path, body, actor, occurredAt, context) {
   if (method === 'POST' && path === '/api/cuentas/cobros') return accountPayment(client, 'cobro', body, actor, occurredAt);
   if (method === 'POST' && path === '/api/cuentas/pagos') return accountPayment(client, 'pago', body, actor, occurredAt);
   if (method === 'PUT' && path === '/api/ncf') return ncfSequenceOperation(client, body);
+  const productRestoreMatch = path.match(/^\/api\/productos\/(\d+)\/restaurar$/);
+  if (method === 'POST' && productRestoreMatch) return restoreProductOperation(client, id(Number(productRestoreMatch[1]), 'el artículo'), body, occurredAt);
+  const contactRestoreMatch = path.match(/^\/api\/(clientes|suplidores|formulas)\/(\d+)\/restaurar$/);
+  if (method === 'POST' && contactRestoreMatch) return restoreContactOperation(client, contactRestoreMatch[1], id(Number(contactRestoreMatch[2])), body, occurredAt);
   const productMatch = path.match(/^\/api\/productos\/(\d+)$/);
   if ((path === '/api/productos' && method === 'POST') || (productMatch && ['PUT', 'DELETE'].includes(method))) return productOperation(client, method, productMatch ? id(Number(productMatch[1])) : null, body, occurredAt);
   const contactMatch = path.match(/^\/api\/(clientes|suplidores|formulas)(?:\/(\d+))?$/);

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readProductMovements, readSnapshot, writeOperation } from '../pos/store.js';
+import { readProductMovements, readSnapshot, readTrash, writeOperation } from '../pos/store.js';
 import { CURRENT_BACKUP_VERSION, LEGACY_SYNC_BACKUP_VERSION } from '../pos/relational-backup.js';
 import { readSyncBootstrap, writeSyncOperation, retireSyncStream } from '../pos/sync-operations.js';
 import { stateTag, matchesStateTag, bootstrapTag } from '../pos/state-tag.js';
@@ -218,9 +218,10 @@ async function route(request, { pool, hosting, databaseLabel = 'PostgreSQL', rea
       }
       const isBackupRead = request.method === 'GET' && pathname === '/api/backup';
       const isStateRead = request.method === 'GET' && pathname === '/api/state';
+      const isTrashRead = request.method === 'GET' && pathname === '/api/papelera';
       const isSyncBootstrap = request.method === 'GET' && pathname === '/api/sync/bootstrap';
       const productMovementsMatch = request.method === 'GET' ? /^\/api\/productos\/([1-9]\d*)\/movimientos$/.exec(pathname) : null;
-      if (!isBackupRead && !isStateRead && !isSyncBootstrap && !productMovementsMatch && !['POST', 'PUT', 'DELETE'].includes(request.method)) return json(405, { error: 'Método no permitido.' });
+      if (!isBackupRead && !isStateRead && !isTrashRead && !isSyncBootstrap && !productMovementsMatch && !['POST', 'PUT', 'DELETE'].includes(request.method)) return json(405, { error: 'Método no permitido.' });
       const expectedOrigin = hosting.origin || url.origin;
       const origin = request.headers.get('origin');
       if ((origin && origin !== expectedOrigin) || request.headers.get('sec-fetch-site') === 'cross-site') {
@@ -228,6 +229,9 @@ async function route(request, { pool, hosting, databaseLabel = 'PostgreSQL', rea
       }
       if (isBackupRead) {
         return json(200, await readSnapshot(pool, databaseLabel, true));
+      }
+      if (isTrashRead) {
+        return json(200, await readTrash(pool, databaseLabel));
       }
       if (productMovementsMatch) {
         return json(200, await readProductMovements(pool, Number(productMovementsMatch[1]), { role }));
