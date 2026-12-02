@@ -47,8 +47,9 @@ const string = value => typeof value === 'string';
 const amount = decimal(/^\d{1,12}(?:\.\d{1,2})?$/);
 const signedAmount = decimal(/^-?\d{1,12}(?:\.\d{1,2})?$/);
 const pinCode = value => typeof value === 'string' && /^\d{4,8}$/.test(value.trim());
+const stockOrInlinePin = value => decimalQuantity(value) || (typeof value === 'string' && /^\d{5,16}$/.test(value.trim()));
 const productFields = { codigo: string, referencia: text, nombre: string, marca: string, categoria: string, ubicacion: string,
-  stockMinimo: decimalQuantity, gravado: bool, notificarMinimo: bool, stock: decimalQuantity,
+  stockMinimo: decimalQuantity, gravado: bool, notificarMinimo: bool, stock: stockOrInlinePin,
   costo: cost, precio1: cost, precio2: cost, precio3: cost, motivoAjuste: text, pinAutorizacion: pinCode,
   codigosAlternativos: value => Array.isArray(value) && value.length <= 20 && value.every(name) };
 const contactFields = { nombre: name, rnc: text, tel: text, correo: text };

@@ -76,6 +76,14 @@ function fromProduct(p) {
 }
 const normalizeDecimal = value => value.replace(/^\./, "0.").replace(/^0+(?=\d)/, "");
 const normalizeNonNegativeDraft = value => /^0\d/.test(value) ? value.replace(/^0+(?=\d)/, "") : value;
+function sanitizeStockDraft(raw, preserveLeadingZero = false) {
+  const cleaned = String(raw ?? "").replace(/[^0-9.]/g, "");
+  const firstDot = cleaned.indexOf(".");
+  const singleDot = firstDot === -1
+    ? cleaned
+    : cleaned.slice(0, firstDot + 1) + cleaned.slice(firstDot + 1).replace(/\./g, "");
+  return preserveLeadingZero ? singleDot : normalizeNonNegativeDraft(singleDot);
+}
 function validQuantity(value) {
   return /^(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/.test(value) && Number(value) <= 2147483647;
 }
@@ -95,6 +103,7 @@ function ProductFormSheet({
   formulas,
   rounding,
   restockInsight = null,
+  pinEditActive = false,
   onSave,
 }) {
   const product = draft?.product;
@@ -171,7 +180,8 @@ function ProductFormSheet({
   const reference = form.reference === (product?.reference ?? "") ? form.reference : form.reference.trim();
   const brand = form.brand === product?.brand ? form.brand : form.brand.trim();
   const location = form.location === product?.location ? form.location : form.location.trim().toUpperCase();
-  const stockDelta = product && validQuantity(form.stock)
+  const isInlinePinStock = Boolean(product && pinEditActive && /^\d{5,16}$/.test(form.stock.trim()));
+  const stockDelta = product && !isInlinePinStock && validQuantity(form.stock)
     ? Math.round((Number(form.stock) - Number(product.stock)) * 100) / 100
     : 0;
   const errors = {
@@ -191,7 +201,7 @@ function ProductFormSheet({
         : !validCost
           ? unitError
           : undefined,
-    stock: validQuantity(form.stock) ? undefined : quantityError,
+    stock: validQuantity(form.stock) || isInlinePinStock ? undefined : quantityError,
     minStock: validQuantity(form.minStock) ? undefined : quantityError,
     p1:
       form.prices.p1 === ""
@@ -232,11 +242,11 @@ function ProductFormSheet({
         category: form.category === product?.category ? form.category : form.category.trim(),
         location,
         cost: costDecimal,
-        stock: Number(form.stock),
+        stock: isInlinePinStock ? form.stock.trim() : Number(form.stock),
         minStock: Number(form.minStock),
         notifyMinStock: form.notifyMinStock !== false,
         taxable: form.taxable,
-        ...(stockDelta !== 0 && cleanReason ? { adjustmentReason: cleanReason } : {}),
+        ...((stockDelta !== 0 || isInlinePinStock) && cleanReason ? { adjustmentReason: cleanReason } : {}),
         prices: { p1: Number(p1), p2: Number(p2), p3: Number(p3) },
         pricesExact: { p1, p2, p3 },
         altCodes: [...(form.altCodes || []), ...(altDraft.trim() ? [altDraft] : [])].filter((c, i, arr) => arr.findIndex(x => x.toLowerCase() === c.toLowerCase()) === i),
@@ -473,15 +483,22 @@ function ProductFormSheet({
             <Field
               label="Existencia"
               htmlFor={fieldId("stock")}
+              hint={
+                product && pinEditActive
+                  ? isInlinePinStock
+                    ? "Clave al final · se valida al guardar"
+                    : "Atajo: cantidad + PIN y Enter"
+                  : undefined
+              }
               error={submitted ? errors.stock : undefined}
             >
               <Input
                 id={fieldId("stock")}
                 disabled={locked}
                 aria-invalid={submitted && !!errors.stock}
-                type="number"
+                type="text"
                 inputMode="decimal"
-                step="0.01"
+                autoComplete="off"
                 value={form.stock}
                 onFocus={(e) => {
                   if (e.currentTarget.value === "0") set("stock", "");
@@ -490,7 +507,13 @@ function ProductFormSheet({
                 onBlur={() => {
                   if (form.stock === "") set("stock", "0");
                 }}
-                onChange={(e) => set("stock", normalizeNonNegativeDraft(e.target.value))}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && product && !locked) {
+                    e.preventDefault();
+                    handleSubmit();
+                  }
+                }}
+                onChange={(e) => set("stock", sanitizeStockDraft(e.target.value, Boolean(product && pinEditActive)))}
                 placeholder="0"
                 className={inputClass}
               />
@@ -552,20 +575,26 @@ function ProductFormSheet({
               </Button>
             </div>
           )}
-          {product && stockDelta !== 0 && (
+          {product && (stockDelta !== 0 || isInlinePinStock) && (
             <div className="space-y-2.5 rounded-xl border border-border bg-card p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs font-semibold text-foreground">{"Ajuste manual de existencia"}</p>
-                <span
-                  className={cn(
-                    "rounded-full px-2.5 py-0.5 text-xs font-semibold tabular-nums",
-                    stockDelta > 0
-                      ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
-                      : "bg-accent text-primary",
-                  )}
-                >
-                  {stockDelta > 0 ? `+${stockDelta} uds.` : `−${Math.abs(stockDelta)} uds.`}
-                </span>
+                {isInlinePinStock ? (
+                  <span className="rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                    {"Clave rápida al final"}
+                  </span>
+                ) : (
+                  <span
+                    className={cn(
+                      "rounded-full px-2.5 py-0.5 text-xs font-semibold tabular-nums",
+                      stockDelta > 0
+                        ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                        : "bg-accent text-primary",
+                    )}
+                  >
+                    {stockDelta > 0 ? `+${stockDelta} uds.` : `−${Math.abs(stockDelta)} uds.`}
+                  </span>
+                )}
               </div>
               <Field
                 label="Motivo del ajuste (opcional)"

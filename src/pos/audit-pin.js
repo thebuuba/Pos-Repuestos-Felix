@@ -33,6 +33,27 @@ export function verifyEditPin(rawPin, storedHash) {
   return digest.length === expected.length && timingSafeEqual(digest, expected);
 }
 
+export function extractInlineStockPin(rawStock, storedHash) {
+  if (!storedHash || typeof storedHash !== 'string') return null;
+  if (typeof rawStock !== 'string' && typeof rawStock !== 'number') return null;
+  const raw = String(rawStock).trim();
+  if (!/^\d{5,16}$/.test(raw)) return null;
+  const maxPinLen = Math.min(8, raw.length - 1);
+  for (let pinLen = 4; pinLen <= maxPinLen; pinLen += 1) {
+    const pinCandidate = raw.slice(-pinLen);
+    const qtyPart = raw.slice(0, -pinLen);
+    const qtyNumber = Number(qtyPart);
+    if (!Number.isSafeInteger(qtyNumber) || qtyNumber < 0 || qtyNumber > 2147483647) continue;
+    if (verifyEditPin(pinCandidate, storedHash)) {
+      return {
+        stock: String(qtyNumber),
+        pin: pinCandidate,
+      };
+    }
+  }
+  return null;
+}
+
 export async function hasPinColumn(client) {
   const row = (await client.query(`
     SELECT 1 FROM information_schema.columns

@@ -180,6 +180,10 @@ export function PinUnlockBadge({ active }) {
   );
 }
 
+export function isInlineStockPinCandidate(stockValue, pinEditActive) {
+  return Boolean(pinEditActive && /^\d{5,16}$/.test(String(stockValue ?? "").trim()));
+}
+
 export function usePinAuthorization(pinEditActive) {
   const [pending, setPending] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -187,9 +191,29 @@ export function usePinAuthorization(pinEditActive) {
   const pendingRef = useRef(null);
   pendingRef.current = pending;
 
-  const runWithPin = useCallback(async ({ title, description, execute }) => {
+  const runWithPin = useCallback(async ({ title, description, fallbackDescription, tryDirectFirst = false, execute }) => {
     if (!pinEditActive) {
       return execute(undefined);
+    }
+    if (tryDirectFirst) {
+      try {
+        return await execute(undefined);
+      } catch (err) {
+        if (err?.code !== "PIN_REQUIRED" && err?.code !== "PIN_INVALID") {
+          throw err;
+        }
+        return new Promise((resolve, reject) => {
+          setError(null);
+          setBusy(false);
+          setPending({
+            title,
+            description: fallbackDescription || description,
+            execute,
+            resolve,
+            reject,
+          });
+        });
+      }
     }
     const cached = getCachedEditPin();
     if (cached) {

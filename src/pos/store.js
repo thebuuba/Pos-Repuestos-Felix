@@ -16,10 +16,12 @@ import { heldSaleOperation, presentHeldSale } from './held-sale-operations.js';
 import {
   buildAuditForOperation,
   diffProductChanges,
+  extractInlineStockPin,
   hasAuditTable,
   hasPinColumn,
   presentAuditRow,
   readAuditLog,
+  readConfiguredPinHash,
   recordAuditEvent,
   recordAuditFailureStandalone,
   requireEditPinIfActive,
@@ -779,10 +781,22 @@ function parseAltCodes(raw, mainCode) {
 }
 async function productOperation(client, method, productId, body, occurredAt, actor = null, context = null) {
   let code, stock, amounts, altCodes, oldAlts = [];
+  let effectivePin = body.pinAutorizacion;
+  let usedInlineStockPin = false;
   if (method !== 'DELETE') {
     code = productCode(body.codigo);
     altCodes = parseAltCodes(body.codigosAlternativos, code);
-    stock = quantityUnits(body.stock, 'las existencias'); amounts = prices(body);
+    let rawStock = body.stock;
+    if (method === 'PUT' && productId && !effectivePin) {
+      const storedHash = await readConfiguredPinHash(client);
+      const inline = extractInlineStockPin(rawStock, storedHash);
+      if (inline) {
+        rawStock = inline.stock;
+        effectivePin = inline.pin;
+        usedInlineStockPin = true;
+      }
+    }
+    stock = quantityUnits(rawStock, 'las existencias'); amounts = prices(body);
     const oldCode = productId ? (await client.query('SELECT codigo FROM productos WHERE id=$1', [productId])).rows[0]?.codigo : null;
     oldAlts = productId ? (await client.query('SELECT codigo FROM productos_codigos WHERE producto_id=$1', [productId])).rows.map(r => r.codigo) : [];
     const locks = [...new Set([code, oldCode, ...(altCodes ?? []), ...oldAlts].filter(Boolean).map(c => c.toLowerCase()))].sort();
@@ -872,7 +886,7 @@ async function productOperation(client, method, productId, body, occurredAt, act
     const diff = diffProductChanges(previous, nextCandidate, oldAlts, altCodes, customReason);
     let pinVerified = false;
     if (diff.hasChanges) {
-      const pinCheck = await requireEditPinIfActive(client, body.pinAutorizacion, actor, {
+      const pinCheck = await requireEditPinIfActive(client, effectivePin, actor, {
         modulo: 'inventario',
         entidad: 'producto',
         entidadId: productId,
@@ -914,7 +928,10 @@ async function productOperation(client, method, productId, body, occurredAt, act
   }
   const moveReason = customReason || (previous ? 'Ajuste desde catálogo' : 'Existencia inicial');
   await movement(client, savedId, stock - quantityUnits(previous?.stock ?? 0, 'las existencias'), stock, previous ? 'ajuste' : 'apertura', null, moveReason, occurredAt);
-  return { id: savedId };
+  return {
+    id: savedId,
+    ...(usedInlineStockPin ? { resolvedStock: Number(quantityText(stock)), inlineStockPinUsed: true } : {}),
+  };
 }
 
 export async function readProductMovements(pool, productId, { limit = 100, role = 'dueno' } = {}) {

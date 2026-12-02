@@ -27,6 +27,7 @@ export function QuickStockAdjustDialog({
   product,
   open,
   onOpenChange,
+  pinEditActive = false,
   onSave,
 }) {
   const [mode, setMode] = useState("remove"); // 'remove' | 'set'
@@ -44,16 +45,18 @@ export function QuickStockAdjustDialog({
   }, [open, product?.id, product?.version]);
 
   const currentStock = Number(product?.stock) || 0;
-  const parsed = Number(value);
-  const validNum = value.trim() !== "" && Number.isFinite(parsed) && parsed >= 0;
-  const nextStock = !validNum
+  const trimmed = value.trim();
+  const isInlinePinCandidate = Boolean(mode === "set" && pinEditActive && /^\d{5,16}$/.test(trimmed));
+  const parsed = Number(trimmed);
+  const validNum = isInlinePinCandidate || (trimmed !== "" && Number.isFinite(parsed) && parsed >= 0);
+  const nextStock = !validNum || isInlinePinCandidate
     ? null
     : mode === "remove"
       ? Math.round((currentStock - parsed) * 100) / 100
       : Math.round(parsed * 100) / 100;
   const delta = nextStock === null ? 0 : Math.round((nextStock - currentStock) * 100) / 100;
   const invalidNegative = nextStock !== null && nextStock < 0;
-  const noChange = nextStock !== null && delta === 0;
+  const noChange = !isInlinePinCandidate && nextStock !== null && delta === 0;
 
   const submitDisabled = sending || !validNum || invalidNegative || noChange || !reason.trim();
 
@@ -62,7 +65,7 @@ export function QuickStockAdjustDialog({
     setSending(true);
     setError(null);
     try {
-      await onSave({
+      const saved = await onSave({
         databaseId: product.databaseId,
         id: product.id,
         version: product.version,
@@ -73,7 +76,7 @@ export function QuickStockAdjustDialog({
         category: product.category ?? "",
         location: product.location ?? "",
         cost: product.costExact ?? String(product.cost),
-        stock: String(nextStock),
+        stock: isInlinePinCandidate ? trimmed : String(nextStock),
         minStock: String(product.minStock ?? 0),
         notifyMinStock: product.notifyMinStock !== false,
         taxable: product.taxable,
@@ -82,8 +85,9 @@ export function QuickStockAdjustDialog({
         altCodes: product.altCodes ?? [],
         adjustmentReason: reason.trim(),
       });
+      const finalStock = saved?.result?.resolvedStock ?? nextStock;
       ue.success("Existencia ajustada", {
-        description: `${product.name}: ${formatNumber(currentStock)} → ${formatNumber(nextStock)} uds.`,
+        description: `${product.name}: ${formatNumber(currentStock)} → ${formatNumber(finalStock)} uds.`,
       });
       onOpenChange(false);
     } catch (cause) {
@@ -148,18 +152,23 @@ export function QuickStockAdjustDialog({
             <Field
               label={mode === "remove" ? "Unidades a sacar" : "Existencia física actual"}
               htmlFor="quick-stock-qty"
+              hint={mode === "set" && pinEditActive ? "Atajo: cantidad real + PIN y Enter" : undefined}
               className="flex-1"
             >
               <Input
                 id="quick-stock-qty"
-                type="number"
+                type="text"
                 inputMode="decimal"
-                min="0"
-                step="any"
+                autoComplete="off"
                 autoFocus
                 disabled={sending}
                 value={value}
-                onChange={(e) => setValue(e.target.value)}
+                onChange={(e) => {
+                  const raw = e.target.value.replace(/[^0-9.]/g, "");
+                  const firstDot = raw.indexOf(".");
+                  const singleDot = firstDot === -1 ? raw : raw.slice(0, firstDot + 1) + raw.slice(firstDot + 1).replace(/\./g, "");
+                  setValue(singleDot);
+                }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !submitDisabled) {
                     e.preventDefault();
@@ -193,20 +202,24 @@ export function QuickStockAdjustDialog({
             <span
               className={cn(
                 "font-semibold tabular-nums",
-                invalidNegative
-                  ? "text-primary"
-                  : delta < 0
-                    ? "text-amber-700 dark:text-amber-400"
-                    : delta > 0
-                      ? "text-emerald-700 dark:text-emerald-400"
-                      : "text-muted-foreground",
+                isInlinePinCandidate
+                  ? "text-emerald-700 dark:text-emerald-400"
+                  : invalidNegative
+                    ? "text-primary"
+                    : delta < 0
+                      ? "text-amber-700 dark:text-amber-400"
+                      : delta > 0
+                        ? "text-emerald-700 dark:text-emerald-400"
+                        : "text-muted-foreground",
               )}
             >
-              {nextStock === null
-                ? "—"
-                : invalidNegative
-                  ? "Supera la existencia actual"
-                  : `Quedará en ${formatNumber(nextStock)} uds. (${delta > 0 ? `+${formatNumber(delta)}` : formatNumber(delta)})`}
+              {isInlinePinCandidate
+                ? "Clave al final · se validará al guardar"
+                : nextStock === null
+                  ? "—"
+                  : invalidNegative
+                    ? "Supera la existencia actual"
+                    : `Quedará en ${formatNumber(nextStock)} uds. (${delta > 0 ? `+${formatNumber(delta)}` : formatNumber(delta)})`}
             </span>
           </div>
 

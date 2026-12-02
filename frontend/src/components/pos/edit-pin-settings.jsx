@@ -88,7 +88,7 @@ export function EditPinSettings({ settings, runtime, onUpdateSettings }) {
   return (
     <SectionCard
       title="PIN de autorización para editar artículos"
-      description="Exige una clave de 4 dígitos (hasta 8) antes de guardar cambios, ajustar existencias o eliminar un artículo existente. Todo queda registrado en la Bitácora de actividad."
+      description="Exige una clave de 4 dígitos (hasta 8) antes de guardar cambios, ajustar existencias o eliminar un artículo existente. También puedes escribir la existencia seguida de tu PIN y pulsar Enter para guardar directo."
       icon={isActive ? Lock : LockOpen}
       className="mt-6"
       actions={

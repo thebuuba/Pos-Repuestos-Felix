@@ -7,7 +7,7 @@ import { businessMonthIso } from "../lib/dates.js";
 import { PageHeader } from "../components/pos/page-header.jsx";
 import { MiniStat } from "../components/pos/section-card.jsx";
 import { Calendar } from "lucide-react";
-import { formatMoney } from "../lib/format.js";
+import { formatMoney, formatNumber } from "../lib/format.js";
 import { Receipt } from "lucide-react";
 import { Truck } from "lucide-react";
 import { Package } from "lucide-react";
@@ -16,7 +16,7 @@ import { toast as ue } from "sonner";
 import { PurchasesHistoryTable } from "../components/pos/purchases-history-table.jsx";
 import { BarcodeLabelsDialog } from "../components/pos/barcode-labels-dialog.jsx";
 import { ProductFormSheet } from "../components/pos/product-form-sheet.jsx";
-import { PinUnlockBadge, usePinAuthorization } from "../components/pos/pin-auth-dialog.jsx";
+import { PinUnlockBadge, isInlineStockPinCandidate, usePinAuthorization } from "../components/pos/pin-auth-dialog.jsx";
 import { cents, decimalUnits } from "../../../src/pos/operation-fields.js";
 import { needsRestock } from "../components/pos/inventory-table.jsx";
 import { buildRestockIntelligence } from "../data/restock-intelligence.js";
@@ -250,12 +250,18 @@ function PurchasesPage() {
           formulas={formulas}
           rounding={settings.rounding}
           restockInsight={editDraft?.product && restockInsights ? restockInsights.byProductId.get(editDraft.product.id) ?? null : null}
+          pinEditActive={pinProtected}
           onSave={async (p) => {
             let result;
             try {
+              const inlineCandidate = isInlineStockPinCandidate(p.stock, pinProtected);
               result = await runWithPin({
                 title: "Autorizar cambios en artículo",
                 description: `${p.code} · ${p.name}`,
+                tryDirectFirst: inlineCandidate,
+                fallbackDescription: inlineCandidate
+                  ? `Vas a guardar existencia: ${formatNumber(Number(p.stock))} uds. en ${p.code}. Si pusiste tu PIN al final del número, cancela y corrígelo.`
+                  : undefined,
                 execute: (authPin) => saveProduct(authPin ? { ...p, authPin } : p),
               });
             } catch (err) {

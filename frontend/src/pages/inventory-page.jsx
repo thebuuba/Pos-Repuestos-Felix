@@ -11,7 +11,7 @@ import { ProductFormSheet } from "../components/pos/product-form-sheet.jsx";
 import { ProductKardexDialog } from "../components/pos/product-kardex-dialog.jsx";
 import { QuickStockAdjustDialog } from "../components/pos/quick-stock-adjust-dialog.jsx";
 import { BarcodeLabelsDialog } from "../components/pos/barcode-labels-dialog.jsx";
-import { PinUnlockBadge, usePinAuthorization } from "../components/pos/pin-auth-dialog.jsx";
+import { PinUnlockBadge, isInlineStockPinCandidate, usePinAuthorization } from "../components/pos/pin-auth-dialog.jsx";
 import { toast as ue } from "sonner";
 import { ConfirmDialog } from "../components/pos/confirm-dialog.jsx";
 import { Fragment, useCallback, useMemo, useRef, useState } from "react";
@@ -179,21 +179,31 @@ function InventoryPage() {
         formulas={formulas}
         rounding={settings.rounding}
         restockInsight={draft?.product && restockInsights ? restockInsights.byProductId.get(draft.product.id) ?? null : null}
+        pinEditActive={pinProtected}
         onSave={async (p) => {
           try {
+            let saved;
             if (draft?.product) {
-              await runWithPin({
+              const inlineCandidate = isInlineStockPinCandidate(p.stock, pinProtected);
+              saved = await runWithPin({
                 title: "Autorizar cambios en artículo",
                 description: `${p.code} · ${p.name}`,
+                tryDirectFirst: inlineCandidate,
+                fallbackDescription: inlineCandidate
+                  ? `Vas a guardar existencia: ${formatNumber(Number(p.stock))} uds. en ${p.code}. Si pusiste tu PIN al final del número, cancela y corrígelo.`
+                  : undefined,
                 execute: (authPin) => saveProduct(authPin ? { ...p, authPin } : p),
               });
             } else {
-              await saveProduct(p);
+              saved = await saveProduct(p);
             }
+            const resolvedStock = saved?.result?.resolvedStock;
             ue.success(
               draft?.product ? "Artículo actualizado" : "Artículo creado",
               {
-                description: `${p.code} · ${p.name}`,
+                description: resolvedStock !== undefined
+                  ? `${p.code} · Existencia guardada: ${formatNumber(resolvedStock)} uds.`
+                  : `${p.code} · ${p.name}`,
               },
             );
             setSheetOpen(false);
@@ -213,13 +223,19 @@ function InventoryPage() {
           product={adjustProduct}
           open={Boolean(adjustProduct)}
           onOpenChange={(open) => !open && setAdjustProductId(null)}
-          onSave={(payload) =>
-            runWithPin({
+          pinEditActive={pinProtected}
+          onSave={(payload) => {
+            const inlineCandidate = isInlineStockPinCandidate(payload.stock, pinProtected);
+            return runWithPin({
               title: "Autorizar ajuste de existencia",
               description: `${payload.code} · ${payload.name}`,
+              tryDirectFirst: inlineCandidate,
+              fallbackDescription: inlineCandidate
+                ? `Vas a guardar existencia: ${formatNumber(Number(payload.stock))} uds. en ${payload.code}. Si pusiste tu PIN al final del número, cancela y corrígelo.`
+                : undefined,
               execute: (authPin) => saveProduct(authPin ? { ...payload, authPin } : payload),
-            })
-          }
+            });
+          }}
         />
       )}
       <BarcodeLabelsDialog

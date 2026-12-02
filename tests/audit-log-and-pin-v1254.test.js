@@ -130,6 +130,37 @@ test('API + Roles + Windows offline SQLite: PIN de autorización para editar pro
   assert.match(editEvent.detalle, /Existencia: 15 → 18/);
   assert.match(editEvent.detalle, /PIN verificado/);
 
+  // 8b. Atajo rápido: PIN pegado al final de Existencia ('174820' -> guarda 17; '04820' -> guarda 0; '304829' -> 403 PIN_REQUIRED sin alterar stock)
+  const inline17 = await write('PUT', `/api/productos/${p2.id}`, {
+    version: p2.version, codigo: p2.codigo, nombre: p2.nombre,
+    costo: '100', precio1: '320', precio2: '280', precio3: '280', stock: '174820',
+  }, ownerActor);
+  assert.equal(inline17.result.resolvedStock, 17);
+  assert.equal(inline17.result.inlineStockPinUsed, true);
+  const p2b = inline17.state.productos.find(p => p.id === p2.id);
+  assert.equal(p2b.stock, 17);
+  const inline0 = await write('PUT', `/api/productos/${p2b.id}`, {
+    version: p2b.version, codigo: p2b.codigo, nombre: p2b.nombre,
+    costo: '100', precio1: '320', precio2: '280', precio3: '280', stock: '04820',
+  }, ownerActor);
+  assert.equal(inline0.result.resolvedStock, 0);
+  const p2c = inline0.state.productos.find(p => p.id === p2b.id);
+  assert.equal(p2c.stock, 0);
+  await assert.rejects(
+    write('PUT', `/api/productos/${p2c.id}`, {
+      version: p2c.version, codigo: p2c.codigo, nombre: p2c.nombre,
+      costo: '100', precio1: '320', precio2: '280', precio3: '280', stock: '304829',
+    }, ownerActor),
+    err => err.status === 403 && err.code === 'PIN_REQUIRED',
+  );
+  // Volver a 18 con atajo para continuar el flujo de venta siguiente
+  const inline18 = await write('PUT', `/api/productos/${p2c.id}`, {
+    version: p2c.version, codigo: p2c.codigo, nombre: p2c.nombre,
+    costo: '100', precio1: '320', precio2: '280', precio3: '280', stock: '184820',
+  }, ownerActor);
+  const p2Ready = inline18.state.productos.find(p => p.id === p2c.id);
+  assert.equal(p2Ready.stock, 18);
+
   // 9. Venta con actualizarPrecioCatalogo=true: cajero bloqueado por rol; dueño exige PIN; con PIN válido actualiza catálogo
   const sPreSale = await readSnapshot(cloud, 'Prueba');
   const contado = sPreSale.state.clientes.find(c => c.esContado);
@@ -137,7 +168,7 @@ test('API + Roles + Windows offline SQLite: PIN de autorización para editar pro
     write('POST', '/api/ventas', {
       cajaId: turn.result.id, clienteId: contado.id, versionConfiguracion: sPreSale.state.configuracionVersion,
       condicion: 'Contado', tipoComprobante: 'B02', metodoPago: 'efectivo',
-      items: [{ productoId: p2.id, versionProducto: p2.version, nivelPrecio: 'precio1', cantidad: '1', precioUnitario: '340', actualizarPrecioCatalogo: true }],
+      items: [{ productoId: p2Ready.id, versionProducto: p2Ready.version, nivelPrecio: 'precio1', cantidad: '1', precioUnitario: '340', actualizarPrecioCatalogo: true }],
     }, cashierActor),
     err => err.status === 403,
   );
@@ -145,7 +176,7 @@ test('API + Roles + Windows offline SQLite: PIN de autorización para editar pro
     write('POST', '/api/ventas', {
       cajaId: turn.result.id, clienteId: contado.id, versionConfiguracion: sPreSale.state.configuracionVersion,
       condicion: 'Contado', tipoComprobante: 'B02', metodoPago: 'efectivo',
-      items: [{ productoId: p2.id, versionProducto: p2.version, nivelPrecio: 'precio1', cantidad: '1', precioUnitario: '340', actualizarPrecioCatalogo: true }],
+      items: [{ productoId: p2Ready.id, versionProducto: p2Ready.version, nivelPrecio: 'precio1', cantidad: '1', precioUnitario: '340', actualizarPrecioCatalogo: true }],
     }, ownerActor),
     err => err.status === 403 && err.code === 'PIN_REQUIRED',
   );
@@ -153,9 +184,9 @@ test('API + Roles + Windows offline SQLite: PIN de autorización para editar pro
     cajaId: turn.result.id, clienteId: contado.id, versionConfiguracion: sPreSale.state.configuracionVersion,
     condicion: 'Contado', tipoComprobante: 'B02', metodoPago: 'efectivo',
     pinAutorizacion: '4820',
-    items: [{ productoId: p2.id, versionProducto: p2.version, nivelPrecio: 'precio1', cantidad: '1', precioUnitario: '340', actualizarPrecioCatalogo: true }],
+    items: [{ productoId: p2Ready.id, versionProducto: p2Ready.version, nivelPrecio: 'precio1', cantidad: '1', precioUnitario: '340', actualizarPrecioCatalogo: true }],
   }, ownerActor);
-  assert.equal(saleOk.state.productos.find(p => p.id === p2.id).precio1, 340);
+  assert.equal(saleOk.state.productos.find(p => p.id === p2Ready.id).precio1, 340);
 
   // 10. Eliminar producto existente exige PIN
   const pDel = saleOk.state.productos.find(p => p.id === prod2.result.id);
@@ -227,18 +258,20 @@ test('API + Roles + Windows offline SQLite: PIN de autorización para editar pro
     }, randomUUID(), ownerActor),
     err => err.status === 403 && err.code === 'PIN_INVALID',
   );
-  await engine.write('PUT', `/api/productos/${localP.id}`, {
+  const offlineInline = await engine.write('PUT', `/api/productos/${localP.id}`, {
     databaseId: localSnap.databaseId, version: localP.version, codigo: localP.codigo,
-    nombre: localP.nombre, costo: '100', precio1: '360', precio2: '280', precio3: '280', stock: String(localP.stock),
-    pinAutorizacion: '4820',
+    nombre: localP.nombre, costo: '100', precio1: '360', precio2: '280', precio3: '280', stock: '254820',
   }, randomUUID(), ownerActor);
+  assert.equal(offlineInline.result.resolvedStock, 25);
   assert.equal(engine.status().pending, 1);
 
   const synced = await engine.synchronize(remote, ownerActor);
   assert.equal(synced.pending, 0, JSON.stringify(synced));
   assert.equal(synced.conflict, null);
   const cloudAfterSync = await readSnapshot(cloud, 'Prueba');
-  assert.equal(cloudAfterSync.state.productos.find(p => p.codigo === 'PIN-001').precio1, 360);
+  const cloudP = cloudAfterSync.state.productos.find(p => p.codigo === 'PIN-001');
+  assert.equal(cloudP.precio1, 360);
+  assert.equal(cloudP.stock, 25, 'El atajo de existencia+PIN offline debe sincronizar con 25 exactos en la nube');
 
   // 13. Cambiar y desactivar PIN requiere PIN actual correcto
   await assert.rejects(
@@ -374,12 +407,53 @@ test('E2E navegador: Bitácora en Panel, activar PIN en Configuración, validaci
   await page.getByRole('button', { name: 'Confirmar PIN' }).click();
   await page.locator('#owner-edit-pin-input').waitFor({ state: 'hidden' });
 
-  // 6. Volver al Panel -> confirmar diff «antes → después» y alerta de PIN fallido en Actividad (1440px, 13" 1280px y móvil 390px)
+  // 5b. Atajo rápido con PIN pegado al final de Existencia:
+  // Editar artículo -> escribir '174820' y pulsar Enter -> guarda directo en 17 sin abrir modal de PIN
+  await page.getByRole('table').getByRole('button', { name: 'Editar', exact: true }).first().click();
+  const editSheet2 = page.getByRole('dialog');
+  const stockField = editSheet2.getByLabel('Existencia');
+  await stockField.fill('174820');
+  await stockField.press('Enter');
+  await editSheet2.waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('#owner-edit-pin-input').count(), 0, 'Con PIN válido al final de Existencia no debe abrir el modal de PIN');
+  const stockCell = page.getByRole('table').locator('.inv-stock-meter .font-semibold').first();
+  await stockCell.filter({ hasText: /^17$/ }).waitFor();
+
+  // Ajustar existencia -> Fijar cantidad real -> escribir '04820' (cero!) y Enter -> guarda directo en 0 sin modal
+  await page.getByRole('table').getByRole('button', { name: /Ajustar existencia/i }).first().click();
+  const stockDlg3 = page.getByRole('dialog');
+  await stockDlg3.getByRole('button', { name: 'Fijar cantidad real' }).click();
+  await stockDlg3.locator('#quick-stock-qty').fill('04820');
+  await stockDlg3.locator('#quick-stock-qty').press('Enter');
+  await stockDlg3.waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('#owner-edit-pin-input').count(), 0, '0 + PIN válido debe guardar 0 directo sin modal');
+  await stockCell.filter({ hasText: /^0$/ }).waitFor();
+
+  // Error de dedo al final ('304829') -> NO guarda 304,829; abre modal con aviso claro del número para cancelar
+  await page.getByRole('table').getByRole('button', { name: 'Editar', exact: true }).first().click();
+  const editSheet3 = page.getByRole('dialog');
+  const stockField3 = editSheet3.getByLabel('Existencia');
+  await stockField3.fill('304829');
+  await stockField3.press('Enter');
+  await page.locator('#owner-edit-pin-input').waitFor();
+  await page.getByText(/304,829 uds\./).first().waitFor();
+  await page.getByRole('button', { name: 'Cancelar' }).last().click();
+  await page.locator('#owner-edit-pin-input').waitFor({ state: 'hidden' });
+  await page.keyboard.press('Escape');
+  await editSheet3.waitFor({ state: 'hidden' });
+  await stockCell.filter({ hasText: /^0$/ }).waitFor();
+
+  // 6. Volver al Panel -> confirmar diffs en Actividad y alerta de PIN fallido en Ver todo (1440px, 13" 1280px y móvil 390px)
   await page.goto(origin + '/panel');
   const cardAfter = page.locator('[data-activity-log-card="true"]');
   await cardAfter.getByRole('heading', { name: 'Actividad' }).waitFor();
-  await cardAfter.getByText(/Intento fallido de editar/i).first().waitFor();
-  await cardAfter.getByText(/RD\$ 900\.00 → RD\$ 950\.00/).first().waitFor();
+  await cardAfter.getByText(/Existencia: 17 → 0/).first().waitFor();
+  await cardAfter.getByRole('button', { name: 'Ver todo' }).click();
+  const fullLogDlg = page.getByRole('dialog');
+  await fullLogDlg.getByText(/Intento fallido de editar/i).first().waitFor();
+  await fullLogDlg.getByText(/RD\$ 900\.00 → RD\$ 950\.00/).first().waitFor();
+  await page.keyboard.press('Escape');
+  await fullLogDlg.waitFor({ state: 'hidden' });
 
   // Verificar sin desbordamiento horizontal en escritorio 1440px, laptop 13" (1280x720) y móvil 390px
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'Overflow horizontal en escritorio 1440px');
