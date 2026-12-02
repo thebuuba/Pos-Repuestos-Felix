@@ -241,6 +241,7 @@ function CartTable({
   onPriceChange,
   onUpdateCatalogPriceChange,
   canUpdateCatalogPrice = false,
+  staleByKey = null,
   onRemove,
   onClear,
 }) {
@@ -347,6 +348,15 @@ function CartTable({
                             {"Solo "}
                             {line.product.stock}
                             {" en stock"}
+                          </span>
+                        )}
+                        {staleByKey?.[line.key] && (
+                          <span
+                            data-stale-line={line.key}
+                            className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300"
+                          >
+                            <TriangleAlert className="h-3 w-3 shrink-0" />
+                            {staleByKey[line.key].label}
                           </span>
                         )}
                       </div>

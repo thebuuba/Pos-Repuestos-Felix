@@ -171,6 +171,58 @@ test('E2E v1.2.50: Cliente→Crédito automático, Ventas en espera compacta/arr
   await page.getByRole('heading', { name: 'Ticket de prueba' }).waitFor();
   await page.keyboard.press('Escape');
 
+  // 6. Sincronización inteligente de carrito cuando el catálogo cambia en otro equipo:
+  //    (a) Si solo cambia el stock/versión (otra PC vende), el carrito sincroniza solo sin bloquear.
+  //    (b) Si cambia el precio, marca la fila exacta y "Actualizar carrito con el catálogo" lo resuelve en 1 clic sin perder la cantidad.
+  await page.goto(origin + '/ventas');
+  const s2 = page.locator('[data-sale-search]');
+  await s2.waitFor();
+  await s2.fill('33204');
+  await s2.press('Enter');
+  await page.locator('.sale-cart tbody tr').first().waitFor();
+
+  // Simular cambio SOLO de stock desde otra PC (mismo precio RD$ 110, mismo ITBIS)
+  const snapA = await (await fetch(origin + '/api/state')).json();
+  const prodA = snapA.state.productos.find((p) => p.codigo === '33204');
+  const putProd = async (p, patch) => {
+    const res = await fetch(`${origin}/api/productos/${p.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID() },
+      body: JSON.stringify({
+        databaseId,
+        version: p.version,
+        codigo: p.codigo,
+        nombre: p.nombre,
+        stock: patch.stock ?? p.stock,
+        costo: p.costo,
+        precio1: patch.precio1 ?? p.precio1,
+        precio2: p.precio2,
+        precio3: p.precio3,
+        gravado: p.gravado,
+      }),
+    });
+    assert.equal(res.status, 200, await res.clone().text());
+  };
+  await putProd(prodA, { stock: 10 });
+  await page.getByRole('button', { name: /Actualizar datos/i }).click();
+  await page.waitForTimeout(350);
+  // No debe aparecer bloqueo ni botón "Actualizar carrito con el catálogo"
+  assert.equal(await page.locator('[data-stale-line]').count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Actualizar carrito con el catálogo' }).count(), 0);
+
+  // Ahora simular cambio de PRECIO desde otra PC (110 -> 135)
+  const snapB = await (await fetch(origin + '/api/state')).json();
+  const prodB = snapB.state.productos.find((p) => p.codigo === '33204');
+  await putProd(prodB, { precio1: 135 });
+  await page.getByRole('button', { name: /Actualizar datos/i }).click();
+  await page.locator('[data-stale-line]').first().waitFor();
+  assert.match(await page.locator('[data-stale-line]').first().innerText(), /Precio cambió.*110\.00.*135\.00/);
+  await page.getByRole('button', { name: 'Actualizar carrito con el catálogo' }).click();
+  await page.locator('[data-stale-line]').waitFor({ state: 'hidden' });
+  await page.getByRole('button', { name: 'Exacto', exact: true }).click();
+  await page.getByRole('button', { name: /Registrar venta/i }).click();
+  await page.getByRole('heading', { name: 'Venta registrada' }).waitFor();
+
   assert.deepEqual(pageErrors, [], `errores en página: ${pageErrors.join('; ')}`);
   void pOther;
 });

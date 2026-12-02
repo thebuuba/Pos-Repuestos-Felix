@@ -143,6 +143,87 @@ export function SaleDraftProvider({ children }) {
     () => new Map(products.map((p) => [p.id, p])),
     [products],
   );
+
+  // Sincroniza automáticamente líneas cuya única diferencia es stock/versión (otra PC vendió o entró compra)
+  // sin interrumpir la venta; si cambió precio, ITBIS o fue eliminado, lo marca explícitamente para confirmación en 1 clic.
+  const staleByKey = useMemo(() => {
+    const map = {};
+    for (const item of items) {
+      const live = catalog.get(item.product.id);
+      if (!live) {
+        map[item.key] = { kind: "deleted", label: "Eliminado del catálogo" };
+        continue;
+      }
+      if (live.version === item.product.version) continue;
+      const oldPrice = Number((item.product.pricesExact ?? item.product.prices)?.[item.priceLevel] ?? 0);
+      const newPrice = Number((live.pricesExact ?? live.prices)?.[item.priceLevel] ?? 0);
+      const priceChanged = !item.priceEdited && oldPrice !== newPrice;
+      const taxChanged = Boolean(item.product.taxable) !== Boolean(live.taxable);
+      if (priceChanged || taxChanged) {
+        map[item.key] = {
+          kind: "changed",
+          priceChanged,
+          taxChanged,
+          oldPrice,
+          newPrice,
+          label: priceChanged
+            ? `Precio cambió: RD$ ${oldPrice.toFixed(2)} → RD$ ${newPrice.toFixed(2)}`
+            : "ITBIS actualizado",
+        };
+      }
+    }
+    return map;
+  }, [items, catalog]);
+
+  const staleKeys = useMemo(() => Object.keys(staleByKey), [staleByKey]);
+
+  useEffect(() => {
+    if (sending || holdBusy || failure?.retry || inFlight.current || receipt) return;
+    if (!items.length) return;
+    let changed = false;
+    const next = items.map((item) => {
+      const live = catalog.get(item.product.id);
+      if (!live || live.version === item.product.version || live.databaseId !== item.product.databaseId) {
+        return item;
+      }
+      const oldPrice = Number((item.product.pricesExact ?? item.product.prices)?.[item.priceLevel] ?? 0);
+      const newPrice = Number((live.pricesExact ?? live.prices)?.[item.priceLevel] ?? 0);
+      const priceChanged = !item.priceEdited && oldPrice !== newPrice;
+      const taxChanged = Boolean(item.product.taxable) !== Boolean(live.taxable);
+      if (priceChanged || taxChanged) return item;
+      changed = true;
+      return { ...item, product: live };
+    });
+    if (changed) {
+      itemsRef.current = next;
+      updateItems(next);
+    }
+  }, [items, catalog, sending, holdBusy, failure?.retry, receipt]);
+
+  function refreshStaleCart() {
+    if (locked || inFlight.current || receipt) return;
+    let removed = 0;
+    let updated = 0;
+    const next = [];
+    for (const item of itemsRef.current) {
+      const live = catalog.get(item.product.id);
+      if (!live) {
+        removed += 1;
+        continue;
+      }
+      if (live.version !== item.product.version) updated += 1;
+      next.push({ ...item, product: live });
+    }
+    itemsRef.current = next;
+    updateItems(next);
+    setFailure(null);
+    if (removed > 0 || updated > 0) {
+      const parts = [];
+      if (updated > 0) parts.push(`${updated} ${updated === 1 ? "artículo actualizado" : "artículos actualizados"}`);
+      if (removed > 0) parts.push(`${removed} ${removed === 1 ? "eliminado retirado" : "eliminados retirados"}`);
+      ue.success("Carrito actualizado", { description: parts.join(" · ") });
+    }
+  }
   const heldSales = useMemo(() => {
     return (serverHeldSales || []).map((entry) => {
       const quoteItems = [];
@@ -214,13 +295,17 @@ export function SaleDraftProvider({ children }) {
   else if (items.some((item) => item.product.databaseId !== runtime.databaseId))
     disabledReason = "La base cambió. Inicia una nueva venta.";
   else if (discountError) disabledReason = discountError;
-  else if (
+  else if (staleKeys.length > 0) {
+    const hasDeleted = staleKeys.some((k) => staleByKey[k]?.kind === "deleted");
+    disabledReason = hasDeleted
+      ? `${staleKeys.length === 1 ? "1 artículo fue eliminado" : `${staleKeys.length} artículos cambiaron o fueron eliminados`} del catálogo.`
+      : `${staleKeys.length === 1 ? "1 artículo cambió de precio o ITBIS" : `${staleKeys.length} artículos cambiaron de precio o ITBIS`} en el catálogo.`;
+  } else if (
     items.some(
       (item) => catalog.get(item.product.id)?.version !== item.product.version,
     )
   )
-    disabledReason =
-      "El catálogo cambió. Retira los artículos actualizados y agrégalos de nuevo.";
+    disabledReason = "Sincronizando cambios del catálogo…";
 
   function clearSale() {
     itemsRef.current = [];
@@ -696,6 +781,7 @@ export function SaleDraftProvider({ children }) {
     items, setItems, heldSales, activeHoldId, activeHoldLabel, setActiveHoldLabel, holdBusy, holdCurrentSale, resumeHeldSale, renameHeldSale, removeHeldSale, openQuote,
     showReceipt, showSaleDocument, lastCashChange, clearLastCashChange,
     receipt, failure, sending, customer, lines, totals, cartQuantities,
+    staleByKey, hasStaleItems: staleKeys.length > 0, refreshStaleCart,
     locked, disabledReason, resetSale, editQuantity, editPrice, setLineUpdateCatalogPrice, checkout }}>
     {children}
       {receipt && (

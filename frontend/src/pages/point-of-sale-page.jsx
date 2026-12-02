@@ -391,6 +391,7 @@ export function OperationalPointOfSalePage() {
     items, setItems, heldSales, activeHoldId, activeHoldLabel, holdBusy, holdCurrentSale, resumeHeldSale, renameHeldSale, removeHeldSale, openQuote,
     receipt, failure, sending, customer, lines, totals,
     lastCashChange, clearLastCashChange,
+    staleByKey, hasStaleItems, refreshStaleCart,
     locked, disabledReason, resetSale, editQuantity, editPrice, setLineUpdateCatalogPrice, checkout } = useSaleDraft();
   const operationalCartQuantities = useMemo(() => {
     const map = new Map();
@@ -829,6 +830,7 @@ export function OperationalPointOfSalePage() {
             onPriceChange={(key, nextPrice) => editPrice(key, nextPrice)}
             onUpdateCatalogPriceChange={(key, checked) => setLineUpdateCatalogPrice(key, checked)}
             canUpdateCatalogPrice={Boolean(runtime.isOwner)}
+            staleByKey={staleByKey}
             onRemove={(key) =>
               setItems((prev) => prev.filter((row) => row.key !== key))
             }
@@ -890,6 +892,7 @@ export function OperationalPointOfSalePage() {
             onSaveQuote={openQuote}
             onCancel={resetSale}
             disabledReason={disabledReason || ncfWarning}
+            onRefreshStaleCart={hasStaleItems ? refreshStaleCart : null}
             lastCashChange={lastCashChange}
             onDismissLastCashChange={clearLastCashChange}
             onCheckout={() => checkout()}

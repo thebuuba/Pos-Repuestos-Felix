@@ -58,6 +58,7 @@ function OrderSummaryPanel({
   onSaveQuote,
   onCancel,
   disabledReason,
+  onRefreshStaleCart = null,
   itbisRate = 18,
   ncf,
   lastCashChange = null,
@@ -478,9 +479,22 @@ function OrderSummaryPanel({
       )}
       <div className="sale-payment-actions mt-auto space-y-2 p-5">
         {disabledReason && !empty && (
-          <p className="text-center text-xs font-medium text-amber-600 dark:text-amber-400">
-            {disabledReason}
-          </p>
+          <div className="space-y-1.5 text-center">
+            <p className="text-xs font-medium text-amber-600 dark:text-amber-400">
+              {disabledReason}
+            </p>
+            {onRefreshStaleCart && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={onRefreshStaleCart}
+                className="h-8 w-full rounded-xl border-amber-500/40 bg-amber-500/10 text-xs font-semibold text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
+              >
+                {"Actualizar carrito con el catálogo"}
+              </Button>
+            )}
+          </div>
         )}
         <Button
           onClick={onCheckout}
