@@ -328,3 +328,134 @@ test('ver factura de compra en modal, anular compra a crédito (restando inventa
   assert.equal(reuploaded.state.productos.find(p => p.id === prod.result.id).stock, 6);
   assert.equal(reuploaded.state.suplidores.find(s => s.id === sup.result.id).deuda, 1000);
 });
+
+test('venta concurrente en otra caja solo cambia stock: Compras sincroniza versión en silencio sin perder costo ni precios digitados', async t => {
+  const sup = await write('suplidores', { nombre: 'Suplidor Venta Concurrente', diasCredito: 30 });
+  const prod = await write('productos', {
+    codigo: 'STOCK-BUMP-1', nombre: 'Bujía Iridium NGK',
+    costo: '100.0000', precio1: '200.0000', precio2: '180.0000', precio3: '180.0000', stock: '10',
+  });
+  let currentState = (await (await fetch(origin + '/api/state')).json()).state;
+  let cajaId = currentState.caja?.id ?? currentState.turnosCaja?.find(c => c.abierto)?.id;
+  if (!cajaId) {
+    const opened = await write('caja/abrir', { monto: '1000', nota: 'Turno prueba compra' });
+    cajaId = opened.result.id;
+    currentState = opened.state;
+  }
+  const cashCustomer = currentState.clientes.find(c => c.esContado);
+  assert.ok(cashCustomer, 'Debe existir Cliente Contado');
+
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  t.after(() => page.close());
+  await page.goto(origin + '/compras');
+  const main = page.getByRole('main');
+
+  await main.getByRole('combobox', { name: 'Suplidor', exact: true }).click();
+  await page.getByRole('option', { name: 'Suplidor Venta Concurrente' }).click();
+  await main.getByLabel('No. factura del suplidor').fill('FAC-STOCK-VIVO');
+  await main.getByLabel('Código', { exact: true }).fill('STOCK-BUMP-1');
+  await main.getByLabel('Cantidad', { exact: true }).fill('5');
+  await main.getByRole('button', { name: 'Agregar', exact: true }).click();
+
+  // El dueño edita costo y Detalle según la nueva factura en papel
+  const lineCost = main.locator('input[data-row-field="cost"]').first();
+  const lineP1 = main.getByLabel('Detalle', { exact: true }).first();
+  await lineCost.fill('115');
+  await lineP1.fill('240');
+
+  // Mientras tanto, otra PC vende 2 unidades de STOCK-BUMP-1 (stock 10 -> 8, version 1 -> 2; sin cambiar costo ni precios)
+  const sale = await write('ventas', {
+    cajaId,
+    clienteId: cashCustomer.id,
+    versionConfiguracion: currentState.configuracionVersion,
+    tipoComprobante: 'B02',
+    condicion: 'Contado',
+    metodoPago: 'efectivo',
+    items: [{ productoId: prod.result.id, versionProducto: 1, nivelPrecio: 'precio1', cantidad: '2' }],
+  });
+  const soldProduct = sale.state.productos.find(p => p.id === prod.result.id);
+  assert.equal(soldProduct.stock, 8);
+  assert.equal(soldProduct.version, 2);
+
+  // Refresco en segundo plano (como el polling / foco de ventana al trabajar con internet)
+  const refreshed = page.waitForResponse(r => r.url().includes('/api/state') && r.status() === 200);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await refreshed;
+
+  // Debe mostrar el nuevo stock proyectado (8 -> 13) sin alertas de bloqueo y conservando 115 / 240
+  await main.getByText('13', { exact: true }).waitFor({ state: 'visible' });
+  assert.equal(await main.locator('[data-purchase-changed-line]').count(), 0);
+  assert.equal(await main.locator('[data-purchase-changed-summary]').count(), 0);
+  assert.equal(await lineCost.inputValue(), '115');
+  assert.equal(await lineP1.inputValue(), '240');
+  const submit = main.getByRole('button', { name: 'Subir factura al inventario' });
+  assert.equal(await submit.isDisabled(), false);
+
+  // Confirmar compra a la primera con la versión sincronizada (version 2)
+  const ok = page.waitForResponse(r => r.url().endsWith('/api/compras') && r.status() === 200);
+  await submit.click();
+  await ok;
+  const afterState = (await (await fetch(origin + '/api/state')).json()).state;
+  const finalProd = afterState.productos.find(p => p.id === prod.result.id);
+  assert.equal(finalProd.stock, 13);
+  assert.equal(finalProd.costoExacto, '115.0000');
+  assert.equal(finalProd.preciosExactos.p1, '240.0000');
+});
+
+test('si editan nombre o precio en otra PC, Compras avisa y permite conservar mis valores con 1 clic', async t => {
+  const sup = await write('suplidores', { nombre: 'Suplidor Editado', diasCredito: 30 });
+  const prod = await write('productos', {
+    codigo: 'EDIT-KEEP-1', nombre: 'Correa transmisión',
+    costo: '100.0000', precio1: '200.0000', precio2: '180.0000', precio3: '180.0000', stock: '5',
+  });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  t.after(() => page.close());
+  await page.goto(origin + '/compras');
+  const main = page.getByRole('main');
+
+  await main.getByRole('combobox', { name: 'Suplidor', exact: true }).click();
+  await page.getByRole('option', { name: 'Suplidor Editado' }).click();
+  await main.getByLabel('No. factura del suplidor').fill('FAC-KEEP-1');
+  await main.getByLabel('Código', { exact: true }).fill('EDIT-KEEP-1');
+  await main.getByLabel('Cantidad', { exact: true }).fill('4');
+  await main.getByRole('button', { name: 'Agregar', exact: true }).click();
+
+  const lineCost = main.locator('input[data-row-field="cost"]').first();
+  const lineP1 = main.getByLabel('Detalle', { exact: true }).first();
+  await lineCost.fill('130');
+  await lineP1.fill('260');
+
+  // En otra PC editan el nombre y el precio del artículo (cambio real, NO solo stock)
+  await write('productos/' + prod.result.id, {
+    codigo: 'EDIT-KEEP-1', nombre: 'Correa reforzada (editada)',
+    costo: '100.0000', precio1: '215.0000', precio2: '180.0000', precio3: '180.0000', stock: '5', version: 1,
+  }, 'PUT');
+
+  // Al intentar subir, el servidor responde 409 y recarga el catálogo
+  const submit = main.getByRole('button', { name: 'Subir factura al inventario' });
+  const rejected = page.waitForResponse(r => r.url().endsWith('/api/compras') && r.status() === 409);
+  await submit.click();
+  await rejected;
+
+  // Debe mostrar alerta en la fila y resumen al pie, bloqueando el envío
+  await main.locator('[data-purchase-changed-line="EDIT-KEEP-1"]').waitFor({ state: 'visible' });
+  const summary = main.locator('[data-purchase-changed-summary]');
+  await summary.waitFor({ state: 'visible' });
+  assert.equal(await submit.isDisabled(), true);
+
+  // Con 1 clic en "Conservar mis valores (1)" actualiza versión sin borrar 130 ni 260
+  await summary.getByRole('button', { name: 'Conservar mis valores (1)' }).click();
+  assert.equal(await main.locator('[data-purchase-changed-line]').count(), 0);
+  assert.equal(await lineCost.inputValue(), '130');
+  assert.equal(await lineP1.inputValue(), '260');
+  assert.equal(await submit.isDisabled(), false);
+
+  const ok = page.waitForResponse(r => r.url().endsWith('/api/compras') && r.status() === 200);
+  await submit.click();
+  await ok;
+  const saved = (await (await fetch(origin + '/api/state')).json()).state;
+  const updatedProd = saved.productos.find(p => p.id === prod.result.id);
+  assert.equal(updatedProd.stock, 9);
+  assert.equal(updatedProd.costoExacto, '130.0000');
+  assert.equal(updatedProd.preciosExactos.p1, '260.0000');
+});

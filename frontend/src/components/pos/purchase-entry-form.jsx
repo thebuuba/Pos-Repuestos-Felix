@@ -63,15 +63,49 @@ var EMPTY_ENTRY = {
   cost: "",
   costManual: false,
 };
+function productCatalogSnapshot(product) {
+  if (!product) return null;
+  const p = product.pricesExact ?? product.prices ?? {};
+  return {
+    code: String(product.code ?? ""),
+    reference: String(product.reference ?? ""),
+    name: String(product.name ?? ""),
+    cost: String(product.costExact ?? product.cost ?? ""),
+    p1: String(p.p1 ?? ""),
+    p2: String(p.p2 ?? ""),
+    p3: String(p.p3 ?? ""),
+  };
+}
+function snapshotsEqual(a, b) {
+  if (!a || !b) return false;
+  return (
+    a.code === b.code &&
+    a.reference === b.reference &&
+    a.name === b.name &&
+    a.cost === b.cost &&
+    a.p1 === b.p1 &&
+    a.p2 === b.p2 &&
+    a.p3 === b.p3
+  );
+}
 function catalogFields(product) {
   return {
-    productId: product?.id ?? null, productVersion: product?.version ?? null,
+    productId: product?.id ?? null,
+    productVersion: product?.version ?? null,
     catalogPrices: product?.pricesExact ?? product?.prices,
+    catalogSnapshot: productCatalogSnapshot(product),
   };
 }
 function catalogChanged(line, product) {
   return (line.productId ?? null) !== (product?.id ?? null) ||
     (line.productVersion ?? null) !== (product?.version ?? null);
+}
+function isBenignCatalogVersionBump(line, product) {
+  if (!line || !product) return false;
+  if (line.productId == null || line.productId !== product.id) return false;
+  if (line.code !== product.code) return false;
+  if (line.productVersion === product.version) return false;
+  return snapshotsEqual(line.catalogSnapshot, productCatalogSnapshot(product));
 }
 function defaultDueDate(days, baseIso = businessTodayIso()) {
   const parsed = Number(days);
@@ -204,7 +238,8 @@ function PurchaseEntryForm({
     return owner && owner.code !== entry.code ? owner : null;
   }, [entry.code, altCodeMap]);
   const match = findProduct(entry.code);
-  const entryChanged = runtime && entry.code && catalogChanged(entry, match);
+  const entryBenignBump = Boolean(runtime && !locked && entry.code && isBenignCatalogVersionBump(entry, match));
+  const entryChanged = runtime && !entryBenignBump && entry.code && catalogChanged(entry, match);
   const filteredSuppliers = useMemo(() => {
     const q = supplierQuery.trim().toLowerCase();
     if (!q) return suppliers;
@@ -542,7 +577,12 @@ function PurchaseEntryForm({
     const evaluated = lines.map(line => {
       const result = evaluate(line, line.catalogPrices);
       const existing = productsByCode.get(line.code) ?? (line.productId != null ? productsById.get(line.productId) : undefined);
-      result.changed = runtime && (catalogChanged(line, existing) || (existing && existing.code !== line.code));
+      const benignBump = Boolean(runtime && !locked && isBenignCatalogVersionBump(line, existing));
+      result.changed = Boolean(runtime && !benignBump && (catalogChanged(line, existing) || (existing && existing.code !== line.code)));
+      result.benignSyncing = benignBump;
+      result.canKeepValues = Boolean(
+        result.changed && existing && line.productId != null && line.productId === existing.id && existing.code === line.code,
+      );
       const stockBefore = projectedStock.get(line.code) ?? quantityUnits(existing?.stock ?? 0, "las existencias");
       if (result.units === undefined) return { ...line, ...result, existing, stockBefore };
       const stockAfter = stockBefore + result.units;
@@ -587,7 +627,38 @@ function PurchaseEntryForm({
       units: base.units,
       error: base.error || adjErr,
     };
-  }, [lines, formula, rounding, productsByCode, productsById, runtime, invoiceAdjustment]);
+  }, [lines, formula, rounding, productsByCode, productsById, runtime, locked, invoiceAdjustment]);
+  useEffect(() => {
+    if (!runtime || locked) return;
+    if (entryBenignBump && match) {
+      setEntry((prev) =>
+        isBenignCatalogVersionBump(prev, match)
+          ? { ...prev, ...catalogFields(match) }
+          : prev,
+      );
+    }
+    let anyBenign = false;
+    let anyRealChanged = false;
+    for (let i = 0; i < pricedLines.length; i++) {
+      if (pricedLines[i].benignSyncing) anyBenign = true;
+      if (pricedLines[i].changed) anyRealChanged = true;
+    }
+    if (!anyBenign) return;
+    setLines((prev) => {
+      let mutated = false;
+      const next = prev.map((line) => {
+        const existing = productsByCode.get(line.code) ?? (line.productId != null ? productsById.get(line.productId) : undefined);
+        if (!isBenignCatalogVersionBump(line, existing)) return line;
+        mutated = true;
+        return { ...line, ...catalogFields(existing) };
+      });
+      return mutated ? next : prev;
+    });
+    if (!anyRealChanged && error && /cambió\./i.test(error)) {
+      setError(null);
+      ue.info("Se actualizó la existencia del catálogo. Puedes confirmar la compra nuevamente.");
+    }
+  }, [runtime, locked, entryBenignBump, match, pricedLines, productsByCode, productsById, error]);
   function pricedLinesCents(evaluated) {
     let sum = 0n;
     for (let i = 0; i < evaluated.length; i++) {
@@ -748,6 +819,32 @@ function PurchaseEntryForm({
   };
   const invalidInvoiceDate = !/^\d{4}-\d{2}-\d{2}$/.test(invoiceDate);
   const invalidDueDate = condition === "credito" && Boolean(dueDate && invoiceDate && dueDate < invoiceDate);
+  const changedLines = useMemo(() => pricedLines.filter((line) => line.changed), [pricedLines]);
+  const allChangedCanKeepValues = changedLines.length > 0 && changedLines.every((line) => line.canKeepValues);
+  const keepAllChangedLineValues = () => {
+    if (!allChangedCanKeepValues || locked) return;
+    setLines((prev) =>
+      prev.map((line) => {
+        const existing = productsByCode.get(line.code) ?? (line.productId != null ? productsById.get(line.productId) : undefined);
+        if (!existing || line.productId == null || line.productId !== existing.id || existing.code !== line.code) return line;
+        return { ...line, ...catalogFields(existing) };
+      }),
+    );
+    setError(null);
+    ue.success("Versiones actualizadas conservando tus valores.");
+  };
+  const focusFirstChangedLine = () => {
+    const first = changedLines[0];
+    if (!first) return;
+    if (listFilter) setListFilter("");
+    if (onlyDuplicates) setOnlyDuplicates(false);
+    setActiveRowKey(first.key);
+    window.requestAnimationFrame(() => {
+      const target = tableRef.current?.querySelector(`input[data-row-key="${first.key}"][data-row-field="qty"]`);
+      target?.scrollIntoView({ behavior: "smooth", block: "center" });
+      target?.focus();
+    });
+  };
   const hasInvalidLine = !!totalError || invalidInvoiceDate || invalidDueDate || pricedLines.some(line => line.error || line.changed);
   const onCodeChange = (code) => {
     const found = findProduct(code);
@@ -897,7 +994,7 @@ function PurchaseEntryForm({
         const cleanQty = resolvePurchaseQuantityInput(l.quantity);
         const cleanCost = resolvePurchaseMoneyInput(l.cost);
         return {
-          productId: l.productId, productVersion: l.productVersion, code: l.code, reference: l.reference ?? "", name: l.name, category: l.category,
+          productId: l.productId, productVersion: l.benignSyncing && l.existing ? l.existing.version : l.productVersion, code: l.code, reference: l.reference ?? "", name: l.name, category: l.category,
           quantity: runtime ? cleanQty : Number(cleanQty),
           cost: runtime ? cleanCost : Number(cleanCost),
           prices: runtime
@@ -1893,7 +1990,7 @@ function PurchaseEntryForm({
                             {l.error}
                           </p>
                         )}
-                        {l.changed && !locked && <div className="mt-2 space-y-1 text-xs">
+                        {l.changed && !locked && <div className="mt-2 space-y-1 text-xs" data-purchase-changed-line={l.code}>
                           <p role="alert" className="text-primary">{existing
                             ? `Datos actuales: ${existing.name}, costo ${formatUnitMoney(existing.costExact ?? existing.cost)}.`
                             : "El código ya no está disponible. Quita la línea y selecciona el artículo vigente."}</p>
@@ -1901,13 +1998,25 @@ function PurchaseEntryForm({
                             <p className="text-muted-foreground">
                               {`P/Mayor ${formatUnitMoney(existing.pricesExact?.p2 ?? existing.prices.p2)} · Detalle ${formatUnitMoney(existing.pricesExact?.p1 ?? existing.prices.p1)}`}
                             </p>
-                            <p className="text-muted-foreground">Al aceptar se reemplazan la descripción, el costo y los precios de esta línea.</p>
-                            <Button variant="outline" size="sm" onClick={() => {
-                              updateLine(l.key, { ...catalogFields(existing), code: existing.code, reference: existing.reference ?? "", name: existing.name, category: existing.category,
-                                listPrice: purchaseListFromCost(existing.costExact ?? String(existing.cost), formula), listPriceAuto: true,
-                                cost: cleanPurchaseDecimal(existing.costExact ?? String(existing.cost)), costManual: false, overrides: {} });
-                              setError(null);
-                            }}>Usar datos actuales</Button>
+                            <p className="text-muted-foreground">
+                              {l.canKeepValues
+                                ? "Elige si deseas usar los datos actuales del catálogo o mantener los valores que digitaste."
+                                : "Al aceptar se reemplazan la descripción, el costo y los precios de esta línea."}
+                            </p>
+                            <div className="flex flex-wrap gap-1.5 pt-0.5">
+                              <Button variant="outline" size="sm" onClick={() => {
+                                updateLine(l.key, { ...catalogFields(existing), code: existing.code, reference: existing.reference ?? "", name: existing.name, category: existing.category,
+                                  listPrice: purchaseListFromCost(existing.costExact ?? String(existing.cost), formula), listPriceAuto: true,
+                                  cost: cleanPurchaseDecimal(existing.costExact ?? String(existing.cost)), costManual: false, overrides: {} });
+                                setError(null);
+                              }}>Usar datos actuales</Button>
+                              {l.canKeepValues && (
+                                <Button variant="ghost" size="sm" onClick={() => {
+                                  updateLine(l.key, { ...catalogFields(existing) });
+                                  setError(null);
+                                }}>Mantener mis valores</Button>
+                              )}
+                            </div>
                           </>}
                         </div>}
                       </td>
@@ -2368,6 +2477,27 @@ function PurchaseEntryForm({
             </p>
           )}
           {(error || totalError) && <p role="alert" className="text-xs font-medium text-primary">{error || totalError}</p>}
+          {!locked && changedLines.length > 0 && (
+            <div role="alert" data-purchase-changed-summary className="space-y-2 rounded-xl border border-primary/30 bg-primary/10 p-3 text-xs">
+              <p className="font-medium text-primary">
+                {changedLines.length === 1
+                  ? "1 artículo de esta compra cambió en el catálogo."
+                  : `${changedLines.length} artículos de esta compra cambiaron en el catálogo.`}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" variant="outline" size="sm" onClick={focusFirstChangedLine}>
+                  Revisar en la tabla
+                </Button>
+                {allChangedCanKeepValues && (
+                  <Button type="button" variant="outline" size="sm" onClick={keepAllChangedLineValues}>
+                    {changedLines.length === 1
+                      ? "Conservar mis valores (1)"
+                      : `Conservar mis valores (${changedLines.length})`}
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
           {databaseChanged && <div role="alert" className="space-y-2 text-sm">
             <p>La base de datos cambió. Revisa esta compra antes de iniciar otra.</p>
             <Button variant="outline" onClick={restart}>Iniciar otra compra</Button>

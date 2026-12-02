@@ -16,13 +16,29 @@ export function hasPurchaseDraftContent(draft) {
   return false;
 }
 
+function sanitizeSnapshot(snap) {
+  if (!snap || typeof snap !== 'object' || Array.isArray(snap)) return null;
+  if (typeof snap.code !== 'string' || typeof snap.name !== 'string') return null;
+  return {
+    code: snap.code,
+    reference: typeof snap.reference === 'string' ? snap.reference : '',
+    name: snap.name,
+    cost: typeof snap.cost === 'string' ? snap.cost : '',
+    p1: typeof snap.p1 === 'string' ? snap.p1 : '',
+    p2: typeof snap.p2 === 'string' ? snap.p2 : '',
+    p3: typeof snap.p3 === 'string' ? snap.p3 : '',
+  };
+}
+
 function sanitizeLine(line) {
   if (!line || typeof line !== 'object' || typeof line.key !== 'string') return null;
+  const catalogSnapshot = sanitizeSnapshot(line.catalogSnapshot);
   return {
     key: line.key,
     productId: Number.isSafeInteger(line.productId) ? line.productId : null,
     productVersion: Number.isSafeInteger(line.productVersion) ? line.productVersion : null,
     catalogPrices: line.catalogPrices && typeof line.catalogPrices === 'object' ? line.catalogPrices : undefined,
+    ...(catalogSnapshot ? { catalogSnapshot } : {}),
     code: typeof line.code === 'string' ? line.code : '',
     reference: typeof line.reference === 'string' ? line.reference : '',
     name: typeof line.name === 'string' ? line.name : '',
@@ -40,11 +56,13 @@ function sanitizeLine(line) {
 
 function sanitizeEntry(entry, emptyEntry) {
   if (!entry || typeof entry !== 'object') return emptyEntry;
+  const catalogSnapshot = sanitizeSnapshot(entry.catalogSnapshot);
   return {
     ...emptyEntry,
     ...(Number.isSafeInteger(entry.productId) ? { productId: entry.productId } : {}),
     ...(Number.isSafeInteger(entry.productVersion) ? { productVersion: entry.productVersion } : {}),
     ...(entry.catalogPrices && typeof entry.catalogPrices === 'object' ? { catalogPrices: entry.catalogPrices } : {}),
+    ...(catalogSnapshot ? { catalogSnapshot } : {}),
     code: typeof entry.code === 'string' ? entry.code : '',
     reference: typeof entry.reference === 'string' ? entry.reference : '',
     name: typeof entry.name === 'string' ? entry.name : '',
