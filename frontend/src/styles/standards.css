@@ -2871,3 +2871,23 @@ label {
     display: block;
   }
 }
+
+/* Foco visible al recorrer filas con flechas ↑↓ en tablas y listas */
+[data-arrow-row][data-arrow-focus="true"]:focus,
+tbody > tr[data-arrow-focus="true"]:focus {
+  outline: 2px solid hsl(var(--primary) / 0.7);
+  outline-offset: -2px;
+  background-color: hsl(var(--accent) / 0.55);
+}
+
+/* Proporción limpia entre Actividad de ventas y Actividad en 13" (1024–1366px) y escritorio amplio */
+@media (min-width: 1024px) and (max-width: 1366px) {
+  .dashboard-activity-grid {
+    grid-template-columns: minmax(0, 1.35fr) minmax(300px, 1fr);
+  }
+}
+@media (min-width: 1367px) {
+  .dashboard-activity-grid {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  }
+}

@@ -247,6 +247,7 @@ function ProductFormSheet({
     try {
       await onSave(payload);
     } catch (cause) {
+      if (cause?.cancelled) return;
       setError(cause?.message || "No se pudo guardar el artículo.");
       if (cause?.definitive === true) setRetryPayload(null);
       else if (cause?.uncertain) setRetryPayload(payload);

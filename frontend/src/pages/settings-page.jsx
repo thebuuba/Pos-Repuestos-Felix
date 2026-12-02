@@ -17,6 +17,7 @@ import { AccountSettings } from "../components/pos/account-settings.jsx";
 import { UsersSettings } from "../components/pos/users-settings.jsx";
 import { TrashSettings } from "../components/pos/trash-settings.jsx";
 import { CashDrawerSettings } from "../components/pos/cash-drawer-settings.jsx";
+import { EditPinSettings } from "../components/pos/edit-pin-settings.jsx";
 import { BarcodeLabelSettings } from "../components/pos/barcode-label-settings.jsx";
 import { ThermalTicketSettings } from "../components/pos/thermal-ticket-settings.jsx";
 import { TabsContent } from "../components/ui/tabs.jsx";
@@ -113,10 +114,6 @@ function SettingsPage() {
     }
     if (runtime && section === "facturacion" && (!/^\d{1,3}(?:\.\d{1,4})?$/.test(patch.itbisRate) || Number(patch.itbisRate) > 100)) {
       setError("Indica un ITBIS entre 0 y 100 %, con hasta cuatro decimales.");
-      return;
-    }
-    if (runtime && section === "facturacion" && patch.dailyGoal !== null && !/^\d{1,12}(?:\.\d{1,2})?$/.test(String(patch.dailyGoal))) {
-      setError("Indica una meta diaria válida (hasta dos decimales), o déjala vacía.");
       return;
     }
     const dto = request?.dto ?? (runtime ? { ...patch, databaseId: draft.databaseId, version: draft.version } : patch);
@@ -713,7 +710,7 @@ function SettingsPage() {
                   </SelectContent>
                 </Select>
               </Field>
-              <Field label="Impresora" htmlFor="billing-printer" className="sm:col-span-2">
+              <Field label="Impresora" htmlFor="billing-printer" className="sm:col-span-3">
                 <Select
                   value={billing.printer ?? ""}
                   onValueChange={(v) =>
@@ -738,23 +735,6 @@ function SettingsPage() {
                     </SelectItem>
                   </SelectContent>
                 </Select>
-              </Field>
-              <Field label="Meta diaria de ventas (RD$)" htmlFor="billing-daily-goal" hint="Se muestra en el indicador del Panel">
-                <Input
-                  id="billing-daily-goal"
-                  type="number"
-                  min="0"
-                  step="1"
-                  placeholder="Sin meta"
-                  value={billing.dailyGoal ?? ""}
-                  onChange={(e) =>
-                    setBilling({
-                      ...billing,
-                      dailyGoal: e.target.value,
-                    })
-                  }
-                  className={inputClass}
-                />
               </Field>
               <Field
                 label="Mensaje al pie del ticket" htmlFor="billing-footer"
@@ -806,7 +786,6 @@ function SettingsPage() {
                     allowNegativeStock: billing.allowNegativeStock,
                     ticketFooter: billing.ticketFooter,
                     printer: billing.printer,
-                    dailyGoal: billing.dailyGoal === "" || billing.dailyGoal == null ? null : Number(billing.dailyGoal),
                   },
                   "Configuración de facturación",
                 )
@@ -817,6 +796,9 @@ function SettingsPage() {
             </Button>
             {controls("facturacion")}
           </SectionCard>
+          {runtime && isOwner && (
+            <EditPinSettings settings={settings} runtime={runtime} onUpdateSettings={updateSettings} />
+          )}
           {runtime && isOwner && <CashDrawerSettings />}
           {isOwner && (
             <ThermalTicketSettings

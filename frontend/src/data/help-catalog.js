@@ -192,8 +192,8 @@ export const HELP_ARTICLES = [
     steps: [
       'En «Datos de la factura» (panel derecho), haz clic en el selector de Cliente y busca por nombre, teléfono o RNC.',
       'Si el cliente es nuevo, haz clic en «+ Agregar cliente» arriba del desplegable, escribe su nombre (y opcionalmente teléfono, RNC o límite de crédito) y guarda.',
-      'Cambia «Condición» de Contado a Crédito (los clientes con nombre sin límite configurado o límite 0 pueden comprar a crédito; si tiene límite mayor que 0, el sistema controla que no exceda su crédito disponible).',
-      'Pulsa «Registrar venta»: la factura pasa automáticamente a Cuentas x cobrar con vencimiento a 30 días y por el monto neto ya con descuentos.',
+      'Cambia «Condición» de Contado a Crédito (si el cliente deja un pago adelantado, escríbelo en «Abono inicial (opcional)» eligiendo Efectivo, Tarjeta o Transferencia; en Windows ese abono abre la gaveta automáticamente).',
+      'Pulsa «Registrar venta»: la factura pasa automáticamente a Cuentas x cobrar con vencimiento a 15 días y por el monto neto ya con descuentos.',
     ],
     tip: 'El «Cliente Contado» solo admite ventas de contado; siempre selecciona o crea un cliente con nombre para fiar.',
     to: '/ventas',

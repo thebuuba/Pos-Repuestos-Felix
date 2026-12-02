@@ -397,7 +397,7 @@ test('E2E navegador: modal compacto de Ventas en espera con nombre opcional, ren
   await page.getByRole('button', { name: /En espera/i }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('heading', { name: 'Ventas en espera' }).waitFor({ state: 'visible' });
-  await dialog.getByRole('button', { name: 'Poner venta actual en espera' }).click();
+  await dialog.getByRole('button', { name: 'Poner en espera' }).click();
   await page.getByRole('button', { name: /En espera.*1/ }).waitFor({ state: 'visible' });
 
   // 2. Segunda venta en espera CON nombre ("Luis - Civic")
@@ -406,7 +406,7 @@ test('E2E navegador: modal compacto de Ventas en espera con nombre opcional, ren
   await page.getByText('Correa de alternador').first().waitFor({ state: 'visible' });
   await page.getByRole('button', { name: /En espera/i }).click();
   await dialog.getByLabel(/Nombre o referencia/i).fill('Luis - Civic');
-  await dialog.getByRole('button', { name: 'Poner venta actual en espera' }).click();
+  await dialog.getByRole('button', { name: 'Poner en espera' }).click();
   await page.getByRole('button', { name: /En espera.*2/ }).waitFor({ state: 'visible' });
 
   // 3. Abrir modal en móvil 390px y verificar cero desborde horizontal
@@ -433,7 +433,7 @@ test('E2E navegador: modal compacto de Ventas en espera con nombre opcional, ren
   await page.getByText('Filtro de aceite Toyota').first().waitFor({ state: 'visible' });
   await page.getByRole('button', { name: /^En espera/i }).click();
   assert.equal(await dialog.getByLabel(/Nombre o referencia/i).inputValue(), 'Luis - Corolla');
-  await dialog.getByRole('button', { name: 'Poner venta actual en espera' }).click();
+  await dialog.getByRole('button', { name: 'Poner en espera' }).click();
   await dialog.waitFor({ state: 'hidden' });
 
   // 6. Retomar "Luis - Corolla" y cobrar en efectivo normalmente

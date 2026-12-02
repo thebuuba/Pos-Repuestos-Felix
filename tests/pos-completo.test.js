@@ -291,12 +291,13 @@ test('API transaccional v7: códigos alternativos, descuentos, anulaciones, abon
   });
   assert.equal(updatedCfg.state.configuracion.metaDiaria, 15000);
 
-  // 8. Respaldo relacional v13 y restauración completa en base desechable
+  // 8. Respaldo relacional v16 y restauración completa en base desechable
   const exported = await readSnapshot(pool, 'Prueba', true);
-  assert.equal(exported.version, 15);
+  assert.equal(exported.version, 16);
   assert.equal(exported.tables.productos_codigos.length, 2);
   assert.equal(exported.tables.abonos_cuentas.length, 2);
   assert.equal(exported.tables.secuencias_ncf.length, 1);
+  assert.ok(exported.tables.bitacora_actividad.length > 0);
 
   const db2 = await temporaryPostgres();
   const pool2 = new pg.Pool({ connectionString: db2.connectionString });
@@ -579,7 +580,7 @@ test('E2E navegador: Ctrl K, notificaciones, códigos alternativos, espera, coti
 
     // En espera (con nombre opcional vacío) y retomar desde el modal
     await page.getByRole('button', { name: /En espera/ }).click();
-    await page.getByRole('button', { name: 'Poner venta actual en espera' }).click();
+    await page.getByRole('button', { name: 'Poner en espera' }).click();
     await page.getByRole('button', { name: /En espera.*1/ }).waitFor();
     await page.getByRole('button', { name: /En espera/ }).click();
     await page.getByRole('button', { name: 'Retomar' }).click();
@@ -681,14 +682,13 @@ test('E2E navegador: Ctrl K, notificaciones, códigos alternativos, espera, coti
     await page.getByText(/Siguiente: B0200000001/).waitFor();
 
     await page.getByRole('tab', { name: 'Facturación' }).click();
-    await page.locator('#billing-daily-goal').fill('5000');
-    await page.getByRole('button', { name: 'Guardar cambios' }).click();
-    await page.waitForTimeout(300);
+    assert.equal(await page.locator('#billing-daily-goal').count(), 0);
+    await page.getByText('PIN de autorización para editar artículos').waitFor();
 
     // Capturas de evidencia visual (escritorio 1440px claro/oscuro y móvil 390px claro/oscuro)
     await mkdir(verifyDir, { recursive: true });
     await page.goto(origin + '/panel');
-    await page.getByText('RD$ 5,000.00').first().waitFor();
+    await page.locator('[data-activity-log-card="true"]').getByRole('heading', { name: 'Actividad' }).waitFor();
     await page.screenshot({ path: join(verifyDir, 'desktop-1440-dashboard-light.png'), fullPage: true });
     await page.goto(origin + '/ventas');
     await page.getByText('B0200000001', { exact: true }).waitFor();

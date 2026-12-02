@@ -12,6 +12,7 @@ import { EmptyState } from "./section-card.jsx";
 import { Button } from "../ui/button.jsx";
 import { PaymentDialog } from "./payment-dialog.jsx";
 import { AccountPaymentsDialog, PaymentReceiptDialog } from "./account-payments-dialog.jsx";
+import { maybeAutoOpenDrawer } from "../../data/cash-drawer.js";
 import { toast as ue } from "sonner";
 import { useEffect, useMemo, useState } from "react";
 
@@ -380,6 +381,7 @@ function AccountsView({
                           {bal > 0 && (
                             <Button
                               size="sm"
+                              data-row-primary-action
                               className="rounded-lg"
                               disabled={readOnly || unavailable}
                               onClick={() => setPaying(d)}
@@ -449,6 +451,7 @@ function AccountsView({
           };
           if (retryAction) await retryAction();
           else await onPay(activePaying, amount, method, note);
+          if (verb === "Cobrar") maybeAutoOpenDrawer();
           ue.success(
             verb === "Cobrar" ? "Cobro registrado" : "Pago registrado",
             {

@@ -69,6 +69,7 @@ export function redactSnapshotForRole(snapshot, role) {
         ...(snapshot.changes.movimientosUpsert
           ? { movimientosUpsert: snapshot.changes.movimientosUpsert.filter(m => m.tipo !== 'compra' && m.tipo !== 'anulacion_compra') }
           : {}),
+        ...(snapshot.changes.bitacoraUpsert ? { bitacoraUpsert: [] } : {}),
       },
     };
   }
@@ -87,6 +88,7 @@ export function redactSnapshotForRole(snapshot, role) {
       compras: [],
       abonos: (snapshot.state.abonos || []).filter(a => a.tipo !== 'pago'),
       movimientos: (snapshot.state.movimientos || []).filter(m => m.tipo !== 'compra' && m.tipo !== 'anulacion_compra'),
+      bitacora: [],
     },
   };
 }
@@ -140,6 +142,10 @@ export function redactBackupTablesForRole(backup, role) {
     ...backup,
     tables: {
       ...src,
+      configuracion: (src.configuracion || []).map(c =>
+        Object.hasOwn(c, 'pin_edicion_hash') ? { ...c, pin_edicion_hash: '' } : c,
+      ),
+      ...(Object.hasOwn(src, 'bitacora_actividad') ? { bitacora_actividad: [] } : {}),
       formulas_precios: [],
       suplidores: (src.suplidores || []).map(s => ({ ...s, dias_credito: null, formula_id: null })),
       productos: (src.productos || []).map(p => ({ ...p, costo: '0.0000' })),

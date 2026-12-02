@@ -16,6 +16,7 @@ import { toast as ue } from "sonner";
 import { PurchasesHistoryTable } from "../components/pos/purchases-history-table.jsx";
 import { BarcodeLabelsDialog } from "../components/pos/barcode-labels-dialog.jsx";
 import { ProductFormSheet } from "../components/pos/product-form-sheet.jsx";
+import { PinUnlockBadge, usePinAuthorization } from "../components/pos/pin-auth-dialog.jsx";
 import { cents, decimalUnits } from "../../../src/pos/operation-fields.js";
 import { needsRestock } from "../components/pos/inventory-table.jsx";
 import { buildRestockIntelligence } from "../data/restock-intelligence.js";
@@ -43,6 +44,8 @@ function PurchasesPage() {
     saveProduct,
     runtime,
   } = usePosStore();
+  const pinProtected = Boolean(runtime && runtime.isOwner && settings.pinEditActive);
+  const { runWithPin, pinDialog } = usePinAuthorization(pinProtected);
   const existingCodes = useMemo(() => new Set(products.map((p) => p.code)), [products]);
   const openEditProduct = saveProduct && (!runtime || runtime.isOwner) ? (product, onUpdated) => {
     setEditDraft({
@@ -86,7 +89,7 @@ function PurchasesPage() {
     return n;
   }, [restockInsights, products, runtime]);
   const handleApplySuggestedMin = runtime && saveProduct ? async (product, suggestedMin) => {
-    return saveProduct({
+    const payload = {
       databaseId: product.databaseId ?? runtime.databaseId,
       id: product.id,
       version: product.version,
@@ -104,6 +107,11 @@ function PurchasesPage() {
       prices: product.prices,
       pricesExact: product.pricesExact,
       altCodes: product.altCodes ?? [],
+    };
+    return runWithPin({
+      title: "Autorizar cambio de mínimo",
+      description: `${product.code} · ${product.name}`,
+      execute: (authPin) => saveProduct(authPin ? { ...payload, authPin } : payload),
     });
   } : null;
   const productsByCode = useMemo(
@@ -125,6 +133,7 @@ function PurchasesPage() {
       <PageHeader
         title="Subir factura de compra"
         description="Entrada de mercancía: suma existencias y actualiza costos y precios en un paso."
+        actions={<PinUnlockBadge active={pinProtected} />}
       />
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <MiniStat
@@ -242,7 +251,17 @@ function PurchasesPage() {
           rounding={settings.rounding}
           restockInsight={editDraft?.product && restockInsights ? restockInsights.byProductId.get(editDraft.product.id) ?? null : null}
           onSave={async (p) => {
-            const result = await saveProduct(p);
+            let result;
+            try {
+              result = await runWithPin({
+                title: "Autorizar cambios en artículo",
+                description: `${p.code} · ${p.name}`,
+                execute: (authPin) => saveProduct(authPin ? { ...p, authPin } : p),
+              });
+            } catch (err) {
+              if (err?.cancelled) return;
+              throw err;
+            }
             const fresh = result?.state?.productos?.find((row) => row.id === p.id);
             const updatedProduct = fresh
               ? {
@@ -280,6 +299,7 @@ function PurchasesPage() {
           }}
         />
       )}
+      {pinDialog}
     </div>
   );
 }

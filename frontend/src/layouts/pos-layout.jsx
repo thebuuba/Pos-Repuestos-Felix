@@ -10,6 +10,7 @@ import { toast as ue } from "sonner";
 import { NAV_GROUPS } from "../data/navigation.js";
 import { usePosStore } from "../data/pos-context.jsx";
 import { openPhysicalCashDrawer } from "../data/cash-drawer.js";
+import { handleGlobalListArrowKeyDown } from "../data/list-arrow-navigation.js";
 import {
   MODULE_SHORTCUTS,
   clickFirstSelector,
@@ -203,7 +204,11 @@ function PosLayout({ children }) {
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", handleGlobalListArrowKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keydown", handleGlobalListArrowKeyDown);
+    };
   }, [runtime, isOwner, pathname, navigate, menuOpen, shortcutsOpen]);
   useEffect(() => {
     if (!runtime) return undefined;

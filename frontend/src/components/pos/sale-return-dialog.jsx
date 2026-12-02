@@ -231,12 +231,13 @@ export function SaleReturnDialog({
               </button>
             </div>
             <div className="overflow-hidden rounded-xl border border-border">
-              <ul className="divide-y divide-border">
+              <ul className="divide-y divide-border" data-arrow-list="inputs">
                 {linesWithAvail.map((line) => {
                   const val = qtyMap[line.id] ?? "";
                   return (
                     <li
                       key={line.id}
+                      data-arrow-row
                       className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 text-sm"
                     >
                       <div className="min-w-0 flex-1">
@@ -254,6 +255,7 @@ export function SaleReturnDialog({
                           min="0"
                           max={String(line.avail)}
                           step="any"
+                          data-arrow-col="return-qty"
                           disabled={sending || Boolean(retryFn) || line.avail <= 0}
                           aria-label={`Devolver ${line.name}`}
                           placeholder="0"

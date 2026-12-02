@@ -54,14 +54,22 @@ export function operationEffect(method, path, body, result, backup) {
   if (!row) fail('No se encontró el resultado durable de la operación.', 503);
   const immutable = ['ventas', 'compras', 'turnos_caja', 'movimientos_caja', 'abonos_cuentas', 'cuentas_taller', 'devoluciones_venta'].includes(table);
   const values = (source, dates) => Object.fromEntries(Object.entries(source)
-    .filter(([key]) => key !== 'id' && key !== 'version' && key !== 'costo_unitario' && !key.endsWith('_id') &&
+    .filter(([key]) => key !== 'id' && key !== 'version' && key !== 'costo_unitario' && key !== 'pin_edicion_hash' && !key.endsWith('_id') &&
       (dates || !key.endsWith('_en')))
     .map(([key, value]) => [key, key.endsWith('_en') && value !== null ? instant(value) : value]));
   const effect = values(row, immutable);
+  if (table === 'configuracion' && Object.hasOwn(row, 'pin_edicion_hash')) {
+    effect.pinEdicionActivo = Boolean(row.pin_edicion_hash);
+  }
   if (resource === 'ventas' || resource === 'compras') {
     const sale = resource === 'ventas';
     effect.items = backup.tables[sale ? 'venta_detalles' : 'compra_detalles']
       .filter(line => sameId(line[sale ? 'venta_id' : 'compra_id'], result.id)).map(line => values(line, true));
+    if (sale && backup.tables.abonos_cuentas) {
+      const abonos = backup.tables.abonos_cuentas
+        .filter(a => sameId(a.venta_id, result.id)).map(a => values(a, true));
+      if (abonos.length) effect.abonos = abonos;
+    }
   }
   if (resource === 'taller' || resource.startsWith('taller/')) {
     effect.items = (backup.tables.cuentas_taller_items || [])
@@ -281,6 +289,7 @@ async function operationBackup(client, method, path, result, priorMovement, prio
     data.movimientos_inventario = await select('movimientos_inventario', {
       sql: (sale ? 'venta_detalle_id' : 'compra_detalle_id') + '=ANY($1::bigint[])', values: [data[detail].map(row => row.id)],
     });
+    if (sale) data.abonos_cuentas = await select('abonos_cuentas', { sql: 'venta_id=$1', values: [result.id] });
     if (!sale) data.productos = await select('productos', { sql: 'id=ANY($1::bigint[])', values: [data[detail].map(row => row.producto_id)] });
   } else if (resource === 'ventas/anular') {
     data.movimientos_inventario = createdMovements?.length
@@ -378,6 +387,10 @@ function createdRows(method, path, body, result, backup, priorProducts, priorMov
     const detailIds = new Set(details.map(row => String(row.id)));
     add(resource, selected(resource)); add(detailTable, details);
     add('movimientos_inventario', tbl.movimientos_inventario.filter(row => detailIds.has(String(row[sale ? 'venta_detalle_id' : 'compra_detalle_id']))));
+    if (sale && tbl.abonos_cuentas) {
+      const initialAbonos = tbl.abonos_cuentas.filter(row => sameId(row.venta_id, result.id));
+      if (initialAbonos.length) add('abonos_cuentas', initialAbonos);
+    }
     if (!sale) {
       const products = new Set(details.map(row => String(row.producto_id)));
       add('productos', tbl.productos.filter(row => products.has(String(row.id)) && !priorProducts.has(String(row.id))));

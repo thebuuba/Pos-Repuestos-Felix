@@ -111,10 +111,11 @@ export function AccountPaymentsDialog({
               </p>
             </div>
           ) : (
-            <div className="space-y-2.5">
+            <div className="space-y-2.5" data-arrow-list>
               {entries.map((payment) => (
                 <div
                   key={payment.id ?? payment.sequence}
+                  data-arrow-row
                   className="flex items-center justify-between gap-3 rounded-xl border border-border bg-card p-4"
                 >
                   <div className="min-w-0 flex-1">
@@ -147,6 +148,7 @@ export function AccountPaymentsDialog({
                       type="button"
                       variant="outline"
                       size="sm"
+                      data-row-primary-action
                       className="h-9 rounded-xl px-3 text-xs"
                       aria-label={`Imprimir abono #${payment.sequence}`}
                       onClick={() => onPrintPayment?.(payment)}

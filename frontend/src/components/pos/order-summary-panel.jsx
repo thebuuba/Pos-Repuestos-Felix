@@ -69,13 +69,20 @@ function OrderSummaryPanel({
   const paymentId = useId();
   const summaryRef = useRef(null);
   useEffect(() => { if (empty) setPaymentOpen(false); }, [empty]);
+  const isCredit = condition === "credito";
   const isCash = condition === "contado" && paymentMethod === "efectivo";
+  const showPaymentSection = condition === "contado" || operational;
+  const showReceivedBox = isCash || (operational && isCredit);
   const receivedNum = Number(received) || 0;
   const change = receivedNum - totals.total;
   const hasChangeToReturn = !empty && Math.round(change * 100) > 0;
   const insufficient = isCash && !empty && receivedNum < totals.total;
   const showCashBalance = !operational || insufficient || hasChangeToReturn;
-  const quickAmounts = [totals.total, 50, 100, 200, 500, 1000, 2000];
+  const creditInitialValid = isCredit && !empty && receivedNum > 0 && Math.round(receivedNum * 100) < Math.round(totals.total * 100);
+  const creditRemaining = Math.max(0, Math.round((totals.total - receivedNum) * 100) / 100);
+  const quickAmounts = isCredit
+    ? [50, 100, 200, 500, 1000, 2000].filter((a) => a < totals.total)
+    : [totals.total, 50, 100, 200, 500, 1000, 2000];
   const blocked = empty || insufficient || Boolean(disabledReason);
   return (
     <section ref={summaryRef} data-payment-open={paymentOpen} className="sale-summary flex flex-col overflow-hidden rounded-2xl border border-border bg-card">
@@ -347,7 +354,7 @@ function OrderSummaryPanel({
         {paymentOpen ? 'Volver a productos' : 'Cobrar'}
       </Button>}
       <div id={paymentId} className="sale-payment-content">
-      {condition === "contado" ? (
+      {showPaymentSection ? (
         <div className="sale-payment-methods space-y-3 px-5 pt-4">
           <div className="sale-payment-tabs grid grid-cols-3 gap-1.5 rounded-xl bg-muted p-1">
             {METHODS.map((m) => {
@@ -377,11 +384,11 @@ function OrderSummaryPanel({
               );
             })}
           </div>
-          {isCash && (
+          {showReceivedBox && (
             <div className="sale-cash-box space-y-2">
               <div className={operational ? "sale-received-field" : "space-y-2"}>
                 <Label className="sale-received-label text-xs text-muted-foreground">
-                  {"Monto recibido"}
+                  {isCredit ? "Abono inicial (opcional)" : "Monto recibido"}
                 </Label>
                 <div className="relative">
                   <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">
@@ -392,8 +399,8 @@ function OrderSummaryPanel({
                     data-sale-received={operational ? "true" : undefined}
                     type="number"
                     min="0"
-                    step="1"
-                    inputMode="numeric"
+                    step={paymentMethod === "efectivo" ? "1" : "0.01"}
+                    inputMode={paymentMethod === "efectivo" ? "numeric" : "decimal"}
                     value={received}
                     onChange={(e) => onReceivedChange(e.target.value)}
                     onKeyDown={(e) => {
@@ -406,10 +413,10 @@ function OrderSummaryPanel({
                           onPaymentMethodChange("efectivo");
                         } else if (lower === "t") {
                           onPaymentMethodChange("tarjeta");
-                          e.currentTarget.blur();
+                          if (!isCredit) e.currentTarget.blur();
                         } else if (lower === "b") {
                           onPaymentMethodChange("transferencia");
-                          e.currentTarget.blur();
+                          if (!isCredit) e.currentTarget.blur();
                         }
                         return;
                       }
@@ -427,8 +434,22 @@ function OrderSummaryPanel({
                   />
                 </div>
               </div>
-              {!empty && (
+              {!empty && (quickAmounts.length > 0 || (isCredit && receivedNum > 0)) && (
                 <div className="sale-quick-amounts flex flex-wrap gap-1.5">
+                  {isCredit && receivedNum > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onReceivedChange("");
+                        if (operational && !isTouchMobile()) {
+                          window.requestAnimationFrame(() => focusFirstSelector("[data-sale-received]"));
+                        }
+                      }}
+                      className="h-7 rounded-lg border border-border px-2.5 text-xs font-medium text-muted-foreground hover:border-foreground/30 hover:text-foreground"
+                    >
+                      {"Sin abono"}
+                    </button>
+                  )}
                   {quickAmounts.map((a, index) => (
                     <button
                       type="button"
@@ -439,16 +460,16 @@ function OrderSummaryPanel({
                         }
                       }}
                       className="h-7 rounded-lg border border-border px-2.5 text-xs font-medium tabular-nums text-muted-foreground hover:border-foreground/30 hover:text-foreground"
-                      key={index === 0 ? "exacto" : a}
+                      key={!isCredit && index === 0 ? "exacto" : a}
                     >
-                      {index === 0
+                      {!isCredit && index === 0
                         ? "Exacto"
                         : formatCashMoney(a)}
                     </button>
                   ))}
                 </div>
               )}
-              {showCashBalance && (
+              {isCash && showCashBalance && (
                 <div
                   className={cn(
                     "sale-cash-change flex items-center justify-between rounded-xl px-3.5 py-2.5 text-sm",
@@ -465,6 +486,26 @@ function OrderSummaryPanel({
                   </span>
                 </div>
               )}
+              {isCredit && (
+                creditInitialValid ? (
+                  <div className="sale-cash-change flex items-center justify-between gap-2 rounded-xl bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-700 dark:text-emerald-400">
+                    <span className="font-medium">
+                      {"Pendiente en CxC (15 días)"}
+                    </span>
+                    <span className="sale-cash-change-amount text-sm font-semibold tabular-nums">
+                      {formatMoney(creditRemaining)}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="sale-credit-note rounded-xl border border-dashed border-border px-3.5 py-2.5 text-xs text-muted-foreground">
+                    {"La factura se registrará en "}
+                    <span className="font-medium text-foreground">
+                      {"Cuentas x cobrar"}
+                    </span>
+                    {" con vencimiento a 15 días."}
+                  </div>
+                )
+              )}
             </div>
           )}
         </div>
@@ -474,7 +515,7 @@ function OrderSummaryPanel({
           <span className="font-medium text-foreground">
             {"Cuentas x cobrar"}
           </span>
-          {" con vencimiento a 30 días."}
+          {" con vencimiento a 15 días."}
         </div>
       )}
       <div className="sale-payment-actions mt-auto space-y-2 p-5">

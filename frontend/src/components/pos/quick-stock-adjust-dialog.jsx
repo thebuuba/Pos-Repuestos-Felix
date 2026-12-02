@@ -87,6 +87,7 @@ export function QuickStockAdjustDialog({
       });
       onOpenChange(false);
     } catch (cause) {
+      if (cause?.cancelled) return;
       setError(cause?.message || "No se pudo ajustar la existencia.");
     } finally {
       setSending(false);

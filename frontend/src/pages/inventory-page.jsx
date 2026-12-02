@@ -11,6 +11,7 @@ import { ProductFormSheet } from "../components/pos/product-form-sheet.jsx";
 import { ProductKardexDialog } from "../components/pos/product-kardex-dialog.jsx";
 import { QuickStockAdjustDialog } from "../components/pos/quick-stock-adjust-dialog.jsx";
 import { BarcodeLabelsDialog } from "../components/pos/barcode-labels-dialog.jsx";
+import { PinUnlockBadge, usePinAuthorization } from "../components/pos/pin-auth-dialog.jsx";
 import { toast as ue } from "sonner";
 import { ConfirmDialog } from "../components/pos/confirm-dialog.jsx";
 import { Fragment, useCallback, useMemo, useRef, useState } from "react";
@@ -24,6 +25,8 @@ function InventoryPage() {
   const { products, sales = [], categories, formulas, settings, saveProduct, deleteProduct, restoreDeleted, fetchProductMovements, runtime } =
     usePosStore();
   const isOwner = !runtime || runtime.isOwner;
+  const pinProtected = Boolean(runtime && isOwner && settings.pinEditActive);
+  const { runWithPin, pinDialog } = usePinAuthorization(pinProtected);
   const restockInsights = useMemo(
     () => (runtime ? buildRestockIntelligence({ products, sales }) : null),
     [runtime, products, sales],
@@ -83,6 +86,7 @@ function InventoryPage() {
         description={isOwner ? "Existencias, costos, precios y alertas de reposición." : "Existencias, ubicaciones y precios de venta."}
         actions={
           <Fragment>
+            <PinUnlockBadge active={pinProtected} />
             <Button
               type="button"
               variant="outline"
@@ -176,14 +180,27 @@ function InventoryPage() {
         rounding={settings.rounding}
         restockInsight={draft?.product && restockInsights ? restockInsights.byProductId.get(draft.product.id) ?? null : null}
         onSave={async (p) => {
-          await saveProduct(p);
-          ue.success(
-            draft.product ? "Artículo actualizado" : "Artículo creado",
-            {
-              description: `${p.code} · ${p.name}`,
-            },
-          );
-          setSheetOpen(false);
+          try {
+            if (draft?.product) {
+              await runWithPin({
+                title: "Autorizar cambios en artículo",
+                description: `${p.code} · ${p.name}`,
+                execute: (authPin) => saveProduct(authPin ? { ...p, authPin } : p),
+              });
+            } else {
+              await saveProduct(p);
+            }
+            ue.success(
+              draft?.product ? "Artículo actualizado" : "Artículo creado",
+              {
+                description: `${p.code} · ${p.name}`,
+              },
+            );
+            setSheetOpen(false);
+          } catch (err) {
+            if (err?.cancelled) return;
+            throw err;
+          }
         }}
       />
       <ProductKardexDialog
@@ -196,7 +213,13 @@ function InventoryPage() {
           product={adjustProduct}
           open={Boolean(adjustProduct)}
           onOpenChange={(open) => !open && setAdjustProductId(null)}
-          onSave={saveProduct}
+          onSave={(payload) =>
+            runWithPin({
+              title: "Autorizar ajuste de existencia",
+              description: `${payload.code} · ${payload.name}`,
+              execute: (authPin) => saveProduct(authPin ? { ...payload, authPin } : payload),
+            })
+          }
         />
       )}
       <BarcodeLabelsDialog
@@ -215,7 +238,17 @@ function InventoryPage() {
         onConfirm={async () => {
           if (toDelete) {
             const deletedItem = toDelete;
-            const res = await deleteProduct(deletedItem);
+            let res;
+            try {
+              res = await runWithPin({
+                title: "Autorizar eliminación de artículo",
+                description: `${deletedItem.code} · ${deletedItem.name}`,
+                execute: (authPin) => deleteProduct(authPin ? { ...deletedItem, authPin } : deletedItem),
+              });
+            } catch (err) {
+              if (err?.cancelled) return;
+              throw err;
+            }
             ue("Artículo eliminado", {
               description: `${deletedItem.code} · ${deletedItem.name}`,
               duration: 8000,
@@ -236,6 +269,7 @@ function InventoryPage() {
           }
         }}
       />
+      {pinDialog}
     </div>
   );
 }

@@ -6,6 +6,7 @@ import { maybeAutoOpenDrawerOnCashSale } from './cash-drawer.js';
 import { detectPostSaleStockCrossings } from './smart-notifications.js';
 import { suppressStockLiveToast } from './notification-state.js';
 import { ReceiptDialog } from '../components/pos/receipt-dialog.jsx';
+import { usePinAuthorization } from '../components/pos/pin-auth-dialog.jsx';
 import { businessTodayIso } from '../lib/dates.js';
 
 const SaleDraftContext = createContext(null);
@@ -131,6 +132,7 @@ export function SaleDraftProvider({ children }) {
   const [activeHoldLabel, setActiveHoldLabel] = useState(() => initialDraft.current?.activeHoldLabel ?? "");
   const [holdBusy, setHoldBusy] = useState(false);
   const holdBusyRef = useRef(false);
+  const { runWithPin, pinDialog } = usePinAuthorization(Boolean(runtime?.isOwner && settings?.pinEditActive));
   const [receipt, setReceipt] = useState(null);
   const [lastCashChange, setLastCashChange] = useState(null);
   const pendingCashReceivedRef = useRef(undefined);
@@ -258,6 +260,33 @@ export function SaleDraftProvider({ children }) {
     () => quoteSale(items, settings.itbisRate, discount),
     [items, settings.itbisRate, discount],
   );
+  const { creditInitialPayment, initialPaymentError } = useMemo(() => {
+    if (condition !== "credito") return { creditInitialPayment: null, initialPaymentError: null };
+    const raw = String(received ?? "").trim();
+    if (!raw || raw === "0") return { creditInitialPayment: null, initialPaymentError: null };
+    const isCashMethod = paymentMethod === "efectivo";
+    const validFmt = isCashMethod ? /^\d{1,12}$/.test(raw) : /^\d{1,12}(?:\.\d{1,2})?$/.test(raw);
+    if (!validFmt) {
+      return {
+        creditInitialPayment: null,
+        initialPaymentError: isCashMethod
+          ? "El abono inicial en efectivo debe ser en pesos enteros sin centavos."
+          : "Indica un abono inicial válido (hasta dos decimales).",
+      };
+    }
+    const val = Number(raw);
+    if (!Number.isFinite(val) || val <= 0) return { creditInitialPayment: null, initialPaymentError: null };
+    if (totals.total > 0 && Math.round(val * 100) >= Math.round(totals.total * 100)) {
+      return {
+        creditInitialPayment: null,
+        initialPaymentError: "El abono cubre el total completo. Cambia a Contado para facturar.",
+      };
+    }
+    return {
+      creditInitialPayment: { amount: raw, value: val, method: paymentMethod },
+      initialPaymentError: null,
+    };
+  }, [condition, received, paymentMethod, totals.total]);
   const cartQuantities = useMemo(() => {
     const map = {};
     for (const item of items) {
@@ -288,10 +317,11 @@ export function SaleDraftProvider({ children }) {
     customer.creditLimit !== null &&
     customer.creditLimit !== undefined &&
     Number(customer.creditLimit) > 0 &&
-    Math.round(customer.balance * 100) + Math.round(totals.total * 100) >
+    Math.round(customer.balance * 100) + Math.round(totals.total * 100) - Math.round((creditInitialPayment?.value ?? 0) * 100) >
       Math.round(Number(customer.creditLimit) * 100)
   )
     disabledReason = "La venta excede el crédito disponible del cliente.";
+  else if (initialPaymentError) disabledReason = initialPaymentError;
   else if (items.some((item) => item.product.databaseId !== runtime.databaseId))
     disabledReason = "La base cambió. Inicia una nueva venta.";
   else if (discountError) disabledReason = discountError;
@@ -678,65 +708,89 @@ export function SaleDraftProvider({ children }) {
       ue.warning("El monto recibido es menor al total");
       return;
     }
-    inFlight.current = true;
-    setSending(true);
-    const requestDatabase = currentDatabase.current;
-    const wasCashSale = condition === "contado" && paymentMethod === "efectivo";
-    const attemptedCashReceived = wasCashSale && received !== "" && Number.isFinite(Number(received))
-      ? Number(received)
-      : undefined;
-    if (!retry) pendingCashReceivedRef.current = attemptedCashReceived;
-    const holdRef = activeHoldId && activeHoldVersion ? { id: activeHoldId, version: activeHoldVersion } : null;
-    try {
-      const snapshot = retry
-        ? await failure.retry()
-        : await registerSale(
-            saleRequest(items, settings, customerId, condition, comprobante, cashSession, paymentMethod, discount, null, holdRef),
-          );
-      if (requestDatabase !== currentDatabase.current) return;
-      resolved.current = snapshot.confirmation.operationId;
-      const soldItems = itemsRef.current;
-      const cashReceived = attemptedCashReceived ?? pendingCashReceivedRef.current;
-      showReceipt(snapshot, cashReceived);
-      clearSale();
-      if (wasCashSale) maybeAutoOpenDrawerOnCashSale();
-      const { newlyOut, newlyLow } = detectPostSaleStockCrossings(soldItems, snapshot.state?.productos ?? []);
-      if (newlyOut.length > 0) {
-        suppressStockLiveToast(8000);
-        const title = newlyOut.length === 1
-          ? `Se agotó: ${newlyOut[0].name}`
-          : `${newlyOut.length} artículos quedaron agotados`;
-        ue.warning(title, {
-          description: newlyOut.length === 1
-            ? "Quedó en 0 unidades tras esta venta."
-            : newlyOut.slice(0, 3).map((x) => x.name).join(", "),
+    const needsCatalogPin = !retry && Boolean(settings?.pinEditActive) &&
+      items.some((item) => item.updateCatalogPrice === true && item.customPrice != null);
+    const executeCheckout = async (authPin) => {
+      inFlight.current = true;
+      setSending(true);
+      const requestDatabase = currentDatabase.current;
+      const wasCashSale = condition === "contado" && paymentMethod === "efectivo";
+      const hadCreditInitialPayment = condition === "credito" && Boolean(creditInitialPayment);
+      const shouldOpenDrawer = wasCashSale || hadCreditInitialPayment;
+      const attemptedCashReceived = wasCashSale && received !== "" && Number.isFinite(Number(received))
+        ? Number(received)
+        : undefined;
+      if (!retry) pendingCashReceivedRef.current = attemptedCashReceived;
+      const holdRef = activeHoldId && activeHoldVersion ? { id: activeHoldId, version: activeHoldVersion } : null;
+      try {
+        const snapshot = retry
+          ? await failure.retry()
+          : await registerSale(
+              saleRequest(items, settings, customerId, condition, comprobante, cashSession, paymentMethod, discount, null, holdRef, creditInitialPayment, authPin),
+            );
+        if (requestDatabase !== currentDatabase.current) return;
+        resolved.current = snapshot.confirmation.operationId;
+        const soldItems = itemsRef.current;
+        const cashReceived = attemptedCashReceived ?? pendingCashReceivedRef.current;
+        showReceipt(snapshot, cashReceived);
+        clearSale();
+        if (shouldOpenDrawer) maybeAutoOpenDrawerOnCashSale();
+        const { newlyOut, newlyLow } = detectPostSaleStockCrossings(soldItems, snapshot.state?.productos ?? []);
+        if (newlyOut.length > 0) {
+          suppressStockLiveToast(8000);
+          const title = newlyOut.length === 1
+            ? `Se agotó: ${newlyOut[0].name}`
+            : `${newlyOut.length} artículos quedaron agotados`;
+          ue.warning(title, {
+            description: newlyOut.length === 1
+              ? "Quedó en 0 unidades tras esta venta."
+              : newlyOut.slice(0, 3).map((x) => x.name).join(", "),
+          });
+        } else if (newlyLow.length > 0) {
+          suppressStockLiveToast(8000);
+          const title = newlyLow.length === 1
+            ? `Bajo mínimo: ${newlyLow[0].name}`
+            : `${newlyLow.length} artículos cayeron bajo mínimo`;
+          ue.warning(title, {
+            description: newlyLow.length === 1
+              ? `Quedan ${newlyLow[0].stock} (mín. ${newlyLow[0].minStock}).`
+              : newlyLow.slice(0, 3).map((x) => `${x.name} (${x.stock})`).join(", "),
+          });
+        }
+      } catch (error) {
+        if (requestDatabase !== currentDatabase.current) return;
+        if (error?.code === "PIN_INVALID" || error?.code === "PIN_REQUIRED") {
+          throw error;
+        }
+        setFailure({
+          message: error.message,
+          operationId: error.operationId ?? (retry ? failure.operationId : null),
+          recoveryStopped: error.recoveryStopped,
+          retry:
+            error.retry ?? (retry && !error.definitive ? failure.retry : null),
         });
-      } else if (newlyLow.length > 0) {
-        suppressStockLiveToast(8000);
-        const title = newlyLow.length === 1
-          ? `Bajo mínimo: ${newlyLow[0].name}`
-          : `${newlyLow.length} artículos cayeron bajo mínimo`;
-        ue.warning(title, {
-          description: newlyLow.length === 1
-            ? `Quedan ${newlyLow[0].stock} (mín. ${newlyLow[0].minStock}).`
-            : newlyLow.slice(0, 3).map((x) => `${x.name} (${x.stock})`).join(", "),
+      } finally {
+        if (requestDatabase === currentDatabase.current) {
+          inFlight.current = false;
+          setSending(false);
+        }
+      }
+    };
+    if (needsCatalogPin) {
+      try {
+        await runWithPin({
+          title: "Autorizar cambio de precio en catálogo",
+          description: "Esta venta actualiza precios guardados en el inventario.",
+          execute: executeCheckout,
         });
+      } catch (err) {
+        if (!err?.cancelled && err?.code !== "PIN_INVALID" && err?.code !== "PIN_REQUIRED") {
+          ue.error(err?.message || "No se pudo completar la venta.");
+        }
       }
-    } catch (error) {
-      if (requestDatabase !== currentDatabase.current) return;
-      setFailure({
-        message: error.message,
-        operationId: error.operationId ?? (retry ? failure.operationId : null),
-        recoveryStopped: error.recoveryStopped,
-        retry:
-          error.retry ?? (retry && !error.definitive ? failure.retry : null),
-      });
-    } finally {
-      if (requestDatabase === currentDatabase.current) {
-        inFlight.current = false;
-        setSending(false);
-      }
+      return;
     }
+    await executeCheckout(undefined);
   }
 
   function setItems(next) {
@@ -794,5 +848,6 @@ export function SaleDraftProvider({ children }) {
           onNewSale={() => setReceipt(null)}
         />
       )}
+      {pinDialog}
   </SaleDraftContext.Provider>;
 }

@@ -212,12 +212,14 @@ function ProductSearchBar({
       return;
     }
     if (e.key === "ArrowDown") {
+      if (operational && !e.currentTarget.value.trim()) return;
       e.preventDefault();
       keyboardScanRef.current.reset();
       keyboardNavRef.current = true;
       setSelected(true);
       setHighlight((h) => (results.length ? Math.min(h + 1, results.length - 1) : 0));
     } else if (e.key === "ArrowUp") {
+      if (operational && !e.currentTarget.value.trim()) return;
       e.preventDefault();
       keyboardScanRef.current.reset();
       keyboardNavRef.current = true;

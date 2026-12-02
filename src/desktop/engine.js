@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { memoryPool } from './memory-pool.js';
 import { migrateDatabase } from '../db/migrations.js';
-import { canonical, readProductMovements, readSnapshot, readTrash, snapshotVersion, writeOperation } from '../pos/store.js';
+import { canonical, readAuditLog, readProductMovements, readSnapshot, readTrash, snapshotVersion, writeOperation } from '../pos/store.js';
 import { CURRENT_BACKUP_VERSION, tables, rows as exportRows } from '../pos/relational-backup.js';
 import { cashHeadFromBackup, isCashSyncOperation, operationEffect } from '../pos/sync-operations.js';
 import { stateTag } from '../pos/state-tag.js';
@@ -16,10 +16,14 @@ function inferWireBackupVersion(envelope) {
   }
   return CURRENT_BACKUP_VERSION;
 }
-const createdRows = (beforeIds, after) => Object.fromEntries(Object.keys(tables).map(table => {
-  const ids = beforeIds[table];
-  return [table, (after.tables[table] || []).filter(row => !ids.has(String(row.id))).map(row => Number(row.id))];
-}));
+const createdRows = (beforeIds, after) => Object.fromEntries(
+  Object.keys(tables)
+    .filter(table => table !== 'bitacora_actividad')
+    .map(table => {
+      const ids = beforeIds[table];
+      return [table, (after.tables[table] || []).filter(row => !ids.has(String(row.id))).map(row => Number(row.id))];
+    }),
+);
 
 async function exportSaleSlice(pool, saleId, body) {
   const client = await pool.connect();
@@ -33,6 +37,10 @@ async function exportSaleSlice(pool, saleId, body) {
         sql: 'venta_detalle_id=ANY($1::bigint[])', values: [detailIds],
       });
     }
+    data.abonos_cuentas = await exportRows(client, 'abonos_cuentas', true, { sql: 'venta_id=$1', values: [saleId] });
+    data.bitacora_actividad = await exportRows(client, 'bitacora_actividad', true, {
+      sql: "entidad='venta' AND entidad_id=$1", values: [saleId],
+    });
     const productIds = [...new Set((body.items || []).map(item => Number(item.productoId)))];
     if (productIds.length) {
       data.productos = await exportRows(client, 'productos', true, { sql: 'id=ANY($1::bigint[])', values: [productIds] });
@@ -110,6 +118,10 @@ export class DesktopEngine {
   async trash() {
     if (!this.pool) throw failure('Conecta este equipo e inicia sesión una vez para descargar los datos del negocio.', 503);
     return readTrash(this.pool, label);
+  }
+  async auditLog(filters = {}) {
+    if (!this.pool) throw failure('Conecta este equipo e inicia sesión una vez para descargar los datos del negocio.', 503);
+    return readAuditLog(this.pool, filters);
   }
   snapshotTag() { return stateTag({ databaseId: this.ledger.get('databaseId'), revision: this.ledger.get('revision'), databaseLabel: label }); }
   async adopt(download) {
@@ -291,6 +303,7 @@ export class DesktopEngine {
           this.ledger.transaction(() => {
             let idsAligned = true;
             for (const [table, localIds] of Object.entries(operation.record.created)) {
+              if (table === 'bitacora_actividad') continue;
               const remoteIds = reply.receipt.created[table] || [];
               if (localIds.length !== remoteIds.length) throw failure('El servidor confirmó un conjunto distinto de registros.', 503);
               localIds.forEach((local, index) => {

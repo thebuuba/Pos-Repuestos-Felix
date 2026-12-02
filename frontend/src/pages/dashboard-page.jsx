@@ -11,6 +11,7 @@ import { ShoppingCart } from "lucide-react";
 import { StatCard } from "../components/pos/stat-card.jsx";
 import { SalesActivityChart } from "../components/pos/sales-activity-chart.jsx";
 import { SalesGoalGauge } from "../components/pos/sales-goal-gauge.jsx";
+import { ActivityLogCard } from "../components/pos/activity-log-card.jsx";
 import { PeakHoursHeatmap } from "../components/pos/peak-hours-heatmap.jsx";
 import { RecentSalesTable } from "../components/pos/recent-sales-table.jsx";
 import { ReceiptDialog } from "../components/pos/receipt-dialog.jsx";
@@ -23,7 +24,7 @@ function pctChange(now, before) {
   return Math.round(((now - before) / before) * 1000) / 10;
 }
 function DashboardPage({ reference }) {
-  const { sales, receivables, customers, settings, cashSession, runtime } = usePosStore();
+  const { sales, receivables, customers, settings, cashSession, auditLog = [], fetchAuditLog, runtime } = usePosStore();
   const [reprintSale, setReprintSale] = useState(null);
   const isOwner = !runtime || runtime.isOwner;
   const end = businessDay();
@@ -127,15 +128,24 @@ function DashboardPage({ reference }) {
           to="/cuentas-por-cobrar"
         />
       </div>
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <div className="min-w-0 lg:col-span-2">
+      <div className={reference ? "grid grid-cols-1 gap-4 lg:grid-cols-3" : "dashboard-activity-grid grid grid-cols-1 gap-4"}>
+        <div className={reference ? "min-w-0 lg:col-span-2" : "min-w-0"}>
           <SalesActivityChart {...activity} />
         </div>
-        <SalesGoalGauge
-          goal={reference?.goal ?? (settings.dailyGoal > 0 ? settings.dailyGoal : null)}
-          achieved={salesToday}
-          breakdown={breakdown}
-        />
+        {reference ? (
+          <SalesGoalGauge
+            goal={reference?.goal ?? (settings.dailyGoal > 0 ? settings.dailyGoal : null)}
+            achieved={salesToday}
+            breakdown={breakdown}
+          />
+        ) : (
+          <ActivityLogCard
+            items={auditLog}
+            fetchAuditLog={fetchAuditLog}
+            isOwner={isOwner}
+            breakdown={breakdown}
+          />
+        )}
       </div>
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <PeakHoursHeatmap {...peak} />

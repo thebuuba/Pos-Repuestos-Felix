@@ -142,9 +142,9 @@ export function CashDrawerSettings() {
         </Field>
         <label className="flex items-center justify-between gap-4 rounded-xl border border-border p-4 sm:col-span-3">
           <div>
-            <p className="text-sm font-medium">Abrir gaveta automáticamente al cobrar en efectivo</p>
+            <p className="text-sm font-medium">Abrir gaveta automáticamente al cobrar</p>
             <p className="text-xs text-muted-foreground">
-              Envía el pulso de apertura cuando se confirma una venta al contado en efectivo (además de F12 en cualquier momento).
+              Envía el pulso de apertura al confirmar ventas al contado en efectivo, abonos iniciales a crédito y cobros/abonos en Cuentas x cobrar (además de F12 en cualquier momento).
             </p>
           </div>
           <Switch disabled={loading || saving} checked={autoOpenOnCash} onCheckedChange={setAutoOpenOnCash} />

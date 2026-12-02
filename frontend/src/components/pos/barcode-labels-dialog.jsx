@@ -365,10 +365,11 @@ export function BarcodeLabelsDialog({
                   </div>
                 </div>
               )}
-              <ul className="divide-y divide-border">
+              <ul className="divide-y divide-border" data-arrow-list>
                 {queue.map((entry) => (
                   <li
                     key={entry.code}
+                    data-arrow-row
                     className={`flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 transition-opacity ${entry.selected ? "" : "opacity-60"}`}
                   >
                     <div className="flex min-w-0 flex-1 items-center gap-2.5">
@@ -406,6 +407,7 @@ export function BarcodeLabelsDialog({
                           type="number"
                           min="1"
                           max="500"
+                          data-arrow-col="copies"
                           aria-label={`Copias de ${entry.code}`}
                           value={entry.copiesText ?? String(entry.copies)}
                           onChange={(e) => handleCopiesInput(entry.code, e.target.value)}

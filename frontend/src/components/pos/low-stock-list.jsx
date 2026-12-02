@@ -28,12 +28,12 @@ function LowStockList({ products }) {
           {"Todo el inventario está en niveles saludables."}
         </p>
       ) : (
-        <ul className="mt-3 divide-y divide-border">
+        <ul className="mt-3 divide-y divide-border" data-arrow-list>
           {products.slice(0, 10).map((p) => {
             const pct = p.minStock > 0 ? Math.max(4, Math.min(100, Math.round((Math.max(0, p.stock) / p.minStock) * 100))) : 0;
             const out = p.stock <= 0;
             return (
-              <li key={p.id}>
+              <li key={p.id} data-arrow-row>
                 <Link
                   to={`/inventario?buscar=${encodeURIComponent(p.code)}`}
                   className="-mx-2 flex items-center gap-3 rounded-xl px-2 py-3 transition-colors hover:bg-muted/60"

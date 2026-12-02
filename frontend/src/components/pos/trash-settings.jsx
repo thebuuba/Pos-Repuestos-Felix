@@ -290,7 +290,7 @@ function TrashSettings() {
             </p>
           </div>
         ) : (
-          <div className="divide-y divide-border overflow-hidden rounded-xl border border-border">
+          <div className="divide-y divide-border overflow-hidden rounded-xl border border-border" data-arrow-list>
             {pageItems.map((item) => {
               const meta = TYPE_META[item.resource];
               const Icon = meta.icon;
@@ -299,6 +299,7 @@ function TrashSettings() {
                 <div
                   key={item.key}
                   data-trash-item={item.key}
+                  data-arrow-row
                   className="flex flex-col gap-3 bg-card p-3.5 transition-colors hover:bg-muted/30 sm:flex-row sm:items-center sm:justify-between"
                 >
                   <div className="flex min-w-0 items-start gap-3">

@@ -156,7 +156,7 @@ export function HeldSalesDialog({
               No hay ventas en espera.
             </p>
           ) : (
-            <ul className="held-sales-list space-y-1 overflow-y-auto pr-0.5">
+            <ul className="held-sales-list space-y-1 overflow-y-auto pr-0.5" data-arrow-list>
               {heldSales.map((entry) => {
                 const displayName = entry.label || entry.customerName || "Cliente Contado";
                 const showCustomerSub =
@@ -170,6 +170,7 @@ export function HeldSalesDialog({
                 return (
                   <li
                     key={entry.id}
+                    data-arrow-row
                     className="held-sale-row rounded-lg border border-border bg-card px-2.5 py-1.5 text-sm"
                   >
                     {isEditing ? (
@@ -242,6 +243,7 @@ export function HeldSalesDialog({
                             type="button"
                             disabled={busy}
                             size="sm"
+                            data-row-primary-action
                             className="h-9 rounded-lg px-2.5 text-xs"
                             onClick={() => handleResume(entry.id)}
                           >

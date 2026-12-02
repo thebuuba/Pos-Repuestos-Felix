@@ -307,13 +307,13 @@ function CashRegisterPage() {
                   </button>
                 </div>
               </div>
-              <div className="cash-open-denom-grid">
+              <div className="cash-open-denom-grid" data-arrow-list="inputs">
                 {OPENING_DENOMINATIONS.map((denom) => {
                   const qtyStr = denomCounts[denom.value] ?? "0";
                   const qtyNum = Number(qtyStr) || 0;
                   const sub = denom.value * qtyNum;
                   return (
-                    <label key={denom.value} className="cash-open-denom-card">
+                    <label key={denom.value} className="cash-open-denom-card" data-arrow-row>
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-semibold text-foreground tabular-nums">
                           {denom.label}
@@ -325,6 +325,7 @@ function CashRegisterPage() {
                       <input
                         type="text"
                         inputMode="numeric"
+                        data-arrow-col="denom"
                         disabled={disabled}
                         aria-label={`Cantidad de ${denom.label}`}
                         value={qtyStr}

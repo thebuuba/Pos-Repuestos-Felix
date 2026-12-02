@@ -6,12 +6,12 @@ import { CURRENT_BACKUP_VERSION, tables, backupLayout } from '../pos/relational-
 
 const booleans = new Set(['activo', 'gravado', 'es_contado', 'notificar_minimo', 'permitir_stock_negativo', 'activa']);
 // Append-only ledger tables whose monotonic ID order defines running balances (no external FK references them).
-const orderedLedgerTables = new Set(['movimientos_inventario']);
+const orderedLedgerTables = new Set(['movimientos_inventario', 'bitacora_actividad']);
 const columnDefaults = {
   turnos_caja: { version: '1' },
   configuracion: {
     rnc: '', tel: '', correo: '', direccion: '',
-    redondeo: 0, pie_ticket: '', permitir_stock_negativo: 0, version: '1',
+    redondeo: 0, pie_ticket: '', permitir_stock_negativo: 0, pin_edicion_hash: '', version: '1',
   },
   clientes: {
     rnc: '', tel: '', correo: '', direccion: '',
@@ -72,7 +72,7 @@ const legacyEffectDefaults = (method, path) => {
     return { altCodes: [], referencia: '' };
   }
   if (method === 'PUT' && path === '/api/configuracion') {
-    return { meta_diaria: null };
+    return { meta_diaria: null, pinEdicionActivo: false };
   }
   return null;
 };

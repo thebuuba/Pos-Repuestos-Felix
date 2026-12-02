@@ -784,6 +784,7 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                             <Button
                               variant="ghost"
                               size="icon"
+                              data-row-primary-action
                               className="h-8 w-8 text-muted-foreground"
                               onClick={() => onEdit(p)}
                               aria-label="Editar"

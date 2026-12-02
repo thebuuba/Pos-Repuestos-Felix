@@ -351,7 +351,7 @@ export async function billWorkshopAccount(client, accountId, body, actor, occurr
     "SELECT (COALESCE($1::timestamptz,clock_timestamp()) AT TIME ZONE 'America/Santo_Domingo')::date::text AS d",
     [occurredAt ?? null],
   )).rows[0].d;
-  const dueDate = body.condicion === 'Credito' ? (requestedDue ?? addDaysIso(saleDate, 30)) : null;
+  const dueDate = body.condicion === 'Credito' ? (requestedDue ?? addDaysIso(saleDate, 15)) : null;
   if (dueDate && dueDate < saleDate) fail('La fecha de vencimiento no puede ser anterior a la fecha de la factura.');
 
   const ncf = allowNcf && !occurredAt ? await nextNcfIfActive(client, body.tipoComprobante, saleDate) : null;

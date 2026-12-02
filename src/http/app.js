@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readProductMovements, readSnapshot, readTrash, writeOperation } from '../pos/store.js';
+import { readAuditLog, readProductMovements, readSnapshot, readTrash, writeOperation } from '../pos/store.js';
 import { CURRENT_BACKUP_VERSION, LEGACY_SYNC_BACKUP_VERSION } from '../pos/relational-backup.js';
 import { readSyncBootstrap, writeSyncOperation, retireSyncStream } from '../pos/sync-operations.js';
 import { stateTag, matchesStateTag, bootstrapTag } from '../pos/state-tag.js';
@@ -219,9 +219,10 @@ async function route(request, { pool, hosting, databaseLabel = 'PostgreSQL', rea
       const isBackupRead = request.method === 'GET' && pathname === '/api/backup';
       const isStateRead = request.method === 'GET' && pathname === '/api/state';
       const isTrashRead = request.method === 'GET' && pathname === '/api/papelera';
+      const isAuditRead = request.method === 'GET' && pathname === '/api/bitacora';
       const isSyncBootstrap = request.method === 'GET' && pathname === '/api/sync/bootstrap';
       const productMovementsMatch = request.method === 'GET' ? /^\/api\/productos\/([1-9]\d*)\/movimientos$/.exec(pathname) : null;
-      if (!isBackupRead && !isStateRead && !isTrashRead && !isSyncBootstrap && !productMovementsMatch && !['POST', 'PUT', 'DELETE'].includes(request.method)) return json(405, { error: 'Método no permitido.' });
+      if (!isBackupRead && !isStateRead && !isTrashRead && !isAuditRead && !isSyncBootstrap && !productMovementsMatch && !['POST', 'PUT', 'DELETE'].includes(request.method)) return json(405, { error: 'Método no permitido.' });
       const expectedOrigin = hosting.origin || url.origin;
       const origin = request.headers.get('origin');
       if ((origin && origin !== expectedOrigin) || request.headers.get('sec-fetch-site') === 'cross-site') {
@@ -232,6 +233,16 @@ async function route(request, { pool, hosting, databaseLabel = 'PostgreSQL', rea
       }
       if (isTrashRead) {
         return json(200, await readTrash(pool, databaseLabel));
+      }
+      if (isAuditRead) {
+        return json(200, await readAuditLog(pool, {
+          limit: url.searchParams.get('limit'),
+          offset: url.searchParams.get('offset'),
+          module: url.searchParams.get('modulo') || 'all',
+          user: url.searchParams.get('usuario') || 'all',
+          severity: url.searchParams.get('severidad') || 'all',
+          query: url.searchParams.get('q') || '',
+        }));
       }
       if (productMovementsMatch) {
         return json(200, await readProductMovements(pool, Number(productMovementsMatch[1]), { role }));
@@ -315,6 +326,7 @@ async function route(request, { pool, hosting, databaseLabel = 'PostgreSQL', rea
     if (!error.status) console.error(JSON.stringify({ event: 'http_request_error', code: error.code || error.name }));
     return json(error.status || 503, {
       error: error.status ? error.message : 'No se confirmó el guardado. Revisa la conexión y actualiza los datos antes de reintentar.',
+      ...(error.status && error.code ? { code: error.code } : {}),
       rejection: error.rejection,
       retirementRejection: error.retirementRejection,
     });

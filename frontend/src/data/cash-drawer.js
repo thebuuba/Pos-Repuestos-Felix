@@ -49,7 +49,7 @@ export async function openPhysicalCashDrawer(override = {}) {
   return { ok: true, printer: body.printer || '' };
 }
 
-export async function maybeAutoOpenDrawerOnCashSale() {
+export async function maybeAutoOpenDrawer() {
   if (!isDesktopHardware()) return;
   try {
     if (!cachedConfig) {
@@ -59,6 +59,8 @@ export async function maybeAutoOpenDrawerOnCashSale() {
     if (cachedConfig?.autoOpenOnCash === false) return;
     await openPhysicalCashDrawer();
   } catch {
-    // Nunca interrumpir el recibo ni la confirmación de la venta si la impresora está apagada.
+    // Nunca interrumpir el recibo ni la confirmación si la impresora está apagada.
   }
 }
+
+export const maybeAutoOpenDrawerOnCashSale = maybeAutoOpenDrawer;

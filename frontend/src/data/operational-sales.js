@@ -198,7 +198,7 @@ export function quoteSale(items, percent, discount = 0) {
   };
 }
 
-export function saleRequest(items, settings, customerId, condition, comprobante, cashSession, paymentMethod, discount = 0, dueDate = null, hold = null) {
+export function saleRequest(items, settings, customerId, condition, comprobante, cashSession, paymentMethod, discount = 0, dueDate = null, hold = null, initialPayment = null, authPin = null) {
   if (!items.length || items.some(item => item.product.databaseId !== settings.databaseId)) {
     throw new Error('Revisa la base y los artículos de la venta.');
   }
@@ -228,10 +228,15 @@ export function saleRequest(items, settings, customerId, condition, comprobante,
   const holdFields = hold && Number.isSafeInteger(hold.id) && hold.id > 0 && Number.isSafeInteger(hold.version) && hold.version > 0
     ? { esperaId: hold.id, versionEspera: hold.version }
     : {};
+  const initialPaymentFields = condition === 'credito' && initialPayment && Number(initialPayment.amount) > 0
+    ? { abonoInicial: String(initialPayment.amount), metodoAbono: initialPayment.method }
+    : {};
   return { databaseId: settings.databaseId, clienteId: customerId,
     ...(cashSession ? { cajaId: cashSession.id, metodoPago: condition === 'credito' ? 'credito' : paymentMethod } : {}),
     condicion: condition === 'credito' ? 'Credito' : 'Contado', tipoComprobante: comprobante,
     ...discountField,
+    ...initialPaymentFields,
+    ...(authPin ? { pinAutorizacion: authPin } : {}),
     ...holdFields,
     ...(condition === 'credito' && dueDate ? { vencimiento: dueDate } : {}),
     versionConfiguracion: settings.version,
@@ -379,11 +384,26 @@ export function receiptFromConfirmation(snapshot) {
   const localReference = typeof snapshot.localReceipt === 'string' ? snapshot.localReceipt : null;
   const parsedCreatedAt = typeof doc.creadoEn === 'string' && doc.creadoEn.includes('T') ? new Date(doc.creadoEn) : null;
   const validCreatedAt = parsedCreatedAt && !Number.isNaN(parsedCreatedAt.getTime()) ? parsedCreatedAt : null;
+  const initialAbono = doc.condicion === 'Credito'
+    ? (snapshot.state.abonos ?? []).find(a =>
+        (snapshot.result?.initialPaymentId && a.id === snapshot.result.initialPaymentId) ||
+        (a.tipo === 'cobro' && a.ventaId === doc.id),
+      )
+    : null;
+  const initialPayment = initialAbono && Number(initialAbono.monto) > 0
+    ? {
+        amount: Number(initialAbono.monto),
+        method: initialAbono.metodoPago,
+        methodLabel: STORED_PAYMENT_LABELS[initialAbono.metodoPago] ?? initialAbono.metodoPago,
+        remaining: Math.max(0, Math.round((doc.total - Number(initialAbono.monto)) * 100) / 100),
+      }
+    : null;
   return { invoiceNumber: formatSaleNumber(doc.id),
     ...(localReference ? { localReference } : {}),
     ...(validCreatedAt ? { date: validCreatedAt } : { dateOnly: doc.fechaISO }),
     useExactUnitMoney: true,
     dueDate: doc.vencimiento ?? null,
+    ...(initialPayment ? { initialPayment } : {}),
     customerName: doc.cliente, customerRnc: doc.clienteRnc, ncf: localReference ? null : doc.ncf,
     comprobante: doc.tipoComprobante, itbisRate: null,
     conditionLabel: doc.condicion === 'Credito' ? 'Crédito' : 'Contado',

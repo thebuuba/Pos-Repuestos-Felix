@@ -273,7 +273,7 @@ test('E2E Compras: ajuste Black Friday sin límite, prorrateo en costos, Enter=T
   assert.equal(syncedBuy.notaAjuste, 'Descuento especial offline');
   assert.equal(syncedBuy.total, 880);
 
-  // Exportar respaldo v15 y restaurarlo limpiamente
+  // Exportar respaldo actual (v16) y restaurarlo limpiamente
   const client = await pool.connect();
   let backup15;
   try {
@@ -281,7 +281,7 @@ test('E2E Compras: ajuste Black Friday sin límite, prorrateo en costos, Enter=T
   } finally {
     client.release();
   }
-  assert.equal(backup15.version, 15);
+  assert.equal(backup15.version, CURRENT_BACKUP_VERSION);
   assert.equal(backup15.tables.compras.find((c) => c.numero === 'BF-2026-01').ajuste, '-650.00');
   const preRestoreSnap = await readSnapshot(pool, 'Test');
   await write('POST', '/api/restore', { databaseId: dbId, revision: preRestoreSnap.revision, backup: backup15 });

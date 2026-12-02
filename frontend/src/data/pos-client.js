@@ -46,9 +46,10 @@ const percentage = value => rate(value) && Number(value) <= 100;
 const string = value => typeof value === 'string';
 const amount = decimal(/^\d{1,12}(?:\.\d{1,2})?$/);
 const signedAmount = decimal(/^-?\d{1,12}(?:\.\d{1,2})?$/);
+const pinCode = value => typeof value === 'string' && /^\d{4,8}$/.test(value.trim());
 const productFields = { codigo: string, referencia: text, nombre: string, marca: string, categoria: string, ubicacion: string,
   stockMinimo: decimalQuantity, gravado: bool, notificarMinimo: bool, stock: decimalQuantity,
-  costo: cost, precio1: cost, precio2: cost, precio3: cost, motivoAjuste: text,
+  costo: cost, precio1: cost, precio2: cost, precio3: cost, motivoAjuste: text, pinAutorizacion: pinCode,
   codigosAlternativos: value => Array.isArray(value) && value.length <= 20 && value.every(name) };
 const contactFields = { nombre: name, rnc: text, tel: text, correo: text };
 const customerFields = { ...contactFields, direccion: text, limiteCredito: nullable(amount) };
@@ -67,7 +68,8 @@ function validFormula(row) {
 const settingsFields = { empresa: name, rnc: text, tel: text, correo: text, direccion: text, itbisPorcentaje: percentage,
   redondeo: oneOf(0, 1, 5, 10, 25), nivelPrecioPredeterminado: oneOf(null, 'p1', 'p2', 'p3'),
   formatoImpresion: oneOf(null, 'Térmica 80 mm', 'Térmica 58 mm', 'Carta (8.5 x 11)'), pieTicket: text,
-  permitirStockNegativo: oneOf(false), metaDiaria: nullable(amount) };
+  permitirStockNegativo: oneOf(false), metaDiaria: nullable(amount),
+  pinEdicion: nullable(pinCode), pinEdicionActual: pinCode };
 const settingsRequiredFields = { empresa: name, rnc: text, tel: text, correo: text, direccion: text, itbisPorcentaje: percentage,
   redondeo: oneOf(0, 1, 5, 10, 25), nivelPrecioPredeterminado: oneOf(null, 'p1', 'p2', 'p3'),
   formatoImpresion: oneOf(null, 'Térmica 80 mm', 'Térmica 58 mm', 'Carta (8.5 x 11)'), pieTicket: text,
@@ -271,12 +273,15 @@ function checkPayload(method, resource, payload) {
       versionConfiguracion: id, cajaId: id, metodoPago: oneOf('efectivo','tarjeta','transferencia','credito'),
       descuentoPorcentaje: value => amount(value) && Number(value) <= 100,
       descuentoMonto: amount,
+      abonoInicial: value => amount(value) && Number(value) > 0,
+      metodoAbono: oneOf('efectivo','tarjeta','transferencia'),
+      pinAutorizacion: pinCode,
       vencimiento: nullable(documentDate),
       esperaId: id,
       versionEspera: id }
       : { suplidorId: id, numero: name, fecha: nullable(documentDate), condicion: oneOf('Contado','Credito'), vencimiento: nullable(documentDate),
         ajuste: signedAmount, notaAjuste: value => text(value) && value.length <= 200 };
-    const optionalHeader = sale ? ['cajaId','metodoPago','descuentoPorcentaje','descuentoMonto','vencimiento','esperaId','versionEspera']
+    const optionalHeader = sale ? ['cajaId','metodoPago','descuentoPorcentaje','descuentoMonto','abonoInicial','metodoAbono','pinAutorizacion','vencimiento','esperaId','versionEspera']
       : ['fecha','condicion','vencimiento','ajuste','notaAjuste'];
     const fields = sale ? { productoId: id, cantidad: v => decimalQuantity(v) && Number(v) > 0,
       nivelPrecio: oneOf('precio1','precio2','precio3'), versionProducto: id,
@@ -291,6 +296,8 @@ function checkPayload(method, resource, payload) {
     // Old pending journals must reach the server to obtain a definitive rejection.
     if (sale && (Object.hasOwn(payload,'cajaId') !== Object.hasOwn(payload,'metodoPago') ||
         Object.hasOwn(payload,'esperaId') !== Object.hasOwn(payload,'versionEspera') ||
+        Object.hasOwn(payload,'abonoInicial') !== Object.hasOwn(payload,'metodoAbono') ||
+        (Object.hasOwn(payload,'abonoInicial') && payload.condicion !== 'Credito') ||
         (payload.metodoPago && (payload.condicion === 'Credito') !== (payload.metodoPago === 'credito')))) invalid();
     for (const row of payload.items) {
       if (!row || typeof row !== 'object' || Array.isArray(row) ||
@@ -312,6 +319,10 @@ function checkPayload(method, resource, payload) {
   }
   for (const [key, value] of entries) {
     if (key === 'version' && method !== 'POST') continue;
+    if (method === 'DELETE' && resource === 'productos' && key === 'pinAutorizacion') {
+      if (!pinCode(value)) invalid();
+      continue;
+    }
     if (method === 'DELETE' || !Object.hasOwn(mutable, key)) invalid();
     const legacyEmpty = method === 'POST' && ['clientes', 'suplidores'].includes(resource) && ['rnc', 'tel'].includes(key) && value === null;
     if (!legacyEmpty && !mutable[key](value)) invalid();
@@ -616,6 +627,12 @@ function mergeDelta(current, body) {
   if (Object.hasOwn(c, 'movimientosUpsert')) {
     if (!Array.isArray(c.movimientosUpsert)) invalid();
     next.movimientos = upsertById(next.movimientos ?? [], c.movimientosUpsert).slice(-100);
+  }
+  if (Object.hasOwn(c, 'bitacoraUpsert')) {
+    if (!Array.isArray(c.bitacoraUpsert)) invalid();
+    const merged = upsertById(next.bitacora ?? [], c.bitacoraUpsert);
+    merged.sort((a, b) => String(b.creadoEn || '').localeCompare(String(a.creadoEn || '')) || (b.id ?? 0) - (a.id ?? 0));
+    next.bitacora = merged.slice(0, 40);
   }
   if (Object.hasOwn(c, 'cuentasTallerUpsert')) {
     if (!records(c.cuentasTallerUpsert, validWorkshopAccount)) invalid();
@@ -1054,7 +1071,7 @@ export function createPosClient() {
         if (received.status !== 200) {
           if (received.status === 401 && request >= latestConfirmed) lockSession();
           const body = await serviceError(received);
-          const proven = [400, 404, 409].includes(received.status) && matchesPacket(body?.rejection, sending);
+          const proven = [400, 403, 404, 409].includes(received.status) && matchesPacket(body?.rejection, sending);
           // Even an unproven conflict may announce a restored generation.
           if (proven || received.status === 409) {
             const observed = await readSnapshot({ fresh: true }).catch(() => null);
@@ -1066,7 +1083,9 @@ export function createPosClient() {
               definitive = true;
             }
           }
-          throw new Error(body?.error || unconfirmed);
+          const err = new Error(body?.error || unconfirmed);
+          if (body?.code) err.code = body.code;
+          throw err;
         }
         const raw = await received.json();
         let snapshot;
@@ -1099,7 +1118,7 @@ export function createPosClient() {
         set({ resolution: { operationId: sending.id, databaseId: sending.databaseId, path: sending.path, snapshot, recovered } });
         return snapshot;
       } catch (cause) {
-        if ((!received || received.status >= 500 || [401, 403].includes(received.status)) && request >= latestConfirmed) {
+        if (!definitive && (!received || received.status >= 500 || [401, 403].includes(received.status)) && request >= latestConfirmed) {
           set({ connection: 'unavailable', lastSync: lastConfirmedSync });
         }
         if (definitive) {

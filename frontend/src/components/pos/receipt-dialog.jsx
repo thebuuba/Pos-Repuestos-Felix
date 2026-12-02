@@ -264,6 +264,21 @@ function ReceiptDialog({
                   </div>
                 </Fragment>
               )}
+              {!isQuote && sale.initialPayment && (
+                <Fragment>
+                  <div className="flex justify-between pt-1">
+                    <span>
+                      {"Abono inicial"}
+                      {sale.initialPayment.methodLabel ? ` (${sale.initialPayment.methodLabel})` : ""}
+                    </span>
+                    <span>{formatMoney(sale.initialPayment.amount)}</span>
+                  </div>
+                  <div className="flex justify-between font-bold">
+                    <span>{"Saldo pendiente"}</span>
+                    <span>{formatMoney(sale.initialPayment.remaining)}</span>
+                  </div>
+                </Fragment>
+              )}
             </div>
             <p className="mt-4 text-center text-muted-foreground">{footer}</p>
           </div>

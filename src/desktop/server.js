@@ -418,6 +418,22 @@ export function desktopServer(engine, remote, assetsDirectory, desktopHost = nul
           return send(200, await engine.trash());
         });
       }
+      if (path === '/api/bitacora' && request.method === 'GET') {
+        if (!engine.pool && syncing) await syncing.catch(() => {});
+        return await engine.serial(async () => {
+          const profile = requireAccess();
+          const role = normalizeRole(profile.role);
+          if (!allowedOperation(role, 'GET', '/api/bitacora')) throw error('Tu cuenta de cajero no tiene permiso para esta operación.', 403);
+          return send(200, await engine.auditLog({
+            limit: url.searchParams.get('limit'),
+            offset: url.searchParams.get('offset'),
+            module: url.searchParams.get('modulo') || 'all',
+            user: url.searchParams.get('usuario') || 'all',
+            severity: url.searchParams.get('severidad') || 'all',
+            query: url.searchParams.get('q') || '',
+          }));
+        });
+      }
       if (path === '/api/backup' && request.method === 'GET') {
         const profile = requireAccess();
         if (!allowedOperation(normalizeRole(profile.role), 'GET', '/api/backup')) throw error('Tu cuenta de cajero no tiene permiso para esta operación.', 403);
@@ -457,7 +473,7 @@ export function desktopServer(engine, remote, assetsDirectory, desktopHost = nul
         'Content-Type': mime[Object.keys(mime).find(extension => name.endsWith(extension))],
       });
       response.end(request.method === 'HEAD' ? undefined : data);
-    } catch (cause) { send(cause.status || 503, { error: cause.status ? cause.message : 'No se confirmó la operación. Los datos guardados permanecen en este equipo.', ...(cause.rejection && { rejection: cause.rejection }) }); }
+    } catch (cause) { send(cause.status || 503, { error: cause.status ? cause.message : 'No se confirmó la operación. Los datos guardados permanecen en este equipo.', ...(cause.status && cause.code ? { code: cause.code } : {}), ...(cause.rejection && { rejection: cause.rejection }) }); }
   });
   server.once('listening', () => { synchronize().catch(() => {}); });
   server.on('close', () => { stopped = true; clearInterval(timer); });

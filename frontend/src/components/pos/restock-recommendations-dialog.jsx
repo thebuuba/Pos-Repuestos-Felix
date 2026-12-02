@@ -169,7 +169,7 @@ export function RestockRecommendationsDialog({
                 : "No hay artículos que coincidan con este filtro."}
             </p>
           ) : (
-            <ul className="divide-y divide-border">
+            <ul className="divide-y divide-border" data-arrow-list>
               {filtered.slice(0, 120).map((item) => {
                 const p = item.product;
                 const inPurchase = existingQuantities?.get(p.id) ?? 0;
@@ -181,7 +181,7 @@ export function RestockRecommendationsDialog({
                     : "bg-muted text-muted-foreground";
 
                 return (
-                  <li key={p.id} className="flex flex-col gap-2.5 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between">
+                  <li key={p.id} data-arrow-row className="flex flex-col gap-2.5 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between">
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <p className="font-medium text-sm text-foreground leading-snug">{p.name}</p>
@@ -229,6 +229,7 @@ export function RestockRecommendationsDialog({
                           type="number"
                           min="0.01"
                           step="any"
+                          data-arrow-col="restock-qty"
                           aria-label={`Cantidad sugerida para ${p.name}`}
                           value={draftVal}
                           onChange={(e) => setQtyDrafts((prev) => ({ ...prev, [p.id]: e.target.value }))}
@@ -237,6 +238,7 @@ export function RestockRecommendationsDialog({
                         <Button
                           type="button"
                           size="sm"
+                          data-row-primary-action
                           disabled={savingMinId === p.id}
                           onClick={() => handleAdd(item)}
                           className="h-9 rounded-xl"

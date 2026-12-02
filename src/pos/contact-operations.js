@@ -1,6 +1,7 @@
 import { normalizeFormula } from '../domain/pricing.js';
-import { cents, fail, id, integer, money, text } from './operation-fields.js';
+import { OperationError, cents, fail, id, integer, money, text } from './operation-fields.js';
 import { isOwner } from './roles.js';
+import { hasPinColumn, hashEditPin, verifyEditPin } from './audit-pin.js';
 
 const optionalText = value => text(value, 'el texto', false);
 const nullable = validate => value => value === null ? null : validate(value);
@@ -42,16 +43,57 @@ function allowedKeys(body, mutable, existing) {
   if (existing) allowed.add('version');
   if (Object.keys(body).some(key => !allowed.has(key))) fail('El formulario contiene campos no admitidos.');
 }
-export async function settingsOperation(client, body) {
-  allowedKeys(body, Object.keys(settings), true);
+export async function settingsOperation(client, body, actor = null) {
+  allowedKeys(body, [...Object.keys(settings), 'pinEdicion', 'pinEdicionActual'], true);
   const changes = Object.entries(settings).filter(([field]) => Object.hasOwn(body, field));
-  if (!changes.length) fail('Indica los datos de configuración que deseas guardar.');
+  const hasPinChange = Object.hasOwn(body, 'pinEdicion');
+  if (!changes.length && !hasPinChange) fail('Indica los datos de configuración que deseas guardar.');
   const values = changes.map(([field]) => settingValue(field, body[field]));
-  const assignments = changes.map(([, [column]], index) => column + '=$' + (index + 2));
+  const columns = changes.map(([, [column]]) => column);
+  let pinAction = null;
+  if (hasPinChange) {
+    if (!isOwner(actor?.role)) fail('Solo el dueño puede configurar o cambiar el PIN de autorización.', 403);
+    if (!(await hasPinColumn(client))) {
+      fail('Actualiza el esquema de la base de datos (bitacora_y_pin) antes de configurar el PIN.', 409);
+    }
+    const currentRow = (await client.query('SELECT version, pin_edicion_hash FROM configuracion WHERE id=1 FOR UPDATE')).rows[0];
+    if (!currentRow || Number(currentRow.version) !== id(body.version, 'la versión')) {
+      fail('La configuración cambió. Actualiza antes de guardar.', 409);
+    }
+    const existingHash = currentRow.pin_edicion_hash || '';
+    if (existingHash) {
+      const providedCurrent = typeof body.pinEdicionActual === 'string' ? body.pinEdicionActual.trim() : '';
+      if (!verifyEditPin(providedCurrent, existingHash)) {
+        const err = new OperationError('El PIN actual no coincide.', 403);
+        err.code = 'PIN_INVALID';
+        err.auditFailure = {
+          actor,
+          modulo: 'configuracion',
+          accion: 'pin_fallido',
+          severidad: 'alerta',
+          entidad: 'configuracion',
+          entidadId: 1,
+          resumen: 'Intento fallido al cambiar o desactivar el PIN de autorización',
+          detalle: 'El PIN actual ingresado no coincide.',
+        };
+        throw err;
+      }
+    }
+    if (body.pinEdicion === null || body.pinEdicion === '') {
+      columns.push('pin_edicion_hash');
+      values.push('');
+      pinAction = 'disabled';
+    } else {
+      columns.push('pin_edicion_hash');
+      values.push(hashEditPin(body.pinEdicion));
+      pinAction = existingHash ? 'changed' : 'enabled';
+    }
+  }
+  const assignments = columns.map((column, index) => column + '=$' + (index + 2));
   const result = await client.query(`UPDATE configuracion SET ${assignments.join(',')},version=version+1,actualizado_en=now()
     WHERE id=1 AND version=$1 RETURNING id`, [id(body.version, 'la versión'), ...values]);
   if (!result.rowCount) fail('La configuración cambió. Actualiza antes de guardar.', 409);
-  return { id: 1 };
+  return { id: 1, ...(pinAction ? { pinAction } : {}) };
 }
 
 const common = { nombre: ['nombre', value => text(value, 'el nombre')], rnc: ['rnc', optionalText],

@@ -145,6 +145,7 @@ function productPayload(p) {
     ...(Object.hasOwn(p, 'notifyMinStock') ? { notificarMinimo: p.notifyMinStock } : {}),
     ...(Object.hasOwn(p, 'altCodes') ? { codigosAlternativos: p.altCodes } : {}),
     ...(p.adjustmentReason ? { motivoAjuste: p.adjustmentReason } : {}),
+    ...(p.authPin ? { pinAutorizacion: p.authPin } : {}),
     precio1: prices.p1, precio2: prices.p2, precio3: prices.p3 };
 }
 function recordOperation(resource, dto, toPayload) {
@@ -153,18 +154,24 @@ function recordOperation(resource, dto, toPayload) {
     throw new Error('El identificador del registro no es válido.');
   }
   const path = '/api/' + resource + (existing ? '/' + dto.id : '');
-  const payload = toPayload ? toPayload(dto) : {};
+  const payload = toPayload ? toPayload(dto) : (resource === 'productos' && dto.authPin ? { pinAutorizacion: dto.authPin } : {});
   if (existing) payload.version = dto.version;
   return { databaseId: dto.databaseId, path, method: !toPayload ? 'DELETE' : existing ? 'PUT' : 'POST', payload };
 }
 function settingsOperation(dto) {
-  if (Object.keys(dto).some(key => !['databaseId','version','business'].includes(key) && !Object.hasOwn(billingFields, key)) ||
+  if (Object.keys(dto).some(key => !['databaseId','version','business','pinEdicion','pinEdicionActual'].includes(key) && !Object.hasOwn(billingFields, key)) ||
       (Object.hasOwn(dto, 'business') && (!dto.business || typeof dto.business !== 'object' || Array.isArray(dto.business) ||
         Object.keys(dto.business).some(key => !Object.hasOwn(businessFields, key))))) {
     throw new Error('Los campos de configuración no son válidos.');
   }
   return { databaseId: dto.databaseId, path: '/api/configuracion', method: 'PUT',
-    payload: { version: dto.version, ...writeFields(dto.business ?? {}, businessFields), ...writeFields(dto, billingFields) } };
+    payload: {
+      version: dto.version,
+      ...writeFields(dto.business ?? {}, businessFields),
+      ...writeFields(dto, billingFields),
+      ...(Object.hasOwn(dto, 'pinEdicion') ? { pinEdicion: dto.pinEdicion } : {}),
+      ...(dto.pinEdicionActual ? { pinEdicionActual: dto.pinEdicionActual } : {}),
+    } };
 }
 
 function durableAction(client, operation) {
@@ -245,6 +252,35 @@ function actions(client) {
       path: '/api/' + resource + '/' + id + '/restaurar',
       payload: { version },
     })),
+    fetchAuditLog: async (filters = {}) => {
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 15000);
+      try {
+        const params = new URLSearchParams();
+        if (filters.limit) params.set('limit', String(filters.limit));
+        if (filters.offset) params.set('offset', String(filters.offset));
+        if (filters.module && filters.module !== 'all') params.set('modulo', filters.module);
+        if (filters.user && filters.user !== 'all') params.set('usuario', filters.user);
+        if (filters.severity && filters.severity !== 'all') params.set('severidad', filters.severity);
+        if (filters.query && filters.query.trim()) params.set('q', filters.query.trim());
+        const qs = params.toString();
+        const response = await fetch('/api/bitacora' + (qs ? `?${qs}` : ''), {
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.error || 'No se pudo cargar la bitácora de actividad.');
+        return body;
+      } catch (err) {
+        if (err?.name === 'AbortError') throw new Error('Tiempo de espera agotado al consultar la bitácora.');
+        if (err instanceof TypeError || /failed to fetch|networkerror|load failed/i.test(String(err?.message || ''))) {
+          throw new Error('Sin conexión al servidor. No se pudo cargar la bitácora.');
+        }
+        throw err;
+      } finally {
+        window.clearTimeout(timer);
+      }
+    },
     fetchProductMovements: async (productId) => {
       const controller = new AbortController();
       const timer = window.setTimeout(() => controller.abort(), 15000);
@@ -398,6 +434,7 @@ export function OperationalStoreProvider({ client, children }) {
     return {
       databaseId, version: config?.version ?? null, business: readFields(config, businessFields),
       ...readFields(config, billingFields), allowNegativeStock: false,
+      pinEditActive: Boolean(config?.pinEdicionActivo),
       ncf: (rawState?.secuenciasNcf ?? []).map(n => ({ id: n.id, type: n.tipo, prefix: n.prefijo,
         start: n.inicio, end: n.fin, current: n.actual, expiresAt: n.vencimiento, active: n.activa, version: n.version })),
     };
@@ -493,9 +530,10 @@ export function OperationalStoreProvider({ client, children }) {
     accountDetailsAvailable: true, reload: client.reload, retryPending: client.retryPending,
     readArchives: client.readArchives, archivePending: client.archivePending, logout: client.logout,
   }), [state, desktopMode, databaseId, snapshot?.revision, role, account, client]);
+  const auditLog = useMemo(() => rawState?.bitacora ?? [], [rawState?.bitacora]);
   const value = useMemo(() => ({
-    runtime, products, categories, customers, suppliers, formulas, settings, workshopAccounts, reminders, heldSales, ...docsAndCash, ...writes,
-  }), [runtime, products, categories, customers, suppliers, formulas, settings, workshopAccounts, reminders, heldSales, docsAndCash, writes]);
+    runtime, products, categories, customers, suppliers, formulas, settings, workshopAccounts, reminders, heldSales, auditLog, ...docsAndCash, ...writes,
+  }), [runtime, products, categories, customers, suppliers, formulas, settings, workshopAccounts, reminders, heldSales, auditLog, docsAndCash, writes]);
   return <PosStoreContext.Provider value={value}>
     {children}
   </PosStoreContext.Provider>;

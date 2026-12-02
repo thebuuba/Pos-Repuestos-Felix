@@ -256,7 +256,7 @@ export function RemindersPage() {
             }
           />
         ) : (
-          <ul className="divide-y divide-border">
+          <ul className="divide-y divide-border" data-arrow-list>
             {filtered.map((r) => {
               const bucket = reminderBucket(r, now);
               const isDone = bucket === 'completed';
@@ -271,6 +271,7 @@ export function RemindersPage() {
               return (
                 <li
                   key={r.id}
+                  data-arrow-row
                   className={cn(
                     'flex items-start gap-3.5 px-4 py-3.5 transition-colors hover:bg-muted/30 sm:px-5',
                     isDone && 'opacity-70',

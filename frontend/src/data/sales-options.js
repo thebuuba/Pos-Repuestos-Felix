@@ -27,7 +27,7 @@ export const CONDITIONS = [
   },
   {
     value: "credito",
-    label: "Crédito (30 días)",
+    label: "Crédito (15 días)",
   },
 ];
 export const PRICE_LEVELS = [
