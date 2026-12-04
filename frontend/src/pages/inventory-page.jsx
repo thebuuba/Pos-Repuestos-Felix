@@ -80,7 +80,7 @@ function InventoryPage() {
     setSheetOpen(true);
   }, [existingCodes, categories, runtime?.databaseId]);
   return (
-    <div className="space-y-6">
+    <div className={runtime ? "space-y-4" : "space-y-6"}>
       <PageHeader
         title="Catálogo de artículos e inventario"
         description={isOwner ? "Existencias, costos, precios y alertas de reposición." : "Existencias, ubicaciones y precios de venta."}
@@ -122,12 +122,13 @@ function InventoryPage() {
           </Fragment>
         }
       />
-      <div className={isOwner ? "grid gap-4 sm:grid-cols-2 xl:grid-cols-4" : "grid gap-4 sm:grid-cols-3"}>
+      <div className={isOwner ? "grid gap-3 sm:grid-cols-2 xl:grid-cols-4" : "grid gap-3 sm:grid-cols-3"}>
         {isOwner && (
           <StatCard
             title="Valor del inventario"
             value={stockValue}
             scrollableValue
+            compact={Boolean(runtime)}
             footer={`A precio de venta: ${runtime
               ? formatMoney(retailValue)
               : `RD$ ${wholeMoney.format(retailValue)}`}`}
@@ -139,6 +140,7 @@ function InventoryPage() {
           title="Artículos activos"
           value={products.length}
           format="number"
+          compact={Boolean(runtime)}
           footer={`${formatNumber(totalUnits)} unidades en almacén`}
           to="/inventario"
         />
@@ -146,6 +148,7 @@ function InventoryPage() {
           title="Bajo mínimo"
           value={lowCount}
           format="number"
+          compact={Boolean(runtime)}
           footer="Requieren reposición pronto"
           to="/inventario?existencia=low"
         />
@@ -153,6 +156,7 @@ function InventoryPage() {
           title="Agotados"
           value={outCount}
           format="number"
+          compact={Boolean(runtime)}
           footer="Sin existencia disponible para venta"
           to="/inventario?existencia=out"
         />
