@@ -337,6 +337,37 @@ function actions(client) {
       return payload;
     }),
     deleteHeldSale: record('espera'),
+    saveHeldPurchase: record('compras-espera', h => {
+      const payload = {};
+      if (Object.hasOwn(h, 'label')) payload.etiqueta = h.label;
+      if (Object.hasOwn(h, 'supplierId')) payload.suplidorId = h.supplierId ?? null;
+      if (Object.hasOwn(h, 'invoice')) payload.numeroFactura = h.invoice ?? '';
+      if (Object.hasOwn(h, 'invoiceDate')) payload.fechaFactura = h.invoiceDate || null;
+      if (Object.hasOwn(h, 'condition')) payload.condicion = h.condition || 'credito';
+      if (Object.hasOwn(h, 'dueDate')) payload.vencimiento = h.dueDate || null;
+      if (Object.hasOwn(h, 'paperTotal')) payload.totalPapel = h.paperTotal ?? '';
+      if (Object.hasOwn(h, 'invoiceAdjustment')) payload.ajuste = h.invoiceAdjustment ?? '';
+      if (Object.hasOwn(h, 'invoiceAdjustmentNote')) payload.notaAjuste = h.invoiceAdjustmentNote ?? '';
+      if (Object.hasOwn(h, 'items')) {
+        payload.items = h.items.map(item => ({
+          productoId: item.productId ?? null,
+          codigo: item.code ?? '',
+          referencia: item.reference ?? '',
+          nombre: item.name ?? '',
+          categoria: item.category ?? '',
+          cantidad: Number(Number(item.quantity).toFixed(2)),
+          precioLista: item.listPrice ?? '',
+          precioListaAuto: Boolean(item.listPriceAuto),
+          costo: item.cost ?? '',
+          costoManual: Boolean(item.costManual),
+          precio1: item.price1 ?? '',
+          precio2: item.price2 ?? '',
+          precio3: item.price3 ?? '',
+        }));
+      }
+      return payload;
+    }),
+    deleteHeldPurchase: record('compras-espera'),
     updateSettings: durableAction(client, settingsOperation),
     openWorkshopAccount: durableAction(client, ({ databaseId, ...payload }) => ({
       databaseId, method: 'POST', path: '/api/taller', payload,
@@ -521,6 +552,43 @@ export function OperationalStoreProvider({ client, children }) {
       .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')) || b.id - a.id),
     [rawState?.ventasEspera, databaseId],
   );
+  const heldPurchases = useMemo(
+    () => (rawState?.comprasEspera ?? [])
+      .map(h => ({
+        ...recordIdentity(h, databaseId),
+        label: h.etiqueta,
+        supplierId: h.suplidorId ?? null,
+        supplierName: h.suplidorNombre ?? '',
+        invoice: h.numeroFactura ?? '',
+        invoiceDate: h.fechaFactura ?? null,
+        condition: h.condicion || 'credito',
+        dueDate: h.vencimiento ?? null,
+        paperTotal: h.totalPapel ?? '',
+        invoiceAdjustment: h.ajuste ?? '',
+        invoiceAdjustmentNote: h.notaAjuste ?? '',
+        createdBy: h.creadoPor ?? '',
+        createdAt: h.creadoEn ?? null,
+        updatedAt: h.actualizadoEn ?? h.creadoEn ?? null,
+        items: (h.items ?? []).map(item => ({
+          id: item.id,
+          productId: item.productoId ?? null,
+          code: item.codigo ?? '',
+          reference: item.referencia ?? '',
+          name: item.nombre ?? '',
+          category: item.categoria ?? 'Motor',
+          quantity: item.cantidad,
+          listPrice: item.precioLista ?? '',
+          listPriceAuto: Boolean(item.precioListaAuto),
+          cost: item.costo ?? '',
+          costManual: Boolean(item.costoManual),
+          price1: item.precio1 ?? '',
+          price2: item.precio2 ?? '',
+          price3: item.precio3 ?? '',
+        })),
+      }))
+      .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')) || b.id - a.id),
+    [rawState?.comprasEspera, databaseId],
+  );
   const rawRole = account.resolved ? account.role : (state.viewerRole ?? 'dueno');
   const role = normalizeRole(rawRole);
   const desktopMode = typeof window !== 'undefined' && Boolean(window.__FELIX_DESKTOP__);
@@ -532,8 +600,8 @@ export function OperationalStoreProvider({ client, children }) {
   }), [state, desktopMode, databaseId, snapshot?.revision, role, account, client]);
   const auditLog = useMemo(() => rawState?.bitacora ?? [], [rawState?.bitacora]);
   const value = useMemo(() => ({
-    runtime, products, categories, customers, suppliers, formulas, settings, workshopAccounts, reminders, heldSales, auditLog, ...docsAndCash, ...writes,
-  }), [runtime, products, categories, customers, suppliers, formulas, settings, workshopAccounts, reminders, heldSales, auditLog, docsAndCash, writes]);
+    runtime, products, categories, customers, suppliers, formulas, settings, workshopAccounts, reminders, heldSales, heldPurchases, auditLog, ...docsAndCash, ...writes,
+  }), [runtime, products, categories, customers, suppliers, formulas, settings, workshopAccounts, reminders, heldSales, heldPurchases, auditLog, docsAndCash, writes]);
   return <PosStoreContext.Provider value={value}>
     {children}
   </PosStoreContext.Provider>;

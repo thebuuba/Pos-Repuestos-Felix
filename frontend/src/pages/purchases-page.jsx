@@ -38,9 +38,12 @@ function PurchasesPage() {
     sales = [],
     purchases,
     payables,
+    heldPurchases = [],
     settings,
     registerPurchase,
     voidPurchase,
+    saveHeldPurchase,
+    deleteHeldPurchase,
     saveProduct,
     runtime,
   } = usePosStore();
@@ -188,6 +191,9 @@ function PurchasesPage() {
         products={products}
         rounding={settings.rounding}
         runtime={runtime}
+        heldPurchases={heldPurchases}
+        saveHeldPurchase={saveHeldPurchase}
+        deleteHeldPurchase={deleteHeldPurchase}
         initialSupplierId={initialSupplierId}
         initialSearch={initialSearch}
         restockInsights={restockInsights}

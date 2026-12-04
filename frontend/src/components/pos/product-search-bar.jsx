@@ -671,7 +671,7 @@ function ProductSearchBar({
           showCosts={showCosts}
           priceLevel={priceLevel}
           initialQuery={catalogSeed}
-          initialSortBy={effectiveSortBy === "relevance" ? "default" : effectiveSortBy}
+          initialSortBy={effectiveSortBy === "relevance" ? "name" : effectiveSortBy}
           initialSortDir={effectiveSortBy === "relevance" ? "asc" : sortDir}
           initialStockFilter={onlyInStock ? "in" : "all"}
           existingQuantities={cartQuantities}

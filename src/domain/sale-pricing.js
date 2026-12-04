@@ -7,11 +7,12 @@ export function saleLineAmounts(priceUnits, quantityUnits, taxRateUnits) {
   return { total, base, tax: total - base };
 }
 
-// Redondea el total final de una venta a pesos dominicanos enteros (RD$ 1).
-// Un total positivo menor a RD$ 0.50 sube a RD$ 1.00 para nunca regalar una venta cobrada.
+// Redondea el total final de una venta a pesos dominicanos enteros (RD$ 1):
+// .49 y .50 redondean hacia abajo; .51 en adelante redondea hacia arriba.
+// Un total positivo menor o igual a RD$ 0.50 sube a RD$ 1.00 para nunca regalar una venta cobrada.
 export function roundSaleTotalCents(totalCents) {
   if (totalCents <= 0n) return 0n;
-  const rounded = ((totalCents + 50n) / 100n) * 100n;
+  const rounded = ((totalCents + 49n) / 100n) * 100n;
   return rounded === 0n ? 100n : rounded;
 }
 

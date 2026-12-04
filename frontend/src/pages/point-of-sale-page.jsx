@@ -11,6 +11,7 @@ import { Button } from "../components/ui/button.jsx";
 import { CirclePause, RotateCcw, Lock, ChevronDown, LayoutGrid, Printer } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { InvoiceSettingsCard } from "../components/pos/invoice-settings-card.jsx";
+import { formatTime } from "../lib/accounts.js";
 import { HeldSalesDialog } from "../components/pos/held-sales-dialog.jsx";
 import { SalesHistoryDialog } from "../components/pos/sales-history-dialog.jsx";
 import { SaleReturnDialog } from "../components/pos/sale-return-dialog.jsx";
@@ -388,7 +389,7 @@ export function OperationalPointOfSalePage() {
     customerId, setCustomerId, comprobante, setComprobante, condition, setCondition,
     paymentMethod, setPaymentMethod, discountMode, setDiscountMode, discountValue, setDiscountValue, discountError,
     discountPercent, setDiscountPercent, received, setReceived, priceLevel, setPriceLevel,
-    items, setItems, heldSales, activeHoldId, activeHoldLabel, holdBusy, holdCurrentSale, resumeHeldSale, renameHeldSale, removeHeldSale, openQuote,
+    items, setItems, heldSales, activeHoldId, activeHoldLabel, holdBusy, holdSyncState, holdLastSavedAt, holdCurrentSale, resumeHeldSale, renameHeldSale, removeHeldSale, openQuote,
     receipt, failure, sending, customer, lines, totals,
     lastCashChange, clearLastCashChange,
     staleByKey, hasStaleItems, refreshStaleCart,
@@ -770,8 +771,19 @@ export function OperationalPointOfSalePage() {
         locked={locked}
         selectionActions={<>
           {activeHoldLabel && items.length > 0 && (
-            <span className="inline-flex h-8 items-center rounded-xl bg-accent px-2.5 text-xs font-medium text-accent-foreground">
-              {activeHoldLabel}
+            <span
+              data-hold-autosave-status={holdSyncState}
+              className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-accent px-2.5 text-xs font-medium text-accent-foreground"
+            >
+              <span>{activeHoldLabel}</span>
+              {holdSyncState === "saving" && (
+                <span className="text-[11px] opacity-75">· Guardando…</span>
+              )}
+              {holdSyncState === "saved" && (
+                <span className="text-[11px] opacity-80 tabular-nums">
+                  {holdLastSavedAt ? `· Guardado ${formatTime(holdLastSavedAt)}` : "· Guardado"}
+                </span>
+              )}
             </span>
           )}
           <Button

@@ -63,6 +63,8 @@ export function redactSnapshotForRole(snapshot, role) {
           ? { cuentasTallerUpsert: redactDocWithItems(snapshot.changes.cuentasTallerUpsert) }
           : {}),
         ...(snapshot.changes.comprasUpsert ? { comprasUpsert: [] } : {}),
+        ...(snapshot.changes.comprasEsperaUpsert ? { comprasEsperaUpsert: [] } : {}),
+        ...(snapshot.changes.comprasEsperaDelete ? { comprasEsperaDelete: [] } : {}),
         ...(snapshot.changes.abonosUpsert
           ? { abonosUpsert: snapshot.changes.abonosUpsert.filter(a => a.tipo !== 'pago') }
           : {}),
@@ -86,6 +88,7 @@ export function redactSnapshotForRole(snapshot, role) {
       facturas: redactDocWithItems(snapshot.state.facturas),
       cuentasTaller: redactDocWithItems(snapshot.state.cuentasTaller),
       compras: [],
+      comprasEspera: [],
       abonos: (snapshot.state.abonos || []).filter(a => a.tipo !== 'pago'),
       movimientos: (snapshot.state.movimientos || []).filter(m => m.tipo !== 'compra' && m.tipo !== 'anulacion_compra'),
       bitacora: [],
@@ -146,6 +149,8 @@ export function redactBackupTablesForRole(backup, role) {
         Object.hasOwn(c, 'pin_edicion_hash') ? { ...c, pin_edicion_hash: '' } : c,
       ),
       ...(Object.hasOwn(src, 'bitacora_actividad') ? { bitacora_actividad: [] } : {}),
+      ...(Object.hasOwn(src, 'compras_espera') ? { compras_espera: [] } : {}),
+      ...(Object.hasOwn(src, 'compras_espera_items') ? { compras_espera_items: [] } : {}),
       formulas_precios: [],
       suplidores: (src.suplidores || []).map(s => ({ ...s, dias_credito: null, formula_id: null })),
       productos: (src.productos || []).map(p => ({ ...p, costo: '0.0000' })),

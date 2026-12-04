@@ -53,10 +53,14 @@ function trimUnitDecimal(value) {
 }
 
 function roundCentsStep(numerator, denominator, rounding) {
-  if (rounding === 0) return halfUp(numerator, denominator);
+  const exactCents = halfUp(numerator, denominator);
+  if (rounding === 0) return exactCents;
   const stepCents = BigInt(rounding) * 100n;
-  const stepNumerator = denominator * stepCents;
-  return ((numerator + stepNumerator - 1n) / stepNumerator) * stepCents;
+  const remainder = exactCents % stepCents;
+  const halfStep = stepCents / 2n;
+  let rounded = remainder > halfStep ? exactCents - remainder + stepCents : exactCents - remainder;
+  if (exactCents > 0n && rounded === 0n) rounded = stepCents;
+  return rounded;
 }
 
 export function calculateCascadeFromCost(cost, formula, rounding = 0) {
@@ -99,13 +103,9 @@ export function calculateFormula(cost, formula, rounding) {
   const { costFactor, margins } = formulaUnits(formula);
   const adjustedCents = halfUp(costUnits * costFactor, FACTOR_SCALE * COST_UNITS_PER_CENT);
   const adjustedCost = money(adjustedCents);
-  const stepCents = BigInt(rounding) * 100n;
-  const stepNumerator = PERCENT_SCALE * stepCents;
   const prices = Object.fromEntries(PRICE_KEYS.map((key) => {
     const numerator = adjustedCents * (PERCENT_SCALE + margins[key]);
-    const cents = rounding === 0
-      ? halfUp(numerator, PERCENT_SCALE)
-      : ((numerator + stepNumerator - 1n) / stepNumerator) * stepCents;
+    const cents = roundCentsStep(numerator, PERCENT_SCALE, rounding);
     return [key, money(cents)];
   }));
   return { adjustedCost, prices };

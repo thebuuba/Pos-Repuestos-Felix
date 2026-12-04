@@ -293,7 +293,7 @@ test('API transaccional v7: códigos alternativos, descuentos, anulaciones, abon
 
   // 8. Respaldo relacional v16 y restauración completa en base desechable
   const exported = await readSnapshot(pool, 'Prueba', true);
-  assert.equal(exported.version, 16);
+  assert.equal(exported.version, 17);
   assert.equal(exported.tables.productos_codigos.length, 2);
   assert.equal(exported.tables.abonos_cuentas.length, 2);
   assert.equal(exported.tables.secuencias_ncf.length, 1);

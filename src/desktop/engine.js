@@ -244,15 +244,15 @@ export class DesktopEngine {
     if (voidPurchaseMatch) path = `/api/compras/${map('compras', voidPurchaseMatch[1])}/anular`;
     const workshopMatch = path.match(/^\/api\/taller\/(\d+)\/(despachar|devolver|cancelar|facturar)$/);
     if (workshopMatch) path = `/api/taller/${map('cuentas_taller', workshopMatch[1])}/${workshopMatch[2]}`;
-    const resource = path.match(/^\/api\/(productos|clientes|suplidores|formulas|recordatorios|espera)\/(\d+)$/);
-    if (resource) path = `/api/${resource[1]}/${map(resource[1] === 'formulas' ? 'formulas_precios' : resource[1] === 'espera' ? 'ventas_espera' : resource[1], resource[2])}`;
+    const resource = path.match(/^\/api\/(productos|clientes|suplidores|formulas|recordatorios|espera|compras-espera)\/(\d+)$/);
+    if (resource) path = `/api/${resource[1]}/${map(resource[1] === 'formulas' ? 'formulas_precios' : resource[1] === 'espera' ? 'ventas_espera' : resource[1] === 'compras-espera' ? 'compras_espera' : resource[1], resource[2])}`;
     const restoreMatch = path.match(/^\/api\/(productos|clientes|suplidores|formulas)\/(\d+)\/restaurar$/);
     if (restoreMatch) path = `/api/${restoreMatch[1]}/${map(restoreMatch[1] === 'formulas' ? 'formulas_precios' : restoreMatch[1], restoreMatch[2])}/restaurar`;
-    for (const [key, table] of Object.entries({ clienteId: 'clientes', suplidorId: 'suplidores', formulaId: 'formulas_precios', productoId: 'productos', cajaId: 'turnos_caja', ventaId: 'ventas', compraId: 'compras', itemId: 'cuentas_taller_items', esperaId: 'ventas_espera' })) {
-      if (body[key] !== undefined && body[key] !== null) body[key] = map(table, body[key]);
+    for (const [key, table] of Object.entries({ clienteId: 'clientes', suplidorId: 'suplidores', formulaId: 'formulas_precios', productoId: 'productos', cajaId: 'turnos_caja', ventaId: 'ventas', compraId: 'compras', itemId: 'cuentas_taller_items', esperaId: 'ventas_espera', esperaCompraId: 'compras_espera' })) {
+      if (body[key] !== undefined && body[key] !== null && body[key] !== '') body[key] = map(table, body[key]);
     }
     for (const item of body.items || []) {
-      if (item.productoId !== null && item.productoId !== undefined) item.productoId = map('productos', item.productoId);
+      if (item.productoId !== null && item.productoId !== undefined && item.productoId !== '') item.productoId = map('productos', item.productoId);
       if (item.ventaDetalleId !== null && item.ventaDetalleId !== undefined) item.ventaDetalleId = map('venta_detalles', item.ventaDetalleId);
     }
     const expected = structuredClone(record.expected);

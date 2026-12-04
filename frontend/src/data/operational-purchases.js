@@ -391,6 +391,10 @@ export function purchaseOperation(input) {
         ajuste: typeof input.adjustment === 'number' ? input.adjustment.toFixed(2) : String(input.adjustment).trim(),
         ...(input.adjustmentNote ? { notaAjuste: String(input.adjustmentNote).trim() } : {}),
       } : {}),
+      ...(input.heldPurchaseId != null && input.heldPurchaseVersion != null ? {
+        esperaCompraId: input.heldPurchaseId,
+        versionEsperaCompra: input.heldPurchaseVersion,
+      } : {}),
       items: input.lines.map(line => {
         const p1 = purchaseDecimal(line.prices.p1);
         const p2 = purchaseDecimal(line.prices.p2);

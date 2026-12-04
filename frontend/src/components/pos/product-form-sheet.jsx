@@ -15,7 +15,7 @@ import { SelectValue } from "../ui/select.jsx";
 import { SelectContent } from "../ui/select.jsx";
 import { SelectItem } from "../ui/select.jsx";
 import { Button } from "../ui/button.jsx";
-import { Sparkles } from "lucide-react";
+import { Eye, EyeOff, Sparkles } from "lucide-react";
 import { formatMoney, formatNumber } from "../../lib/format.js";
 import { Switch } from "../ui/switch.jsx";
 import { SheetFooter } from "../ui/sheet.jsx";
@@ -119,6 +119,7 @@ function ProductFormSheet({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState(null);
   const [retryPayload, setRetryPayload] = useState(null);
+  const [showStockValue, setShowStockValue] = useState(false);
   const inFlight = useRef(false);
   const fields = useRef(null);
   const formId = useId();
@@ -132,6 +133,7 @@ function ProductFormSheet({
     setSubmitted(false);
     setError(null);
     setRetryPayload(null);
+    setShowStockValue(false);
   } else if (!open && syncedDraft !== null) {
     setSyncedDraft(null);
   }
@@ -481,42 +483,57 @@ function ProductFormSheet({
               />
             </Field>
             <Field
-              label="Existencia"
+              label={product && pinEditActive ? `Existencia (actual: ${formatNumber(product.stock)})` : "Existencia"}
               htmlFor={fieldId("stock")}
               hint={
                 product && pinEditActive
                   ? isInlinePinStock
-                    ? "Clave al final · se valida al guardar"
-                    : "Atajo: cantidad + PIN y Enter"
+                    ? "Clave oculta · se valida al guardar"
+                    : "Oculta para escribir cantidad + PIN y Enter"
                   : undefined
               }
               error={submitted ? errors.stock : undefined}
             >
-              <Input
-                id={fieldId("stock")}
-                disabled={locked}
-                aria-invalid={submitted && !!errors.stock}
-                type="text"
-                inputMode="decimal"
-                autoComplete="off"
-                value={form.stock}
-                onFocus={(e) => {
-                  if (e.currentTarget.value === "0") set("stock", "");
-                  else e.currentTarget.select();
-                }}
-                onBlur={() => {
-                  if (form.stock === "") set("stock", "0");
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && product && !locked) {
-                    e.preventDefault();
-                    handleSubmit();
-                  }
-                }}
-                onChange={(e) => set("stock", sanitizeStockDraft(e.target.value, Boolean(product && pinEditActive)))}
-                placeholder="0"
-                className={inputClass}
-              />
+              <div className="relative">
+                <Input
+                  id={fieldId("stock")}
+                  disabled={locked}
+                  aria-invalid={submitted && !!errors.stock}
+                  type={product && pinEditActive && !showStockValue ? "password" : "text"}
+                  inputMode="decimal"
+                  autoComplete="off"
+                  value={form.stock}
+                  onFocus={(e) => {
+                    if (e.currentTarget.value === "0") set("stock", "");
+                    else e.currentTarget.select();
+                  }}
+                  onBlur={() => {
+                    if (form.stock === "") set("stock", "0");
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && product && !locked) {
+                      e.preventDefault();
+                      handleSubmit();
+                    }
+                  }}
+                  onChange={(e) => set("stock", sanitizeStockDraft(e.target.value, Boolean(product && pinEditActive)))}
+                  placeholder="0"
+                  className={cn(inputClass, product && pinEditActive && "pr-9")}
+                />
+                {product && pinEditActive && (
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    disabled={locked}
+                    aria-label={showStockValue ? "Ocultar existencia y clave" : "Mostrar existencia"}
+                    title={showStockValue ? "Ocultar" : "Mostrar"}
+                    onClick={() => setShowStockValue((v) => !v)}
+                    className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                  >
+                    {showStockValue ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                  </button>
+                )}
+              </div>
             </Field>
             <Field
               label="Mínimo"

@@ -497,13 +497,26 @@ export async function buildAuditForOperation(client, method, path, body, result,
     };
   }
   if (path.startsWith('/api/espera')) {
-    const verb = method === 'DELETE' ? 'Retiró venta en espera' : method === 'PUT' ? 'Renombró venta en espera' : 'Puso venta en espera';
+    const verb = method === 'DELETE' ? 'Retiró venta en espera' : method === 'PUT' ? 'Actualizó venta en espera' : 'Puso venta en espera';
     return {
       ...base,
       modulo: 'ventas',
       accion: 'espera',
       severidad: 'info',
       entidad: 'espera',
+      entidadId: result?.id ?? null,
+      resumen: `${verb}${body.etiqueta ? `: ${body.etiqueta}` : ''}`,
+      detalle: '',
+    };
+  }
+  if (path.startsWith('/api/compras-espera')) {
+    const verb = method === 'DELETE' ? 'Retiró compra en espera' : method === 'PUT' ? 'Actualizó compra en espera' : 'Puso compra en espera';
+    return {
+      ...base,
+      modulo: 'compras',
+      accion: 'compras_espera',
+      severidad: 'info',
+      entidad: 'compras_espera',
       entidadId: result?.id ?? null,
       resumen: `${verb}${body.etiqueta ? `: ${body.etiqueta}` : ''}`,
       detalle: '',

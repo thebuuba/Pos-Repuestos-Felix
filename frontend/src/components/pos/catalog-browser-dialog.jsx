@@ -37,13 +37,17 @@ const STOCK_OPTIONS = [
   { key: "in", label: "Con existencia" },
 ];
 
-const MOBILE_SORT_OPTIONS = [
-  { value: "default:asc", label: "Orden original" },
-  { value: "stock:asc", label: "Existencia: menor a mayor (0 → +)" },
-  { value: "stock:desc", label: "Existencia: mayor a menor (+ → 0)" },
-  { value: "code:asc", label: "Código (A–Z)" },
-  { value: "reference:asc", label: "Referencia (A–Z)" },
+const SORT_OPTIONS = [
   { value: "name:asc", label: "Descripción (A–Z)" },
+  { value: "name:desc", label: "Descripción (Z–A)" },
+  { value: "code:asc", label: "Código (A–Z)" },
+  { value: "code:desc", label: "Código (Z–A)" },
+  { value: "reference:asc", label: "Referencia (A–Z)" },
+  { value: "stock:asc", label: "Existencia: menor a mayor" },
+  { value: "stock:desc", label: "Existencia: mayor a menor" },
+  { value: "p1:asc", label: "Precio detalle: menor" },
+  { value: "p1:desc", label: "Precio detalle: mayor" },
+  { value: "default:asc", label: "Orden original" },
 ];
 
 function stockPillStyle(p) {
@@ -124,7 +128,7 @@ function CatalogBrowserBody({
   const deferredQuery = useDeferredValue(query);
   const [scope, setScope] = useState(initialScope || "all");
   const [stockFilter, setStockFilter] = useState(initialStockFilter || "all");
-  const [sortBy, setSortBy] = useState(initialSortBy || "default");
+  const [sortBy, setSortBy] = useState(() => (initialSortBy && initialSortBy !== "default" ? initialSortBy : "name"));
   const [sortDir, setSortDir] = useState(initialSortDir || "asc");
   const [highlight, setHighlight] = useState(0);
   const [draftQty, setDraftQty] = useState({});
@@ -156,6 +160,18 @@ function CatalogBrowserBody({
     if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current);
   }, []);
 
+  const customSortValue = useMemo(() => {
+    if (sortBy === "p3" && mode === "purchase" && typeof listPriceForProduct === "function") {
+      return (p) => {
+        const computed = listPriceForProduct(p);
+        const raw = computed ?? p.pricesExact?.p3 ?? p.prices?.p3;
+        const n = Number(raw);
+        return Number.isFinite(n) ? n : 0;
+      };
+    }
+    return null;
+  }, [sortBy, mode, listPriceForProduct]);
+
   const filtered = useMemo(
     () =>
       filterAndSortCatalog(products, {
@@ -164,8 +180,9 @@ function CatalogBrowserBody({
         stockFilter,
         sortBy,
         sortDir,
+        customSortValue,
       }),
-    [products, deferredQuery, scope, stockFilter, sortBy, sortDir],
+    [products, deferredQuery, scope, stockFilter, sortBy, sortDir, customSortValue],
   );
 
   const hasRows = filtered.length > 0;
@@ -237,12 +254,7 @@ function CatalogBrowserBody({
   const toggleSort = useCallback(
     (column) => {
       if (sortBy === column) {
-        if (sortDir === "asc") {
-          setSortDir("desc");
-        } else {
-          setSortBy("default");
-          setSortDir("asc");
-        }
+        setSortDir((prev) => (prev === "asc" ? "desc" : "asc"));
       } else {
         setSortBy(column);
         setSortDir("asc");
@@ -250,7 +262,7 @@ function CatalogBrowserBody({
       setHighlight(0);
       resetScroll();
     },
-    [sortBy, sortDir, resetScroll],
+    [sortBy, resetScroll],
   );
 
   const existingQtyOf = useCallback(
@@ -618,29 +630,38 @@ function CatalogBrowserBody({
               </SelectContent>
             </Select>
 
-            {!isDesktop && (
-              <Select
-                value={`${sortBy}:${sortDir}`}
-                onValueChange={(val) => {
-                  const [col, dir] = val.split(":");
-                  setSortBy(col);
-                  setSortDir(dir);
-                  setHighlight(0);
-                  resetScroll();
-                }}
-              >
-                <SelectTrigger aria-label="Ordenar catálogo" className="h-10 min-w-[170px] rounded-xl bg-background text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {MOBILE_SORT_OPTIONS.map((opt) => (
-                    <SelectItem key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
+            <Select
+              value={SORT_OPTIONS.some((opt) => opt.value === `${sortBy}:${sortDir}`) ? `${sortBy}:${sortDir}` : "custom"}
+              onOpenChange={(isOpen) => {
+                if (!isOpen && !isTouchMobile()) {
+                  window.setTimeout(() => scrollRef.current?.focus({ preventScroll: true }), 20);
+                }
+              }}
+              onValueChange={(val) => {
+                if (val === "custom") return;
+                const [col, dir] = val.split(":");
+                setSortBy(col);
+                setSortDir(dir);
+                setHighlight(0);
+                resetScroll();
+              }}
+            >
+              <SelectTrigger aria-label="Ordenar catálogo" className="h-10 min-w-[170px] rounded-xl bg-background text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {SORT_OPTIONS.map((opt) => (
+                  <SelectItem key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </SelectItem>
+                ))}
+                {!SORT_OPTIONS.some((opt) => opt.value === `${sortBy}:${sortDir}`) && (
+                  <SelectItem value="custom">
+                    {`Ordenado por columna (${sortDir === "asc" ? "A–Z" : "Z–A"})`}
+                  </SelectItem>
+                )}
+              </SelectContent>
+            </Select>
           </div>
         </div>
       </div>

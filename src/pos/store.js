@@ -13,6 +13,7 @@ import {
 } from './workshop-operations.js';
 import { presentReminder, reminderOperation } from './reminder-operations.js';
 import { heldSaleOperation, presentHeldSale } from './held-sale-operations.js';
+import { hasHeldPurchaseTables, heldPurchaseOperation, presentHeldPurchase } from './held-purchase-operations.js';
 import {
   buildAuditForOperation,
   diffProductChanges,
@@ -183,12 +184,37 @@ export async function snapshot(client, databaseLabel, { compact = false } = {}) 
   const withAdj = await hasPurchaseAdjustmentColumns(client);
   const withPin = await hasPinColumn(client);
   const withAudit = await hasAuditTable(client);
+  const withHeldPurchases = await hasHeldPurchaseTables(client);
   const purchaseSelect = withAdj
     ? `'subtotal', c.subtotal::text, 'ajuste', c.ajuste::text, 'nota_ajuste', c.nota_ajuste,`
     : `'subtotal', c.total::text, 'ajuste', '0.00', 'nota_ajuste', '',`;
   const configPinSelect = withPin ? ',pin_edicion_hash' : '';
   const auditSelect = withAudit
     ? `COALESCE((SELECT json_agg(b ORDER BY b.creado_en DESC, b.id DESC) FROM (SELECT id,usuario_id,usuario_nombre,usuario_rol,modulo,accion,severidad,entidad,entidad_id,resumen,detalle,creado_en FROM public.bitacora_actividad ORDER BY creado_en DESC, id DESC LIMIT 40) b), '[]'::json)`
+    : `'[]'::json`;
+  const heldPurchaseCte = withHeldPurchases
+    ? `,
+    held_purchase_lines AS (
+      SELECT espera_id, json_agg(json_build_object(
+        'id', id, 'producto_id', producto_id, 'codigo', codigo, 'referencia', referencia,
+        'nombre', nombre, 'categoria', categoria, 'cantidad', cantidad::text,
+        'precio_lista', precio_lista, 'precio_lista_auto', precio_lista_auto,
+        'costo', costo, 'costo_manual', costo_manual,
+        'precio1', precio1, 'precio2', precio2, 'precio3', precio3
+      ) ORDER BY id) AS items
+      FROM public.compras_espera_items GROUP BY espera_id
+    )`
+    : '';
+  const heldPurchaseSelect = withHeldPurchases
+    ? `COALESCE((SELECT json_agg(json_build_object(
+        'id', ce.id, 'version', ce.version, 'etiqueta', ce.etiqueta,
+        'suplidor_id', ce.suplidor_id, 'suplidor_nombre', ce.suplidor_nombre,
+        'numero_factura', ce.numero_factura, 'fecha_factura', ce.fecha_factura::text,
+        'condicion', ce.condicion, 'vencimiento', ce.vencimiento::text,
+        'total_papel', ce.total_papel, 'ajuste', ce.ajuste, 'nota_ajuste', ce.nota_ajuste,
+        'creado_por', ce.creado_por, 'creado_en', ce.creado_en, 'actualizado_en', ce.actualizado_en,
+        'items', COALESCE(hpl.items, '[]'::json)
+      ) ORDER BY ce.id) FROM public.compras_espera ce LEFT JOIN held_purchase_lines hpl ON hpl.espera_id=ce.id WHERE ce.activo), '[]'::json)`
     : `'[]'::json`;
   const row = (await client.query(`
     WITH alt_codes AS (
@@ -292,7 +318,7 @@ export async function snapshot(client, databaseLabel, { compact = false } = {}) 
         'id', id, 'producto_id', producto_id, 'nivel_precio', nivel_precio, 'cantidad', cantidad::text
       ) ORDER BY id) AS items
       FROM public.ventas_espera_items GROUP BY espera_id
-    )
+    )${heldPurchaseCte}
     SELECT json_build_object(
       'databaseId', s.database_id,
       'revision', s.revision,
@@ -380,6 +406,7 @@ export async function snapshot(client, databaseLabel, { compact = false } = {}) 
         'creado_por', ve.creado_por, 'creado_en', ve.creado_en, 'actualizado_en', ve.actualizado_en,
         'items', COALESCE(hl.items, '[]'::json)
       ) ORDER BY ve.id) FROM public.ventas_espera ve LEFT JOIN held_sale_lines hl ON hl.espera_id=ve.id WHERE ve.activo), '[]'::json),
+      'compras_espera', ${heldPurchaseSelect},
       'bitacora', ${auditSelect}
     ) AS payload
     FROM pos_privado.sistema s WHERE s.id = 1
@@ -407,6 +434,7 @@ export async function snapshot(client, databaseLabel, { compact = false } = {}) 
       cuentasTaller: (row.cuentas_taller || []).map(a => presentWorkshopAccount(a, a.items)),
       recordatorios: (row.recordatorios || []).map(presentReminder),
       ventasEspera: (row.ventas_espera || []).map(h => presentHeldSale(h, h.items)),
+      comprasEspera: (row.compras_espera || []).map(h => presentHeldPurchase(h, h.items)),
       bitacora: (row.bitacora || []).map(presentAuditRow),
     },
   };
@@ -604,6 +632,29 @@ async function fetchHeldSalesSlice(client, ids) {
   return list.map(h => presentHeldSale(h, h.items));
 }
 
+async function fetchHeldPurchasesSlice(client, ids) {
+  if (!ids.length) return [];
+  const list = (await client.query(`
+    SELECT COALESCE(json_agg(json_build_object(
+      'id', ce.id, 'version', ce.version, 'etiqueta', ce.etiqueta,
+      'suplidor_id', ce.suplidor_id, 'suplidor_nombre', ce.suplidor_nombre,
+      'numero_factura', ce.numero_factura, 'fecha_factura', ce.fecha_factura::text,
+      'condicion', ce.condicion, 'vencimiento', ce.vencimiento::text,
+      'total_papel', ce.total_papel, 'ajuste', ce.ajuste, 'nota_ajuste', ce.nota_ajuste,
+      'creado_por', ce.creado_por, 'creado_en', ce.creado_en, 'actualizado_en', ce.actualizado_en,
+      'items', COALESCE((SELECT json_agg(json_build_object(
+        'id', i.id, 'producto_id', i.producto_id, 'codigo', i.codigo, 'referencia', i.referencia,
+        'nombre', i.nombre, 'categoria', i.categoria, 'cantidad', i.cantidad::text,
+        'precio_lista', i.precio_lista, 'precio_lista_auto', i.precio_lista_auto,
+        'costo', i.costo, 'costo_manual', i.costo_manual,
+        'precio1', i.precio1, 'precio2', i.precio2, 'precio3', i.precio3
+      ) ORDER BY i.id) FROM public.compras_espera_items i WHERE i.espera_id=ce.id), '[]'::json)
+    ) ORDER BY ce.id), '[]'::json) AS rows
+    FROM public.compras_espera ce WHERE ce.id = ANY($1::bigint[]) AND ce.activo
+  `, [ids])).rows[0].rows;
+  return list.map(h => presentHeldPurchase(h, h.items));
+}
+
 async function buildDelta(client, method, path, body, result, databaseLabel, baseRevision, priorMovementId = null, auditRow = null) {
   const version = await snapshotVersion(client, databaseLabel);
   const changes = {};
@@ -667,6 +718,7 @@ async function buildDelta(client, method, path, body, result, databaseLabel, bas
     changes.suplidoresUpsert = await fetchSuppliersSlice(client, [Number(body.suplidorId)]);
     changes.productosUpsert = await fetchProductsSlice(client, productIds);
     changes.catalogo = (await client.query('SELECT pos_privado.netpos_opciones() AS opciones')).rows[0].opciones;
+    if (result.closedHoldPurchaseId) changes.comprasEsperaDelete = [result.closedHoldPurchaseId];
     if (priorMovementId !== null) changes.movimientosUpsert = await fetchMovementsSince(client, priorMovementId);
   } else if (method === 'POST' && /^\/api\/compras\/\d+\/anular$/.test(path)) {
     const [buyRow] = await fetchPurchasesSlice(client, [result.id]);
@@ -706,6 +758,9 @@ async function buildDelta(client, method, path, body, result, databaseLabel, bas
   } else if (/^\/api\/espera(?:\/\d+)?$/.test(path)) {
     if (method === 'DELETE') changes.ventasEsperaDelete = [result.id];
     else changes.ventasEsperaUpsert = await fetchHeldSalesSlice(client, [result.id]);
+  } else if (/^\/api\/compras-espera(?:\/\d+)?$/.test(path)) {
+    if (method === 'DELETE') changes.comprasEsperaDelete = [result.id];
+    else changes.comprasEsperaUpsert = await fetchHeldPurchasesSlice(client, [result.id]);
   } else if (method === 'PUT' && path === '/api/configuracion') {
     const withPin = await hasPinColumn(client);
     const cfg = (await client.query(`SELECT id,empresa,rnc,tel,correo,direccion,tasa_itbis::text AS tasa_itbis,redondeo,nivel_precio_predeterminado,formato_impresion,pie_ticket,permitir_stock_negativo,meta_diaria::text AS meta_diaria,version${withPin ? ',pin_edicion_hash' : ''} FROM public.configuracion ORDER BY id LIMIT 1`)).rows[0];
@@ -1206,6 +1261,23 @@ async function purchase(client, body, occurredAt) {
     const stock = (stocks.get(line.code) ?? 0n) + line.quantity;
     stocks.set(line.code, quantityUnits(quantityText(stock), 'las existencias'));
   }
+  let closedHoldPurchaseId = null;
+  if (body.esperaCompraId !== undefined && body.esperaCompraId !== null) {
+    if (!(await hasHeldPurchaseTables(client))) {
+      fail('Las compras en espera requieren aplicar la migración más reciente en la base de datos.', 503);
+    }
+    const holdId = id(body.esperaCompraId, 'la compra en espera');
+    const holdRow = (await client.query('SELECT id, activo, version FROM public.compras_espera WHERE id=$1 FOR UPDATE', [holdId])).rows[0];
+    if (!holdRow || !holdRow.activo) fail('Esta compra en espera ya fue registrada o retirada en otro equipo.', 409);
+    if (body.versionEsperaCompra !== undefined && body.versionEsperaCompra !== null && Number(holdRow.version) !== id(body.versionEsperaCompra, 'la versión de la compra en espera')) {
+      fail('Esta compra en espera cambió en otro equipo. Actualiza antes de registrarla.', 409);
+    }
+    await client.query(
+      'UPDATE public.compras_espera SET activo=false, version=version+1, actualizado_en=COALESCE($2::timestamptz,clock_timestamp()) WHERE id=$1',
+      [holdId, occurredAt ?? null],
+    );
+    closedHoldPurchaseId = holdId;
+  }
   const purchaseDate = requestedDate ?? (await client.query("SELECT (COALESCE($1::timestamptz,clock_timestamp()) AT TIME ZONE 'America/Santo_Domingo')::date::text AS d", [occurredAt ?? null])).rows[0].d;
   const dueDate = condition === 'Credito' ? (requestedDue ?? addDaysIso(purchaseDate, supplier.dias_credito ?? 30)) : null;
   if (dueDate && dueDate < purchaseDate) fail('La fecha de vencimiento no puede ser anterior a la fecha de compra.');
@@ -1242,7 +1314,10 @@ async function purchase(client, body, occurredAt) {
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`, [header.id, product.id, line.code, line.name, quantityText(line.quantity), ...line.amounts, money(line.total)])).rows[0];
     await movement(client, product.id, line.quantity, quantityUnits(product.stock, 'las existencias'), 'compra', detail.id, '', occurredAt);
   }
-  return { id: number(header.id) };
+  return {
+    id: number(header.id),
+    ...(closedHoldPurchaseId ? { closedHoldPurchaseId } : {}),
+  };
 }
 
 async function restore(client, body, context = {}) {
@@ -1260,14 +1335,18 @@ async function restore(client, body, context = {}) {
   const withAdj = await hasPurchaseAdjustmentColumns(client);
   const withPin = await hasPinColumn(client);
   const withAudit = await hasAuditTable(client);
+  const withHeldPurchases = await hasHeldPurchaseTables(client);
+  const isHeldPurchaseTable = table => table === 'compras_espera' || table === 'compras_espera_items';
   for (const table of Object.keys(tables).reverse()) {
     if (table === 'bitacora_actividad' && !withAudit) continue;
+    if (isHeldPurchaseTable(table) && !withHeldPurchases) continue;
     await client.query(`DELETE FROM public.${table}`);
   }
   if (legacy) await client.query('SELECT pos_privado.importar_estado_legacy($1::jsonb)', [legacy]);
   else {
     for (const [table, columns] of Object.entries(layout)) {
       if (table === 'bitacora_actividad' && !withAudit) continue;
+      if (isHeldPurchaseTable(table) && !withHeldPurchases) continue;
       const rows = backup.tables[table];
       if (!rows.length) continue;
       const filteredColumns = table === 'configuracion' && !withPin
@@ -1306,7 +1385,11 @@ async function restore(client, body, context = {}) {
       : 'UNION ALL SELECT 1 FROM compras c LEFT JOIN compra_detalles d ON d.compra_id=c.id GROUP BY c.id HAVING count(d.id)=0 OR c.total<>sum(d.total)';
     const invalid = await client.query(`SELECT 1 FROM ventas v LEFT JOIN venta_detalles d ON d.venta_id=v.id GROUP BY v.id
       HAVING count(d.id)=0
-        OR (v.total<>sum(d.total)-v.descuento AND v.total<>CASE WHEN sum(d.total)-v.descuento<=0 THEN 0::numeric ELSE GREATEST(1::numeric, ROUND(sum(d.total)-v.descuento)) END)
+        OR (
+          v.total<>sum(d.total)-v.descuento
+          AND v.total<>CASE WHEN sum(d.total)-v.descuento<=0 THEN 0::numeric ELSE GREATEST(1::numeric, FLOOR(sum(d.total)-v.descuento+0.49)) END
+          AND v.total<>CASE WHEN sum(d.total)-v.descuento<=0 THEN 0::numeric ELSE GREATEST(1::numeric, ROUND(sum(d.total)-v.descuento)) END
+        )
         OR v.base+v.itbis<>v.total
         OR (v.descuento=0 AND v.total=sum(d.total) AND (v.base<>sum(d.base) OR v.itbis<>sum(d.itbis)))
       ${purchaseIntegritySql}
@@ -1331,7 +1414,7 @@ async function restore(client, body, context = {}) {
       LIMIT 1`);
     if (invalid.rowCount) fail('El respaldo contiene totales o movimientos inconsistentes.');
     await validateCashRestore(client);
-    for (const table of Object.keys(tables).filter(table => table !== 'configuracion' && (table !== 'bitacora_actividad' || withAudit))) await client.query(`SELECT setval(pg_get_serial_sequence('public.${table}','id'),COALESCE((SELECT max(id) FROM public.${table}),1),(SELECT count(*)>0 FROM public.${table}))`);
+    for (const table of Object.keys(tables).filter(table => table !== 'configuracion' && (table !== 'bitacora_actividad' || withAudit) && (!isHeldPurchaseTable(table) || withHeldPurchases))) await client.query(`SELECT setval(pg_get_serial_sequence('public.${table}','id'),COALESCE((SELECT max(id) FROM public.${table}),1),(SELECT count(*)>0 FROM public.${table}))`);
   }
   const databaseId = randomUUID();
   if (legacy || backup.version < 4) await client.query('SELECT pos_privado.marcar_contado_historico($1::jsonb)', [legacy ? backup : null]);
@@ -1477,6 +1560,9 @@ async function execute(client, method, path, body, actor, occurredAt, context) {
   const heldMatch = path.match(/^\/api\/espera(?:\/(\d+))?$/);
   if (heldMatch && (heldMatch[1] ? ['PUT', 'DELETE'].includes(method) : method === 'POST'))
     return heldSaleOperation(client, method, heldMatch[1] ? id(Number(heldMatch[1])) : null, body, actor, occurredAt);
+  const heldPurchaseMatch = path.match(/^\/api\/compras-espera(?:\/(\d+))?$/);
+  if (heldPurchaseMatch && (heldPurchaseMatch[1] ? ['PUT', 'DELETE'].includes(method) : method === 'POST'))
+    return heldPurchaseOperation(client, method, heldPurchaseMatch[1] ? id(Number(heldPurchaseMatch[1])) : null, body, actor, occurredAt);
   if (method === 'PUT' && path === '/api/configuracion') return settingsOperation(client, body, actor);
   if (method === 'POST' && path === '/api/ventas') return sale(client, body, occurredAt, context.allowNcf !== false, actor);
   if (method === 'POST' && path === '/api/compras') return purchase(client, body, occurredAt);

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, CirclePause, Pencil, Play, Trash2, X } from "lucide-react";
+import { Check, CirclePause, Clock, Pencil, Play, Trash2, X } from "lucide-react";
 import { formatMoney } from "../../lib/format.js";
+import { formatDateTime, formatTime } from "../../lib/accounts.js";
+import { businessDay } from "../../lib/sales-analytics.js";
 import { Button } from "../ui/button.jsx";
 import { Input } from "../ui/input.jsx";
 import { Label } from "../ui/label.jsx";
@@ -166,6 +168,10 @@ export function HeldSalesDialog({
                   entry.customerName !== "Cliente Contado";
                 const isEditing = editingId === entry.id;
                 const isActiveInCart = activeHoldId !== null && entry.id === activeHoldId;
+                const lastIso = entry.updatedAt || entry.createdAt || null;
+                const lastTime = lastIso
+                  ? (businessDay(lastIso) === businessDay() ? formatTime(lastIso) : formatDateTime(lastIso))
+                  : "";
 
                 return (
                   <li
@@ -234,6 +240,19 @@ export function HeldSalesDialog({
                           <p className="truncate text-[11px] text-muted-foreground tabular-nums">
                             {entry.items.length} {entry.items.length === 1 ? "línea" : "líneas"} ·{" "}
                             {formatMoney(entry.total)}
+                            {lastTime && (
+                              <>
+                                {" · "}
+                                <span
+                                  data-hold-last-time="true"
+                                  className="inline-flex items-center gap-0.5 text-foreground/80"
+                                  title="Hora en que se colocó el último artículo"
+                                >
+                                  <Clock className="inline h-3 w-3 shrink-0" />
+                                  {`Últ. art. ${lastTime}`}
+                                </span>
+                              </>
+                            )}
                             {showCustomerSub ? ` · ${entry.customerName}` : ""}
                             {entry.createdBy ? ` · ${entry.createdBy}` : ""}
                           </p>

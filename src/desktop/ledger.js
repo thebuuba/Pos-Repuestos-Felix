@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { CURRENT_BACKUP_VERSION, tables, backupLayout } from '../pos/relational-backup.js';
 
-const booleans = new Set(['activo', 'gravado', 'es_contado', 'notificar_minimo', 'permitir_stock_negativo', 'activa']);
+const booleans = new Set(['activo', 'gravado', 'es_contado', 'notificar_minimo', 'permitir_stock_negativo', 'activa', 'precio_lista_auto', 'costo_manual']);
 // Append-only ledger tables whose monotonic ID order defines running balances (no external FK references them).
 const orderedLedgerTables = new Set(['movimientos_inventario', 'bitacora_actividad']);
 const columnDefaults = {
@@ -57,6 +57,30 @@ const columnDefaults = {
     activo: 1,
     version: '1',
   },
+  compras_espera: {
+    suplidor_nombre: '',
+    numero_factura: '',
+    condicion: 'credito',
+    total_papel: '',
+    ajuste: '',
+    nota_ajuste: '',
+    creado_por: '',
+    activo: 1,
+    version: '1',
+  },
+  compras_espera_items: {
+    codigo: '',
+    referencia: '',
+    nombre: '',
+    categoria: '',
+    precio_lista: '',
+    precio_lista_auto: 0,
+    costo: '',
+    costo_manual: 0,
+    precio1: '',
+    precio2: '',
+    precio3: '',
+  },
 };
 const legacyEffectDefaults = (method, path) => {
   if (method === 'POST' && path === '/api/ventas') {
@@ -91,6 +115,8 @@ export const references = {
   recordatorios: { cliente_id: 'clientes', suplidor_id: 'suplidores', producto_id: 'productos' },
   ventas_espera: { cliente_id: 'clientes' },
   ventas_espera_items: { espera_id: 'ventas_espera', producto_id: 'productos' },
+  compras_espera: { suplidor_id: 'suplidores' },
+  compras_espera_items: { espera_id: 'compras_espera', producto_id: 'productos' },
   devoluciones_venta: { venta_id: 'ventas', caja_id: 'turnos_caja', movimiento_caja_id: 'movimientos_caja' },
   devoluciones_venta_items: { devolucion_id: 'devoluciones_venta', venta_detalle_id: 'venta_detalles', producto_id: 'productos' },
 };

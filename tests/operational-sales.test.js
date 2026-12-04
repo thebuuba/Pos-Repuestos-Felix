@@ -78,9 +78,9 @@ test('el descuento libre soporta cualquier porcentaje (0-100%) o monto fijo en R
   const pct = quoteSale(cart, 18, { mode: 'percent', value: '22.5' });
   assert.equal(pct.discountError, null);
   assert.equal(pct.totals.discount, 112.5);
-  assert.equal(pct.totals.total, 388);
-  assert.equal(pct.totals.roundingAdjustment, 0.5);
-  assert.equal(Number((pct.totals.subtotal + pct.totals.itbis).toFixed(2)), 388);
+  assert.equal(pct.totals.total, 387);
+  assert.equal(pct.totals.roundingAdjustment, -0.5);
+  assert.equal(Number((pct.totals.subtotal + pct.totals.itbis).toFixed(2)), 387);
   assert.equal(saleRequest(cart, settings, 9, 'contado', 'B02', undefined, undefined, { mode: 'percent', value: '22.5' }).descuentoPorcentaje, 22.5);
 
   const amt = quoteSale(cart, 18, { mode: 'amount', value: '75' });

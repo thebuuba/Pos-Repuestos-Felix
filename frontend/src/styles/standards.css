@@ -2179,14 +2179,14 @@ label {
   transition: color 120ms ease, background-color 120ms ease;
 }
 .catalog-sort-idle-icon {
-  opacity: 0;
+  opacity: 0.4;
   transition: opacity 120ms ease;
 }
 .catalog-sort-btn:hover {
   color: hsl(var(--foreground));
 }
 .catalog-sort-btn:hover .catalog-sort-idle-icon {
-  opacity: 0.45;
+  opacity: 0.85;
 }
 .catalog-sort-btn-active {
   color: hsl(var(--foreground));

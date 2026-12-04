@@ -12,12 +12,30 @@ import { Button } from "../ui/button.jsx";
 import { Input } from "../ui/input.jsx";
 import { Switch } from "../ui/switch.jsx";
 import {
+  MAX_PIN_REMEMBER_MINUTES,
+  MIN_PIN_REMEMBER_MINUTES,
+  PIN_DURATION_PRESETS,
+  clampPinRememberMinutes,
   clearCachedEditPin,
   getCachedEditPin,
   getCachedEditPinRemainingMs,
-  rememberEditPinFor5Min,
+  getDefaultPinRememberMinutes,
+  rememberEditPin,
+  setDefaultPinRememberMinutes,
   subscribePinSession,
 } from "../../data/pin-session.js";
+import { cn } from "../../lib/utils.js";
+
+function formatRemainingDuration(ms) {
+  const totalSec = Math.ceil(ms / 1000);
+  const hours = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = String(totalSec % 60).padStart(2, "0");
+  if (hours > 0) {
+    return `${hours}:${String(mins).padStart(2, "0")}:${secs}`;
+  }
+  return `${mins}:${secs}`;
+}
 
 export function PinAuthDialog({
   open,
@@ -29,15 +47,17 @@ export function PinAuthDialog({
   onConfirm,
 }) {
   const [pin, setPin] = useState("");
-  const [remember5Min, setRemember5Min] = useState(false);
+  const [remember, setRemember] = useState(false);
+  const [rememberMinutes, setRememberMinutes] = useState(() => String(getDefaultPinRememberMinutes()));
   const inputRef = useRef(null);
 
   useEffect(() => {
     if (!open) {
       setPin("");
-      setRemember5Min(false);
+      setRemember(false);
       return;
     }
+    setRememberMinutes(String(getDefaultPinRememberMinutes()));
     const raf = window.requestAnimationFrame(() => {
       inputRef.current?.focus();
     });
@@ -57,11 +77,12 @@ export function PinAuthDialog({
 
   const cleanPin = pin.trim();
   const validFormat = /^\d{4,8}$/.test(cleanPin);
+  const resolvedMinutes = clampPinRememberMinutes(rememberMinutes);
 
   const handleSubmit = (e) => {
     e.preventDefault();
     if (!validFormat || busy) return;
-    onConfirm?.(cleanPin, remember5Min);
+    onConfirm?.(cleanPin, remember, resolvedMinutes);
   };
 
   return (
@@ -100,18 +121,64 @@ export function PinAuthDialog({
             />
           </div>
 
-          <label className="flex items-center justify-between gap-3 rounded-xl border border-border bg-muted/40 px-3 py-2.5 text-xs">
-            <span className="min-w-0 text-muted-foreground">
-              <span className="block font-medium text-foreground">Recordar por 5 min en esta pestaña</span>
-              <span>Útil si vas a editar varios artículos seguidos.</span>
-            </span>
-            <Switch
-              aria-label="Recordar autorización por 5 minutos"
-              checked={remember5Min}
-              disabled={busy}
-              onCheckedChange={setRemember5Min}
-            />
-          </label>
+          <div className="space-y-2.5 rounded-xl border border-border bg-muted/40 px-3 py-2.5 text-xs">
+            <label className="flex items-center justify-between gap-3">
+              <span className="min-w-0 text-muted-foreground">
+                <span className="block font-medium text-foreground">
+                  {`Recordar por ${resolvedMinutes} ${resolvedMinutes === 1 ? "min" : "min"} en esta pestaña`}
+                </span>
+                <span>Útil si vas a editar varios artículos seguidos.</span>
+              </span>
+              <Switch
+                aria-label="Recordar autorización temporalmente"
+                checked={remember}
+                disabled={busy}
+                onCheckedChange={setRemember}
+              />
+            </label>
+
+            {remember && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
+                <div className="flex items-center gap-1">
+                  {PIN_DURATION_PRESETS.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setRememberMinutes(String(preset))}
+                      className={cn(
+                        "h-7 rounded-lg px-2 text-[11px] font-medium tabular-nums transition-colors",
+                        resolvedMinutes === preset
+                          ? "bg-foreground text-background"
+                          : "bg-card text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {`${preset} min`}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <label htmlFor="owner-pin-duration-minutes" className="text-[11px] text-muted-foreground">
+                    Duración:
+                  </label>
+                  <Input
+                    id="owner-pin-duration-minutes"
+                    type="number"
+                    inputMode="numeric"
+                    min={MIN_PIN_REMEMBER_MINUTES}
+                    max={MAX_PIN_REMEMBER_MINUTES}
+                    disabled={busy}
+                    value={rememberMinutes}
+                    onChange={(e) => setRememberMinutes(e.target.value.replace(/\D/g, "").slice(0, 3))}
+                    onBlur={() => setRememberMinutes(String(clampPinRememberMinutes(rememberMinutes)))}
+                    className="h-7 rounded-lg bg-card px-2 text-right text-xs tabular-nums"
+                    style={{ width: "64px" }}
+                  />
+                  <span className="text-[11px] text-muted-foreground">min</span>
+                </div>
+              </div>
+            )}
+          </div>
 
           {error && (
             <p role="alert" className="rounded-xl border border-primary/30 bg-primary/10 px-3 py-2 text-xs font-medium text-primary">
@@ -163,9 +230,6 @@ export function PinUnlockBadge({ active }) {
   }, [active]);
 
   if (!active || remainingMs <= 0) return null;
-  const totalSec = Math.ceil(remainingMs / 1000);
-  const mins = Math.floor(totalSec / 60);
-  const secs = String(totalSec % 60).padStart(2, "0");
 
   return (
     <button
@@ -175,7 +239,7 @@ export function PinUnlockBadge({ active }) {
       className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-emerald-500/10 px-3 text-xs font-medium text-emerald-700 hover:opacity-80 dark:text-emerald-400"
     >
       <LockOpen className="h-3.5 w-3.5" />
-      <span className="tabular-nums">{`PIN libre ${mins}:${secs} · Bloquear`}</span>
+      <span className="tabular-nums">{`PIN libre ${formatRemainingDuration(remainingMs)} · Bloquear`}</span>
     </button>
   );
 }
@@ -246,14 +310,17 @@ export function usePinAuthorization(pinEditActive) {
     }
   }, []);
 
-  const handleConfirm = useCallback(async (pin, remember5Min) => {
+  const handleConfirm = useCallback(async (pin, remember, durationMinutes) => {
     const current = pendingRef.current;
     if (!current) return;
     setBusy(true);
     setError(null);
     try {
       const result = await current.execute(pin);
-      if (remember5Min) rememberEditPinFor5Min(pin);
+      if (remember) {
+        const mins = setDefaultPinRememberMinutes(durationMinutes);
+        rememberEditPin(pin, mins);
+      }
       setPending(null);
       setBusy(false);
       current.resolve(result);

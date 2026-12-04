@@ -299,49 +299,59 @@ function numericMargin(p) {
   return ((p1 - numericCost(p)) / p1) * 100;
 }
 
-export function compareProducts(a, b, sortBy = 'code', sortDir = 'asc') {
+export function compareProducts(a, b, sortBy = 'name', sortDir = 'asc', customValue = null) {
   const factor = sortDir === 'desc' ? -1 : 1;
   let cmp = 0;
+  if (customValue && typeof customValue === 'function') {
+    const va = customValue(a);
+    const vb = customValue(b);
+    if (va !== undefined && vb !== undefined) {
+      cmp = (Number(va) || 0) - (Number(vb) || 0);
+      if (cmp === 0) cmp = naturalCollator.compare(a.name || '', b.name || '');
+      return cmp * factor;
+    }
+  }
+  const cleanText = (v) => (v || '').trim();
   switch (sortBy) {
     case 'stock':
       cmp = (Number(a.stock) || 0) - (Number(b.stock) || 0);
-      if (cmp === 0) cmp = naturalCollator.compare(a.name || '', b.name || '');
+      if (cmp === 0) cmp = naturalCollator.compare(cleanText(a.name), cleanText(b.name));
       return cmp * factor;
     case 'reference': {
-      const ra = (a.reference || '').trim();
-      const rb = (b.reference || '').trim();
+      const ra = cleanText(a.reference);
+      const rb = cleanText(b.reference);
       if (!ra && rb) return 1;
       if (ra && !rb) return -1;
       cmp = naturalCollator.compare(ra, rb);
-      if (cmp === 0) cmp = naturalCollator.compare(a.code || '', b.code || '');
+      if (cmp === 0) cmp = naturalCollator.compare(cleanText(a.code), cleanText(b.code));
       return cmp * factor;
     }
     case 'name':
-      cmp = naturalCollator.compare(a.name || '', b.name || '');
-      if (cmp === 0) cmp = naturalCollator.compare(a.code || '', b.code || '');
+      cmp = naturalCollator.compare(cleanText(a.name), cleanText(b.name));
+      if (cmp === 0) cmp = naturalCollator.compare(cleanText(a.code), cleanText(b.code));
       return cmp * factor;
     case 'category':
-      cmp = naturalCollator.compare(a.category || '', b.category || '');
-      if (cmp === 0) cmp = naturalCollator.compare(a.name || '', b.name || '');
+      cmp = naturalCollator.compare(cleanText(a.category), cleanText(b.category));
+      if (cmp === 0) cmp = naturalCollator.compare(cleanText(a.name), cleanText(b.name));
       return cmp * factor;
     case 'cost':
       cmp = numericCost(a) - numericCost(b);
-      if (cmp === 0) cmp = naturalCollator.compare(a.name || '', b.name || '');
+      if (cmp === 0) cmp = naturalCollator.compare(cleanText(a.name), cleanText(b.name));
       return cmp * factor;
     case 'p1':
     case 'p2':
     case 'p3':
       cmp = numericPrice(a, sortBy) - numericPrice(b, sortBy);
-      if (cmp === 0) cmp = naturalCollator.compare(a.name || '', b.name || '');
+      if (cmp === 0) cmp = naturalCollator.compare(cleanText(a.name), cleanText(b.name));
       return cmp * factor;
     case 'margin':
       cmp = numericMargin(a) - numericMargin(b);
-      if (cmp === 0) cmp = naturalCollator.compare(a.name || '', b.name || '');
+      if (cmp === 0) cmp = naturalCollator.compare(cleanText(a.name), cleanText(b.name));
       return cmp * factor;
     case 'code':
     default:
-      cmp = naturalCollator.compare(a.code || '', b.code || '');
-      if (cmp === 0) cmp = naturalCollator.compare(a.name || '', b.name || '');
+      cmp = naturalCollator.compare(cleanText(a.code), cleanText(b.code));
+      if (cmp === 0) cmp = naturalCollator.compare(cleanText(a.name), cleanText(b.name));
       return cmp * factor;
   }
 }
@@ -354,8 +364,9 @@ export function filterAndSortCatalog(
     stockFilter = 'all',
     category = '',
     location = '',
-    sortBy = 'code',
+    sortBy = 'name',
     sortDir = 'asc',
+    customSortValue = null,
   } = {},
 ) {
   const parsed = parseQuery(query);
@@ -401,9 +412,9 @@ export function filterAndSortCatalog(
     return buckets[0].concat(buckets[1], buckets[2], buckets[3], buckets[4], buckets[5], buckets[6]);
   }
   if (sortBy && sortBy !== 'default') {
-    exact0.sort((a, b) => compareProducts(a, b, sortBy, sortDir));
-    exact1.sort((a, b) => compareProducts(a, b, sortBy, sortDir));
-    out.sort((a, b) => compareProducts(a, b, sortBy, sortDir));
+    exact0.sort((a, b) => compareProducts(a, b, sortBy, sortDir, customSortValue));
+    exact1.sort((a, b) => compareProducts(a, b, sortBy, sortDir, customSortValue));
+    out.sort((a, b) => compareProducts(a, b, sortBy, sortDir, customSortValue));
   }
   return exact0.length || exact1.length ? exact0.concat(exact1, out) : out;
 }

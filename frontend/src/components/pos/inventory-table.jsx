@@ -112,8 +112,8 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
   const restock = selectedStock === "reposicion";
   const recentOutActive = selectedStock === "out-recientes";
   const stock = recentOutActive || restock || STOCK_FILTERS.some(([value]) => value === selectedStock) ? selectedStock : "all";
-  const [filters, setFilters] = useState({ query: urlQuery, scope: "all", category: "", location: "", sortBy: "default", sortDir: "asc", page: 0, stock, navKey: key, urlQuery });
-  const { query, scope = "all", sortBy = "default", sortDir = "asc" } = filters;
+  const [filters, setFilters] = useState({ query: urlQuery, scope: "all", category: "", location: "", sortBy: "name", sortDir: "asc", page: 0, stock, navKey: key, urlQuery });
+  const { query, scope = "all", sortBy = "name", sortDir = "asc" } = filters;
   const deferredQuery = useDeferredValue(query);
   const recentOutItems = useMemo(() => recentOut?.items ?? [], [recentOut]);
   const recentOutById = recentOut?.byId ?? null;
@@ -161,7 +161,7 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
     const wasInline = inlineStockChangeRef.current;
     inlineStockChangeRef.current = false;
     if (urlQuery !== filters.urlQuery || !wasInline) {
-      setFilters({ query: urlQuery, scope: "all", category: "", location: "", sortBy: "default", sortDir: "asc", page: 0, stock, navKey: key, urlQuery });
+      setFilters({ query: urlQuery, scope: "all", category: "", location: "", sortBy: "name", sortDir: "asc", page: 0, stock, navKey: key, urlQuery });
     } else {
       setFilters({ ...filters, category, location, page: 0, stock, navKey: key, urlQuery });
     }

@@ -1,6 +1,7 @@
 import { cents, costUnits, fail, integer, productCode, quantityUnits, signedCents, text } from './operation-fields.js';
 import { formulaValues, settingValue } from './contact-operations.js';
 import { hasAuditTable, hasPinColumn } from './audit-pin.js';
+import { hasHeldPurchaseTables } from './held-purchase-operations.js';
 
 // Fixed column lists are shared by export/import; no names come from uploaded SQL.
 const v3 = {
@@ -100,8 +101,7 @@ const v15 = {
   ...v14,
   compras: [...v14.compras, 'subtotal', 'ajuste', 'nota_ajuste'],
 };
-// Parent rows precede children; reverse order is safe for transactional restore.
-export const tables = {
+const v16 = {
   ...v15,
   configuracion: [...v15.configuracion, 'pin_edicion_hash'],
   bitacora_actividad: [
@@ -109,9 +109,23 @@ export const tables = {
     'severidad', 'entidad', 'entidad_id', 'resumen', 'detalle', 'creado_en',
   ],
 };
-export const CURRENT_BACKUP_VERSION = 16;
+// Parent rows precede children; reverse order is safe for transactional restore.
+export const tables = {
+  ...v16,
+  compras_espera: [
+    'id', 'etiqueta', 'suplidor_id', 'suplidor_nombre', 'numero_factura', 'fecha_factura',
+    'condicion', 'vencimiento', 'total_papel', 'ajuste', 'nota_ajuste', 'creado_por',
+    'activo', 'version', 'creado_en', 'actualizado_en',
+  ],
+  compras_espera_items: [
+    'id', 'espera_id', 'producto_id', 'codigo', 'referencia', 'nombre', 'categoria',
+    'cantidad', 'precio_lista', 'precio_lista_auto', 'costo', 'costo_manual',
+    'precio1', 'precio2', 'precio3',
+  ],
+};
+export const CURRENT_BACKUP_VERSION = 17;
 export const LEGACY_SYNC_BACKUP_VERSION = 9;
-const versionLayouts = { 2: v2, 3: v3, 4: v4, 5: v5, 6: v6, 7: v7, 8: v8, 9: v9, 10: v10, 11: v11, 12: v12, 13: v13, 14: v14, 15: v15, 16: tables };
+const versionLayouts = { 2: v2, 3: v3, 4: v4, 5: v5, 6: v6, 7: v7, 8: v8, 9: v9, 10: v10, 11: v11, 12: v12, 13: v13, 14: v14, 15: v15, 16: v16, 17: tables };
 export function layoutForVersion(version) {
   return versionLayouts[version] ?? null;
 }
@@ -128,7 +142,7 @@ function validIsoDate(value, label = 'Fecha documental inválida.') {
 const preferenceFields = { redondeo: 'redondeo', nivel_precio_predeterminado: 'nivelPrecioPredeterminado',
   formato_impresion: 'formatoImpresion', permitir_stock_negativo: 'permitirStockNegativo' };
 const moneyColumns = new Set(['costo', 'costo_unitario', 'precio', 'precio1', 'precio2', 'precio3', 'base', 'itbis', 'subtotal', 'total','fondo','esperado','contado','ventas','monto','descuento']);
-const optionalTextColumns = new Set(['rnc', 'tel', 'cliente_rnc', 'motivo', 'nota_ajuste', 'correo', 'direccion', 'contacto', 'pie_ticket', 'marca', 'categoria', 'ubicacion', 'referencia', 'nota', 'mecanico', 'vehiculo', 'retirado_por', 'hora_limite', 'creado_por', 'completado_por', 'descuento_valor', 'pin_edicion_hash', 'usuario_id', 'entidad', 'detalle']);
+const optionalTextColumns = new Set(['rnc', 'tel', 'cliente_rnc', 'motivo', 'nota_ajuste', 'correo', 'direccion', 'contacto', 'pie_ticket', 'marca', 'categoria', 'ubicacion', 'referencia', 'nota', 'mecanico', 'vehiculo', 'retirado_por', 'hora_limite', 'creado_por', 'completado_por', 'descuento_valor', 'pin_edicion_hash', 'usuario_id', 'entidad', 'detalle', 'suplidor_nombre', 'numero_factura', 'total_papel', 'precio_lista']);
 function validateBackupRow(table, row, columns, version) {
   if (!exactKeys(row, columns)) fail(`Fila inválida en ${table}.`);
   if (table === 'formulas_precios') formulaValues(row.factor_costo, row.recargo1, row.recargo2, row.recargo3);
@@ -144,12 +158,16 @@ function validateBackupRow(table, row, columns, version) {
       (table === 'cuentas_taller_items' && key === 'costo_unitario') ||
       (table === 'recordatorios' && ['fecha_limite','cliente_id','suplidor_id','producto_id','completado_por','completado_en'].includes(key)) ||
       (table === 'ventas_espera' && key === 'cliente_id') ||
+      (table === 'compras_espera' && ['suplidor_id', 'fecha_factura', 'vencimiento'].includes(key)) ||
+      (table === 'compras_espera_items' && key === 'producto_id') ||
       (table === 'devoluciones_venta' && ['caja_id', 'movimiento_caja_id'].includes(key)) ||
       (table === 'bitacora_actividad' && key === 'entidad_id'))) continue;
     if (key === 'id' || key === 'version' || (key.endsWith('_id') && key !== 'usuario_id')) {
       if (value === null && ['venta_detalle_id', 'compra_detalle_id', 'formula_id'].includes(key)) continue;
       if (!['number', 'string'].includes(typeof value) || !/^[1-9]\d*$/.test(String(value)) || !Number.isSafeInteger(Number(value))) fail(`Identificador inválido en ${table}.`);
     } else if (table === 'formulas_precios' && ['factor_costo', 'recargo1', 'recargo2', 'recargo3'].includes(key)) continue;
+    else if (table === 'compras_espera' && key === 'ajuste') text(value, key, false);
+    else if (table === 'compras_espera_items' && ['codigo', 'nombre', 'costo', 'precio1', 'precio2', 'precio3'].includes(key)) text(value, key, false);
     else if (table === 'secuencias_ncf' && ['inicio', 'fin', 'actual'].includes(key)) {
       const n = Number(value);
       if (!['number', 'string'].includes(typeof value) || !/^\d+$/.test(String(value)) || !Number.isSafeInteger(n) || n < 0 || n > 99999999) fail('Secuencia NCF inválida.');
@@ -177,8 +195,8 @@ function validateBackupRow(table, row, columns, version) {
         if (!Number.isInteger(value) || value < -2147483648 || value > 2147483647) fail(`Cantidad inválida en ${table}.`);
         if (key === 'stock_minimo' && value < 0) fail('Existencia mínima inválida.');
       }
-    } else if (['activo', 'gravado', 'es_contado', 'notificar_minimo', 'activa'].includes(key)) { if (typeof value !== 'boolean') fail(`Estado inválido en ${table}.`); }
-    else if (key === 'fecha' || key === 'vencimiento' || key === 'fecha_limite') {
+    } else if (['activo', 'gravado', 'es_contado', 'notificar_minimo', 'activa', 'precio_lista_auto', 'costo_manual'].includes(key)) { if (typeof value !== 'boolean') fail(`Estado inválido en ${table}.`); }
+    else if (key === 'fecha' || key === 'vencimiento' || key === 'fecha_limite' || key === 'fecha_factura') {
       validIsoDate(value);
     } else if (table === 'recordatorios' && key === 'hora_limite') {
       if (typeof value !== 'string' || (value !== '' && !/^([01]\d|2[0-3]):[0-5]\d$/.test(value))) fail('Hora límite inválida en recordatorios.');
@@ -188,8 +206,8 @@ function validateBackupRow(table, row, columns, version) {
       if (!['pendiente', 'completado'].includes(value)) fail('Estado inválido en recordatorios.');
     } else if (table === 'ventas_espera' && key === 'comprobante') {
       if (!['B01', 'B02', 'B14'].includes(value)) fail('Comprobante inválido en ventas_espera.');
-    } else if (table === 'ventas_espera' && key === 'condicion') {
-      if (!['contado', 'credito'].includes(value)) fail('Condición inválida en ventas_espera.');
+    } else if ((table === 'ventas_espera' || table === 'compras_espera') && key === 'condicion') {
+      if (!['contado', 'credito'].includes(value)) fail(`Condición inválida en ${table}.`);
     } else if (table === 'ventas_espera' && key === 'metodo_pago') {
       if (!['efectivo', 'tarjeta', 'transferencia'].includes(value)) fail('Método de pago inválido en ventas_espera.');
     } else if (table === 'ventas_espera' && key === 'descuento_modo') {
@@ -211,7 +229,7 @@ function validateBackupRow(table, row, columns, version) {
 
 export async function rows(client, table, preciseDates = false, filter, columnList = tables[table]) {
   const columns = columnList.map(key => {
-    if (key === 'fecha' || key === 'vencimiento' || key === 'fecha_limite') return `${key}::text AS ${key}`;
+    if (key === 'fecha' || key === 'vencimiento' || key === 'fecha_limite' || key === 'fecha_factura') return `${key}::text AS ${key}`;
     if (preciseDates && key.endsWith('_en')) return `to_char(${key} AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS ${key}`;
     return key;
   }).join(',');
@@ -219,6 +237,10 @@ export async function rows(client, table, preciseDates = false, filter, columnLi
 }
 export async function exportBackup(client, version = CURRENT_BACKUP_VERSION) {
   let targetVersion = Number.isInteger(version) && versionLayouts[version] ? version : CURRENT_BACKUP_VERSION;
+  if (targetVersion >= 17) {
+    const withHeldPurchases = await hasHeldPurchaseTables(client);
+    if (!withHeldPurchases) targetVersion = 16;
+  }
   if (targetVersion >= 16) {
     const withAudit = await hasAuditTable(client);
     const withPin = await hasPinColumn(client);

@@ -32,10 +32,11 @@ test('rejects invalid decimal signs, blanks, exponents, bounds and scale', () =>
   }
 });
 
-test('uses half-up cents and applies ceiling directly to the unrounded rational', () => {
+test('uses nearest-step rounding (<= half step down, > half step up) for configured steps', () => {
   assert.deepEqual(calculateFormula('1000',f,5),{
-    adjustedCost:'1180.00',prices:{p1:'1595.00',p2:'1475.00',p3:'1360.00'}});
-  assert.equal(calculateFormula('1.00', {costFactor:1,margins:{p1:0.0001,p2:0,p3:0}},1).prices.p1,'2.00');
+    adjustedCost:'1180.00',prices:{p1:'1595.00',p2:'1475.00',p3:'1355.00'}});
+  assert.equal(calculateFormula('1.50', {costFactor:1,margins:{p1:0,p2:0,p3:0}},1).prices.p1,'1.00');
+  assert.equal(calculateFormula('1.51', {costFactor:1,margins:{p1:0,p2:0,p3:0}},1).prices.p1,'2.00');
   assert.equal(calculateFormula('0.01',{costFactor:'0.5',margins:{p1:0,p2:0,p3:0}},0).adjustedCost,'0.01');
   assert.deepEqual(calculateFormula('2.01', { costFactor: '0.5', margins }, 0), {
     adjustedCost: '1.01', prices: { p1: '1.01', p2: '1.01', p3: '1.01' },
@@ -50,9 +51,10 @@ test('accepts only configured rounding steps and checks every monetary bound', (
   for (const rounding of [undefined, null, '5', -1, 2, 0.5, NaN]) {
     assert.throws(() => calculateFormula(1, f, rounding), /redondeo/);
   }
-  for (const [step, expected] of [[0, '1.01'], [1, '2.00'], [5, '5.00'], [10, '10.00'], [25, '25.00']]) {
+  for (const [step, expected] of [[0, '1.01'], [1, '1.00'], [5, '5.00'], [10, '10.00'], [25, '25.00']]) {
     assert.equal(calculateFormula('1.01', { costFactor: 1, margins }, step).prices.p1, expected);
   }
+  assert.equal(calculateFormula('1.51', { costFactor: 1, margins }, 1).prices.p1, '2.00');
   assert.throws(()=>calculateFormula('999999999999.99',f,0));
   assert.equal(calculateFormula(maxCost, { costFactor: 1, margins }, 0).prices.p1, maxCost);
   assert.throws(() => calculateFormula(maxCost, { costFactor: 1, margins: { ...margins, p1: 1 } }, 0), /límite/);
@@ -89,7 +91,7 @@ test('cascading supplier formula matches exact owner example (P/Lista -> Costo -
   assert.deepEqual(calculateCascadeFormula('100', ownerFormula, 5), {
     costExact: '112.0000',
     cost: '112',
-    prices: { p2: '130.00', p1: '150.00' },
+    prices: { p2: '125.00', p1: '145.00' },
   });
   const fourDecimalFormula = { costFactor: '1.1092', margins: { p2: '13', p1: '15', p3: '0' } };
   assert.deepEqual(calculateCascadeFormula('100', fourDecimalFormula, 0), {

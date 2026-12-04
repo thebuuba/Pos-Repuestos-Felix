@@ -29,6 +29,7 @@ const tableFor = resource => ({
   'taller/devolver': 'cuentas_taller', 'taller/cancelar': 'cuentas_taller',
   'taller/facturar': 'cuentas_taller',
   espera: 'ventas_espera',
+  'compras-espera': 'compras_espera',
   'productos/restaurar': 'productos',
   'clientes/restaurar': 'clientes',
   'suplidores/restaurar': 'suplidores',
@@ -85,6 +86,10 @@ export function operationEffect(method, path, body, result, backup) {
   }
   if (resource === 'espera') {
     effect.items = (backup.tables.ventas_espera_items || [])
+      .filter(line => sameId(line.espera_id, result.id)).map(line => values(line, true));
+  }
+  if (resource === 'compras-espera') {
+    effect.items = (backup.tables.compras_espera_items || [])
       .filter(line => sameId(line.espera_id, result.id)).map(line => values(line, true));
   }
   if (resource === 'ventas/devolver') {
@@ -156,13 +161,13 @@ function validateEnvelope(envelope) {
   id(envelope.sequence, 'la secuencia del equipo');
   const { method, path, body, occurredAt, expected } = envelope;
   const validRoute = method === 'POST' && (
-      /^\/api\/(productos|clientes|suplidores|formulas|recordatorios|espera|ventas|compras|taller|caja\/(abrir|cerrar|movimiento)|cuentas\/(cobros|pagos))$/.test(path) ||
+      /^\/api\/(productos|clientes|suplidores|formulas|recordatorios|espera|compras-espera|ventas|compras|taller|caja\/(abrir|cerrar|movimiento)|cuentas\/(cobros|pagos))$/.test(path) ||
       /^\/api\/ventas\/[1-9]\d*\/(anular|devolver)$/.test(path) ||
       /^\/api\/compras\/[1-9]\d*\/anular$/.test(path) ||
       /^\/api\/taller\/[1-9]\d*\/(despachar|devolver|cancelar|facturar)$/.test(path) ||
       /^\/api\/(productos|clientes|suplidores|formulas)\/[1-9]\d*\/restaurar$/.test(path)
     ) ||
-    ['PUT', 'DELETE'].includes(method) && /^\/api\/(productos|clientes|suplidores|formulas|recordatorios|espera)\/[1-9]\d*$/.test(path) ||
+    ['PUT', 'DELETE'].includes(method) && /^\/api\/(productos|clientes|suplidores|formulas|recordatorios|espera|compras-espera)\/[1-9]\d*$/.test(path) ||
     method === 'PUT' && ['/api/configuracion', '/api/ncf'].includes(path);
   if (!validRoute || !body || typeof body !== 'object' || Array.isArray(body) || !uuid.test(body.databaseId)) fail('La operación no se puede sincronizar.');
   if (typeof occurredAt !== 'string' || !Number.isFinite(Date.parse(occurredAt)) || instant(occurredAt) !== occurredAt ||
@@ -334,6 +339,10 @@ async function operationBackup(client, method, path, result, priorMovement, prio
     data.ventas_espera_items = await select('ventas_espera_items', {
       sql: 'espera_id=$1', values: [result.id],
     });
+  } else if (resource === 'compras-espera') {
+    data.compras_espera_items = await select('compras_espera_items', {
+      sql: 'espera_id=$1', values: [result.id],
+    });
   }
   return { tables: data };
 }
@@ -343,9 +352,12 @@ function createdRows(method, path, body, result, backup, priorProducts, priorMov
   const created = {};
   const add = (table, list) => { if (list.length) created[table] = list.map(row => Number(row.id)); };
   const selected = table => tbl[table].filter(row => sameId(row.id, result.id));
-  if (method === 'POST' && ['clientes', 'suplidores', 'productos', 'formulas', 'recordatorios', 'espera'].includes(resource)) add(tableFor(resource), selected(tableFor(resource)));
+  if (method === 'POST' && ['clientes', 'suplidores', 'productos', 'formulas', 'recordatorios', 'espera', 'compras-espera'].includes(resource)) add(tableFor(resource), selected(tableFor(resource)));
   if (resource === 'espera' && (method === 'POST' || (method === 'PUT' && Object.hasOwn(body, 'items')))) {
     add('ventas_espera_items', (tbl.ventas_espera_items || []).filter(row => sameId(row.espera_id, result.id)));
+  }
+  if (resource === 'compras-espera' && (method === 'POST' || (method === 'PUT' && Object.hasOwn(body, 'items')))) {
+    add('compras_espera_items', (tbl.compras_espera_items || []).filter(row => sameId(row.espera_id, result.id)));
   }
   if (resource === 'productos' && method !== 'DELETE') {
     add('movimientos_inventario', tbl.movimientos_inventario.filter(row => Number(row.id) > priorMovement && sameId(row.producto_id, result.id)));

@@ -131,7 +131,14 @@ export function SaleDraftProvider({ children }) {
   const [activeHoldVersion, setActiveHoldVersion] = useState(() => initialDraft.current?.activeHoldVersion ?? null);
   const [activeHoldLabel, setActiveHoldLabel] = useState(() => initialDraft.current?.activeHoldLabel ?? "");
   const [holdBusy, setHoldBusy] = useState(false);
+  const [holdSyncState, setHoldSyncState] = useState("idle"); // 'idle' | 'saving' | 'saved' | 'error'
+  const [holdLastSavedAt, setHoldLastSavedAt] = useState(null);
   const holdBusyRef = useRef(false);
+  const autoSaveTimerRef = useRef(null);
+  const autoSavePromiseRef = useRef(null);
+  const heldSalesRef = useRef([]);
+  const activeHoldVersionRef = useRef(activeHoldVersion);
+  activeHoldVersionRef.current = activeHoldVersion;
   const { runWithPin, pinDialog } = usePinAuthorization(Boolean(runtime?.isOwner && settings?.pinEditActive));
   const [receipt, setReceipt] = useState(null);
   const [lastCashChange, setLastCashChange] = useState(null);
@@ -256,6 +263,7 @@ export function SaleDraftProvider({ children }) {
       return { ...entry, total, itemCount };
     });
   }, [serverHeldSales, catalog, settings.itbisRate]);
+  heldSalesRef.current = heldSales;
   const { lines, totals, discountError } = useMemo(
     () => quoteSale(items, settings.itbisRate, discount),
     [items, settings.itbisRate, discount],
@@ -300,6 +308,138 @@ export function SaleDraftProvider({ children }) {
   // Another tab's confirmation or a catalog refresh must not freeze this draft.
   // Checkout still waits for the shared journal; an already-sent sale stays locked.
   const locked = sending || holdBusy || !!failure?.retry;
+
+  // Guardado automático inmediato en ventas en espera: cuando un cliente en espera está activo
+  // en el carrito y se agrega/modifica un artículo o dato, se graba de inmediato sin esperar a F11.
+  useEffect(() => {
+    if (autoSaveTimerRef.current) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    if (!activeHoldId || !items.length) {
+      setHoldSyncState("idle");
+      setHoldLastSavedAt(null);
+      return undefined;
+    }
+    if (
+      locked ||
+      sending ||
+      inFlight.current ||
+      receipt ||
+      holdBusyRef.current ||
+      !runtime?.databaseId ||
+      runtime?.pending ||
+      runtime?.connection === "unavailable"
+    ) {
+      return undefined;
+    }
+    const liveHold = heldSales.find((h) => h.id === activeHoldId);
+    if (!liveHold) {
+      setHoldSyncState("idle");
+      return undefined;
+    }
+    if (liveHold.version !== activeHoldVersionRef.current) {
+      activeHoldVersionRef.current = liveHold.version;
+      setActiveHoldVersion(liveHold.version);
+    }
+    const payloadItems = items.map((item) => ({
+      productId: item.product.id,
+      priceLevel: item.priceLevel,
+      quantity: item.quantity,
+    }));
+    const holdDiscountMode = discountMode === "target" ? "amount" : discountMode;
+    const holdDiscountValue = discountMode === "target"
+      ? (totals.discount > 0 ? cleanDiscountForHold(totals.discount.toFixed(2)) : "")
+      : cleanDiscountForHold(discountValue);
+    const resolvedLabel = activeHoldLabel.trim() || liveHold.label || customer?.name || "Cliente Contado";
+    const differs =
+      liveHold.label !== resolvedLabel ||
+      (liveHold.customerId ?? null) !== (customerId ?? null) ||
+      liveHold.comprobante !== comprobante ||
+      liveHold.condition !== condition ||
+      liveHold.paymentMethod !== paymentMethod ||
+      liveHold.discountMode !== holdDiscountMode ||
+      (liveHold.discountValue ?? "") !== holdDiscountValue ||
+      !sameHoldItems(liveHold.items, payloadItems);
+
+    if (!differs) {
+      setHoldSyncState("saved");
+      setHoldLastSavedAt(liveHold.updatedAt || liveHold.createdAt || null);
+      return undefined;
+    }
+    if (autoSavePromiseRef.current) return undefined;
+
+    let cancelled = false;
+    setHoldSyncState("saving");
+    autoSaveTimerRef.current = window.setTimeout(() => {
+      autoSaveTimerRef.current = null;
+      if (cancelled || locked || sending || inFlight.current || receipt || holdBusyRef.current) return;
+      const latestHold = heldSalesRef.current.find((h) => h.id === activeHoldId);
+      if (!latestHold) return;
+      const run = saveHeldSale({
+        databaseId: runtime.databaseId,
+        id: latestHold.id,
+        version: latestHold.version,
+        label: resolvedLabel,
+        customerId: customerId ?? null,
+        comprobante,
+        condition,
+        paymentMethod,
+        discountMode: holdDiscountMode,
+        discountValue: holdDiscountValue,
+        items: payloadItems,
+      })
+        .then((res) => {
+          const updated = res?.state?.ventasEspera?.find((h) => h.id === latestHold.id);
+          if (updated) {
+            activeHoldVersionRef.current = updated.version;
+            setActiveHoldVersion(updated.version);
+            setHoldLastSavedAt(updated.actualizadoEn || updated.creadoEn || new Date().toISOString());
+          } else {
+            activeHoldVersionRef.current = latestHold.version + 1;
+            setActiveHoldVersion(latestHold.version + 1);
+            setHoldLastSavedAt(new Date().toISOString());
+          }
+          if (!cancelled) setHoldSyncState("saved");
+        })
+        .catch(() => {
+          if (!cancelled) setHoldSyncState("error");
+        })
+        .finally(() => {
+          autoSavePromiseRef.current = null;
+        });
+      autoSavePromiseRef.current = run;
+    }, 350);
+
+    return () => {
+      cancelled = true;
+      if (autoSaveTimerRef.current) {
+        window.clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+    };
+  }, [
+    activeHoldId,
+    activeHoldLabel,
+    items,
+    customerId,
+    customer?.name,
+    comprobante,
+    condition,
+    paymentMethod,
+    discountMode,
+    discountValue,
+    totals.discount,
+    heldSales,
+    locked,
+    sending,
+    receipt,
+    holdBusy,
+    runtime?.databaseId,
+    runtime?.pending,
+    runtime?.connection,
+    saveHeldSale,
+  ]);
   let disabledReason;
   if (runtime.connection !== "connected")
     disabledReason = "Conecta con el servicio para registrar la venta.";
@@ -449,6 +589,13 @@ export function SaleDraftProvider({ children }) {
   }
   async function holdCurrentSale(customLabel = "") {
     if (locked || inFlight.current || holdBusyRef.current || receipt || !itemsRef.current.length) return false;
+    if (autoSaveTimerRef.current) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    if (autoSavePromiseRef.current) {
+      await autoSavePromiseRef.current.catch(() => {});
+    }
     const clean = typeof customLabel === "string" ? customLabel.trim() : "";
     const label = clean || activeHoldLabel.trim() || customer?.name || "Cliente Contado";
     const payloadItems = itemsRef.current.map((item) => ({
@@ -456,18 +603,36 @@ export function SaleDraftProvider({ children }) {
       priceLevel: item.priceLevel,
       quantity: item.quantity,
     }));
-    const existingLive = activeHoldId ? heldSales.find((h) => h.id === activeHoldId) : null;
+    const existingLive = activeHoldId ? heldSalesRef.current.find((h) => h.id === activeHoldId) : null;
     const holdDiscountMode = discountMode === "target" ? "amount" : discountMode;
     const holdDiscountValue = discountMode === "target"
       ? (totals.discount > 0 ? cleanDiscountForHold(totals.discount.toFixed(2)) : "")
       : cleanDiscountForHold(discountValue);
+    const alreadySynced = Boolean(
+      existingLive &&
+      existingLive.label === label &&
+      (existingLive.customerId ?? null) === (customerId ?? null) &&
+      existingLive.comprobante === comprobante &&
+      existingLive.condition === condition &&
+      existingLive.paymentMethod === paymentMethod &&
+      existingLive.discountMode === holdDiscountMode &&
+      (existingLive.discountValue ?? "") === holdDiscountValue &&
+      sameHoldItems(existingLive.items, payloadItems),
+    );
+    if (alreadySynced) {
+      clearSale();
+      ue.success("Venta en espera", {
+        description: `${label} · ${payloadItems.length} ${payloadItems.length === 1 ? "línea" : "líneas"}`,
+      });
+      return true;
+    }
     holdBusyRef.current = true;
     setHoldBusy(true);
     try {
       await saveHeldSale({
         databaseId: runtime.databaseId,
         id: existingLive ? existingLive.id : crypto.randomUUID(),
-        ...(existingLive ? { version: existingLive.version } : {}),
+        ...(existingLive ? { version: Math.max(existingLive.version, activeHoldVersionRef.current ?? 0) } : {}),
         label,
         customerId: customerId ?? null,
         comprobante,
@@ -493,7 +658,14 @@ export function SaleDraftProvider({ children }) {
   }
   async function resumeHeldSale(holdId) {
     if (locked || inFlight.current || holdBusyRef.current || receipt) return false;
-    const entry = heldSales.find((h) => h.id === holdId);
+    if (autoSaveTimerRef.current) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    if (autoSavePromiseRef.current) {
+      await autoSavePromiseRef.current.catch(() => {});
+    }
+    const entry = heldSalesRef.current.find((h) => h.id === holdId);
     if (!entry) return false;
     let restored = [];
     const skipped = [];
@@ -591,22 +763,33 @@ export function SaleDraftProvider({ children }) {
   }
   async function renameHeldSale(holdId, nextLabel) {
     if (locked || inFlight.current || holdBusyRef.current) return false;
+    if (autoSaveTimerRef.current) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    if (autoSavePromiseRef.current) {
+      await autoSavePromiseRef.current.catch(() => {});
+    }
     const clean = typeof nextLabel === "string" ? nextLabel.trim() : "";
     if (!clean) return false;
-    const entry = heldSales.find((h) => h.id === holdId);
+    const entry = heldSalesRef.current.find((h) => h.id === holdId);
     if (!entry) return false;
     holdBusyRef.current = true;
     setHoldBusy(true);
     try {
+      const liveVersion = entry.id === activeHoldId
+        ? Math.max(entry.version, activeHoldVersionRef.current ?? 0)
+        : entry.version;
       await saveHeldSale({
         databaseId: runtime.databaseId,
         id: entry.id,
-        version: entry.version,
+        version: liveVersion,
         label: clean,
       });
       if (activeHoldId === entry.id) {
         setActiveHoldLabel(clean);
-        setActiveHoldVersion(entry.version + 1);
+        setActiveHoldVersion(liveVersion + 1);
+        activeHoldVersionRef.current = liveVersion + 1;
       }
       return true;
     } catch (error) {
@@ -619,15 +802,25 @@ export function SaleDraftProvider({ children }) {
   }
   async function removeHeldSale(holdId) {
     if (locked || inFlight.current || holdBusyRef.current) return false;
-    const entry = heldSales.find((h) => h.id === holdId);
+    if (autoSaveTimerRef.current) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    if (autoSavePromiseRef.current) {
+      await autoSavePromiseRef.current.catch(() => {});
+    }
+    const entry = heldSalesRef.current.find((h) => h.id === holdId);
     if (!entry) return false;
     holdBusyRef.current = true;
     setHoldBusy(true);
     try {
+      const liveVersion = entry.id === activeHoldId
+        ? Math.max(entry.version, activeHoldVersionRef.current ?? 0)
+        : entry.version;
       await deleteHeldSale({
         databaseId: runtime.databaseId,
         id: entry.id,
-        version: entry.version,
+        version: liveVersion,
       });
       if (activeHoldId === entry.id) {
         setActiveHoldId(null);
@@ -711,6 +904,13 @@ export function SaleDraftProvider({ children }) {
     const needsCatalogPin = !retry && Boolean(settings?.pinEditActive) &&
       items.some((item) => item.updateCatalogPrice === true && item.customPrice != null);
     const executeCheckout = async (authPin) => {
+      if (autoSaveTimerRef.current) {
+        window.clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+      if (autoSavePromiseRef.current) {
+        await autoSavePromiseRef.current.catch(() => {});
+      }
       inFlight.current = true;
       setSending(true);
       const requestDatabase = currentDatabase.current;
@@ -721,7 +921,9 @@ export function SaleDraftProvider({ children }) {
         ? Number(received)
         : undefined;
       if (!retry) pendingCashReceivedRef.current = attemptedCashReceived;
-      const holdRef = activeHoldId && activeHoldVersion ? { id: activeHoldId, version: activeHoldVersion } : null;
+      const liveHoldForCheckout = activeHoldId ? heldSalesRef.current.find((h) => h.id === activeHoldId) : null;
+      const checkoutHoldVersion = Math.max(liveHoldForCheckout?.version ?? 0, activeHoldVersionRef.current ?? 0) || null;
+      const holdRef = activeHoldId && checkoutHoldVersion ? { id: activeHoldId, version: checkoutHoldVersion } : null;
       try {
         const snapshot = retry
           ? await failure.retry()
@@ -832,7 +1034,7 @@ export function SaleDraftProvider({ children }) {
     customerId, setCustomerId, comprobante, setComprobante, condition, setCondition,
     paymentMethod, setPaymentMethod, discountMode, setDiscountMode, discountValue, setDiscountValue, discountError,
     discountPercent, setDiscountPercent, received, setReceived, priceLevel, setPriceLevel,
-    items, setItems, heldSales, activeHoldId, activeHoldLabel, setActiveHoldLabel, holdBusy, holdCurrentSale, resumeHeldSale, renameHeldSale, removeHeldSale, openQuote,
+    items, setItems, heldSales, activeHoldId, activeHoldLabel, setActiveHoldLabel, holdBusy, holdSyncState, holdLastSavedAt, holdCurrentSale, resumeHeldSale, renameHeldSale, removeHeldSale, openQuote,
     showReceipt, showSaleDocument, lastCashChange, clearLastCashChange,
     receipt, failure, sending, customer, lines, totals, cartQuantities,
     staleByKey, hasStaleItems: staleKeys.length > 0, refreshStaleCart,

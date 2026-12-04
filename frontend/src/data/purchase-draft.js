@@ -2,6 +2,7 @@ const PURCHASE_DRAFT_PREFIX = 'felix-compra-borrador:';
 
 export function hasPurchaseDraftContent(draft) {
   if (!draft || typeof draft !== 'object') return false;
+  if (Number.isSafeInteger(draft.activeHoldId) && draft.activeHoldId > 0) return true;
   if (Array.isArray(draft.lines) && draft.lines.length > 0) return true;
   if (typeof draft.supplierId === 'string' && draft.supplierId.trim() !== '') return true;
   if (typeof draft.invoice === 'string' && draft.invoice.trim() !== '') return true;
@@ -93,6 +94,9 @@ export function readPurchaseDraft(databaseId, emptyEntry) {
       paperTotal: typeof raw.paperTotal === 'string' ? raw.paperTotal : '',
       invoiceAdjustment: typeof raw.invoiceAdjustment === 'string' ? raw.invoiceAdjustment : '',
       invoiceAdjustmentNote: typeof raw.invoiceAdjustmentNote === 'string' ? raw.invoiceAdjustmentNote : '',
+      activeHoldId: Number.isSafeInteger(raw.activeHoldId) && raw.activeHoldId > 0 ? raw.activeHoldId : null,
+      activeHoldVersion: Number.isSafeInteger(raw.activeHoldVersion) && raw.activeHoldVersion > 0 ? raw.activeHoldVersion : null,
+      activeHoldLabel: typeof raw.activeHoldLabel === 'string' ? raw.activeHoldLabel : '',
     };
     return hasPurchaseDraftContent(draft) ? draft : null;
   } catch {

@@ -376,9 +376,9 @@ test('E2E navegador: Bitácora en Panel, activar PIN en Configuración, validaci
   await page.getByRole('button', { name: 'Confirmar PIN' }).click();
   await page.getByRole('alert').filter({ hasText: /PIN de autorización incorrecto/i }).waitFor();
 
-  // Ahora PIN correcto con "Recordar por 5 min"
+  // Ahora PIN correcto con "Recordar autorización"
   await pinInput.fill('4820');
-  await page.getByRole('switch', { name: 'Recordar autorización por 5 minutos' }).click();
+  await page.getByRole('switch', { name: /Recordar autorización/i }).click();
   await page.getByRole('button', { name: 'Confirmar PIN' }).click();
   await pinInput.waitFor({ state: 'hidden' });
   await page.getByRole('table').getByText('RD$ 950.00').first().waitFor();
@@ -411,7 +411,7 @@ test('E2E navegador: Bitácora en Panel, activar PIN en Configuración, validaci
   // Editar artículo -> escribir '174820' y pulsar Enter -> guarda directo en 17 sin abrir modal de PIN
   await page.getByRole('table').getByRole('button', { name: 'Editar', exact: true }).first().click();
   const editSheet2 = page.getByRole('dialog');
-  const stockField = editSheet2.getByLabel('Existencia');
+  const stockField = editSheet2.getByLabel(/^Existencia/i);
   await stockField.fill('174820');
   await stockField.press('Enter');
   await editSheet2.waitFor({ state: 'hidden' });
@@ -432,7 +432,7 @@ test('E2E navegador: Bitácora en Panel, activar PIN en Configuración, validaci
   // Error de dedo al final ('304829') -> NO guarda 304,829; abre modal con aviso claro del número para cancelar
   await page.getByRole('table').getByRole('button', { name: 'Editar', exact: true }).first().click();
   const editSheet3 = page.getByRole('dialog');
-  const stockField3 = editSheet3.getByLabel('Existencia');
+  const stockField3 = editSheet3.getByLabel(/^Existencia/i);
   await stockField3.fill('304829');
   await stockField3.press('Enter');
   await page.locator('#owner-edit-pin-input').waitFor();

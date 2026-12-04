@@ -1,11 +1,20 @@
 import { useState } from "react";
-import { Lock, LockOpen, ShieldCheck } from "lucide-react";
+import { Clock, Lock, LockOpen, ShieldCheck } from "lucide-react";
 import { toast as ue } from "sonner";
 import { SectionCard } from "./section-card.jsx";
 import { Field, inputClass } from "./form-field.jsx";
 import { Input } from "../ui/input.jsx";
 import { Button } from "../ui/button.jsx";
-import { clearCachedEditPin } from "../../data/pin-session.js";
+import {
+  MAX_PIN_REMEMBER_MINUTES,
+  MIN_PIN_REMEMBER_MINUTES,
+  PIN_DURATION_PRESETS,
+  clampPinRememberMinutes,
+  clearCachedEditPin,
+  getDefaultPinRememberMinutes,
+  setDefaultPinRememberMinutes,
+} from "../../data/pin-session.js";
+import { cn } from "../../lib/utils.js";
 
 const PIN_RE = /^\d{4,8}$/;
 
@@ -13,6 +22,7 @@ export function EditPinSettings({ settings, runtime, onUpdateSettings }) {
   const [currentPin, setCurrentPin] = useState("");
   const [newPin, setNewPin] = useState("");
   const [confirmPin, setConfirmPin] = useState("");
+  const [rememberMinutes, setRememberMinutes] = useState(() => String(getDefaultPinRememberMinutes()));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
 
@@ -178,6 +188,67 @@ export function EditPinSettings({ settings, runtime, onUpdateSettings }) {
               <span>Desactivar PIN</span>
             </Button>
           )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/40 px-4 py-3">
+          <div className="min-w-0">
+            <p className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
+              <Clock className="h-3.5 w-3.5 text-muted-foreground" />
+              <span>Duración predeterminada al recordar PIN</span>
+            </p>
+            <p className="text-[11px] text-muted-foreground">
+              Tiempo en minutos que el PIN permanece recordado en memoria (también editable en el modal).
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {PIN_DURATION_PRESETS.map((preset) => {
+              const activePreset = clampPinRememberMinutes(rememberMinutes) === preset;
+              return (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => {
+                    const saved = setDefaultPinRememberMinutes(preset);
+                    setRememberMinutes(String(saved));
+                    ue.success(`Duración predeterminada: ${saved} min`);
+                  }}
+                  className={cn(
+                    "h-8 rounded-lg px-2.5 text-xs font-medium tabular-nums transition-colors",
+                    activePreset
+                      ? "bg-foreground text-background"
+                      : "border border-border bg-card text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {`${preset} min`}
+                </button>
+              );
+            })}
+            <div className="flex items-center gap-1.5 pl-1">
+              <Input
+                id="edit-pin-default-minutes"
+                aria-label="Minutos para recordar PIN"
+                type="number"
+                inputMode="numeric"
+                min={MIN_PIN_REMEMBER_MINUTES}
+                max={MAX_PIN_REMEMBER_MINUTES}
+                value={rememberMinutes}
+                onChange={(e) => {
+                  const digits = e.target.value.replace(/\D/g, "").slice(0, 3);
+                  setRememberMinutes(digits);
+                  if (digits && Number(digits) >= MIN_PIN_REMEMBER_MINUTES) {
+                    setDefaultPinRememberMinutes(Number(digits));
+                  }
+                }}
+                onBlur={() => {
+                  const saved = setDefaultPinRememberMinutes(rememberMinutes);
+                  setRememberMinutes(String(saved));
+                }}
+                className="h-8 rounded-lg bg-card px-2 text-right text-xs tabular-nums"
+                style={{ width: "68px" }}
+              />
+              <span className="text-xs text-muted-foreground">min</span>
+            </div>
+          </div>
         </div>
       </form>
     </SectionCard>

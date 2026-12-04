@@ -30,10 +30,11 @@ import { SelectItem } from "../ui/select.jsx";
 import { Input } from "../ui/input.jsx";
 import { cn } from "../../lib/utils.js";
 import { Button } from "../ui/button.jsx";
-import { AlertTriangle, Barcode, BookOpen, Check, ChevronDown, Merge, Pencil, Plus, RotateCcw, Scale, Search, Sparkles, X } from "lucide-react";
+import { AlertTriangle, Barcode, BookOpen, Check, ChevronDown, CirclePause, Merge, Pencil, Plus, RotateCcw, Scale, Search, Sparkles, X } from "lucide-react";
 import { CircleCheck } from "lucide-react";
 import { toast as ue } from "sonner";
 import { formatMoney, formatNumber, formatUnitMoney } from "../../lib/format.js";
+import { formatTime } from "../../lib/accounts.js";
 import { CATEGORIES } from "../../data/catalog-options.js";
 import { EmptyState } from "./section-card.jsx";
 import { PackageOpen } from "lucide-react";
@@ -46,6 +47,7 @@ import { businessTodayIso } from "../../lib/dates.js";
 import { countMatchingProducts, searchTopProducts } from "../../data/product-search.js";
 import { CatalogBrowserDialog } from "./catalog-browser-dialog.jsx";
 import { RestockRecommendationsDialog } from "./restock-recommendations-dialog.jsx";
+import { HeldPurchasesDialog } from "./held-purchases-dialog.jsx";
 import { hasOpenModal, isEditableElement, isPlainAlt, isPrimaryMod, isTouchMobile } from "../../data/keyboard-shortcuts.js";
 import { clearPurchaseDraft, hasPurchaseDraftContent, readPurchaseDraft, writePurchaseDraft } from "../../data/purchase-draft.js";
 const PURCHASE_PRICE_COLUMNS = [
@@ -122,12 +124,65 @@ function normalizeFilterText(value) {
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase();
 }
+function normalizeHeldMoneyDraft(raw, allowSigned = false) {
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed) return "";
+  let candidate = trimmed;
+  if (!allowSigned) {
+    const parsed = evaluatePurchaseDivision(trimmed);
+    if (parsed.isExpression) {
+      if (parsed.error) return "";
+      candidate = parsed.exactValue;
+    }
+  }
+  const clean = purchaseDecimal(candidate);
+  const re = allowSigned ? /^-?\d{1,12}(?:\.\d{1,4})?$/ : /^\d{1,12}(?:\.\d{1,4})?$/;
+  return re.test(clean) ? clean : "";
+}
+function normalizeHeldQtyDraft(raw) {
+  try {
+    const clean = resolvePurchaseQuantityInput(raw);
+    quantityUnits(clean, "la cantidad", 0.01);
+    const num = Number(Number(clean).toFixed(2));
+    return Number.isFinite(num) && num > 0 ? num : null;
+  } catch {
+    return null;
+  }
+}
+function sameHeldPurchaseItems(a = [], b = []) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const x = a[i];
+    const y = b[i];
+    if (
+      (x.productId ?? null) !== (y.productId ?? null) ||
+      (x.code ?? "") !== (y.code ?? "") ||
+      (x.reference ?? "") !== (y.reference ?? "") ||
+      (x.name ?? "") !== (y.name ?? "") ||
+      (x.category ?? "") !== (y.category ?? "") ||
+      Math.round(Number(x.quantity) * 100) !== Math.round(Number(y.quantity) * 100) ||
+      (x.listPrice ?? "") !== (y.listPrice ?? "") ||
+      Boolean(x.listPriceAuto) !== Boolean(y.listPriceAuto) ||
+      (x.cost ?? "") !== (y.cost ?? "") ||
+      Boolean(x.costManual) !== Boolean(y.costManual) ||
+      (x.price1 ?? "") !== (y.price1 ?? "") ||
+      (x.price2 ?? "") !== (y.price2 ?? "") ||
+      (x.price3 ?? "") !== (y.price3 ?? "")
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 function PurchaseEntryForm({
   suppliers,
   formulas,
   products,
   rounding,
   runtime,
+  heldPurchases = [],
+  saveHeldPurchase = null,
+  deleteHeldPurchase = null,
   initialSupplierId = "",
   initialSearch = "",
   restockInsights = null,
@@ -170,6 +225,20 @@ function PurchaseEntryForm({
   const [paperTotal, setPaperTotal] = useState(() => savedDraft?.paperTotal ?? "");
   const [invoiceAdjustment, setInvoiceAdjustment] = useState(() => savedDraft?.invoiceAdjustment ?? "");
   const [invoiceAdjustmentNote, setInvoiceAdjustmentNote] = useState(() => savedDraft?.invoiceAdjustmentNote ?? "");
+  const [activeHoldId, setActiveHoldId] = useState(() => savedDraft?.activeHoldId ?? null);
+  const [activeHoldVersion, setActiveHoldVersion] = useState(() => savedDraft?.activeHoldVersion ?? null);
+  const [activeHoldLabel, setActiveHoldLabel] = useState(() => savedDraft?.activeHoldLabel ?? "");
+  const [heldDialogOpen, setHeldDialogOpen] = useState(false);
+  const [holdBusy, setHoldBusy] = useState(false);
+  const [holdSyncState, setHoldSyncState] = useState("idle");
+  const [holdLastSavedAt, setHoldLastSavedAt] = useState(null);
+  const activeHoldVersionRef = useRef(activeHoldVersion);
+  activeHoldVersionRef.current = activeHoldVersion;
+  const holdBusyRef = useRef(false);
+  const heldPurchasesRef = useRef(heldPurchases);
+  heldPurchasesRef.current = heldPurchases;
+  const autoSaveTimerRef = useRef(null);
+  const autoSavePromiseRef = useRef(null);
   const [localRestockOpen, setLocalRestockOpen] = useState(false);
   const isRestockDialogOpen = onRestockOpenChange ? restockOpen : localRestockOpen;
   const setRestockDialogOpen = onRestockOpenChange || setLocalRestockOpen;
@@ -277,7 +346,10 @@ function PurchaseEntryForm({
     paperTotal,
     invoiceAdjustment,
     invoiceAdjustmentNote,
-  }), [supplierId, invoice, invoiceDate, condition, dueDate, dueDateManual, entry, lines, paperTotal, invoiceAdjustment, invoiceAdjustmentNote]);
+    activeHoldId,
+    activeHoldVersion,
+    activeHoldLabel,
+  }), [supplierId, invoice, invoiceDate, condition, dueDate, dueDateManual, entry, lines, paperTotal, invoiceAdjustment, invoiceAdjustmentNote, activeHoldId, activeHoldVersion, activeHoldLabel]);
   const hasDraft = useMemo(() => hasPurchaseDraftContent(currentDraft), [currentDraft]);
   useEffect(() => {
     if (!runtime?.databaseId || databaseChanged) return;
@@ -979,13 +1051,421 @@ function PurchaseEntryForm({
           : l,
       ),
     );
+  const buildHeldPayload = (labelOverride = undefined) => {
+    if (!linesRef.current.length) return null;
+    const mappedItems = [];
+    for (const line of linesRef.current) {
+      const qty = normalizeHeldQtyDraft(line.quantity);
+      if (qty === null) return null;
+      const liveProd = (line.productId != null ? productsById.get(line.productId) : null) ??
+        (line.code ? productsByCode.get(line.code) : null);
+      mappedItems.push({
+        productId: liveProd?.id ?? null,
+        code: String(line.code ?? "").trim().slice(0, 200),
+        reference: String(line.reference ?? "").trim().slice(0, 200),
+        name: String(line.name ?? "").trim().slice(0, 2000),
+        category: String(line.category ?? "").trim().slice(0, 200),
+        quantity: qty,
+        listPrice: normalizeHeldMoneyDraft(line.listPrice),
+        listPriceAuto: Boolean(line.listPriceAuto),
+        cost: normalizeHeldMoneyDraft(line.cost),
+        costManual: Boolean(line.costManual),
+        price1: normalizeHeldMoneyDraft(line.overrides?.p1 ?? ""),
+        price2: normalizeHeldMoneyDraft(line.overrides?.p2 ?? ""),
+        price3: normalizeHeldMoneyDraft(line.overrides?.p3 ?? ""),
+      });
+    }
+    const cleanSupId = supplier ? supplier.id : null;
+    const cleanInvoice = invoice.trim().slice(0, 200);
+    const cleanDate = /^\d{4}-\d{2}-\d{2}$/.test(invoiceDate || "") ? invoiceDate : null;
+    const cleanDue = condition === "credito" && /^\d{4}-\d{2}-\d{2}$/.test(dueDate || "") ? dueDate : null;
+    const fallbackLabel = [supplier?.name, cleanInvoice].filter(Boolean).join(" · ") || "Compra en espera";
+    const resolvedLabel = (typeof labelOverride === "string" ? labelOverride.trim() : activeHoldLabel.trim()) || fallbackLabel;
+    return {
+      label: resolvedLabel.slice(0, 200),
+      supplierId: cleanSupId,
+      invoice: cleanInvoice,
+      invoiceDate: cleanDate,
+      condition: condition === "contado" ? "contado" : "credito",
+      dueDate: cleanDue,
+      paperTotal: normalizeHeldMoneyDraft(paperTotal),
+      invoiceAdjustment: normalizeHeldMoneyDraft(invoiceAdjustment, true),
+      invoiceAdjustmentNote: invoiceAdjustmentNote.trim().slice(0, 200),
+      items: mappedItems,
+    };
+  };
+  const flushHeldAutoSave = async () => {
+    if (autoSaveTimerRef.current) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    if (autoSavePromiseRef.current) {
+      await autoSavePromiseRef.current.catch(() => {});
+    }
+  };
+  const clearFormAfterHoldOrSubmit = (keepSupplier = false) => {
+    const today = businessTodayIso();
+    setLines([]);
+    setEntry(EMPTY_ENTRY);
+    setListFilter("");
+    setOnlyDuplicates(false);
+    setActiveRowKey(null);
+    setPaperTotal("");
+    setInvoiceAdjustment("");
+    setInvoiceAdjustmentNote("");
+    if (!keepSupplier) setSupplierId("");
+    setInvoice("");
+    setInvoiceDate(today);
+    setCondition("credito");
+    setDueDate(defaultDueDate((keepSupplier ? supplier?.creditDays : null) ?? 30, today));
+    setDueDateManual(false);
+    setActiveHoldId(null);
+    setActiveHoldVersion(null);
+    setActiveHoldLabel("");
+    setHoldSyncState("idle");
+    setHoldLastSavedAt(null);
+    setTried(false);
+    setRetryInput(null);
+    setError(null);
+    clearPurchaseDraft(runtime?.databaseId);
+  };
+
+  // Guardado automático inmediato en compras en espera: al agregar o editar artículos
+  // en una compra retomada, se graba al instante antes de presionar F11.
+  useEffect(() => {
+    if (autoSaveTimerRef.current) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    if (!saveHeldPurchase || !activeHoldId || !lines.length) {
+      setHoldSyncState("idle");
+      setHoldLastSavedAt(null);
+      return undefined;
+    }
+    if (
+      locked ||
+      sending ||
+      inFlight.current ||
+      holdBusyRef.current ||
+      !runtime?.databaseId ||
+      runtime?.pending ||
+      runtime?.connection === "unavailable"
+    ) {
+      return undefined;
+    }
+    const liveHold = heldPurchases.find((h) => h.id === activeHoldId);
+    if (!liveHold) {
+      setHoldSyncState("idle");
+      return undefined;
+    }
+    if (liveHold.version !== activeHoldVersionRef.current) {
+      activeHoldVersionRef.current = liveHold.version;
+      setActiveHoldVersion(liveHold.version);
+    }
+    const payload = buildHeldPayload(activeHoldLabel || liveHold.label);
+    if (!payload) return undefined;
+    const differs =
+      liveHold.label !== payload.label ||
+      (liveHold.supplierId ?? null) !== (payload.supplierId ?? null) ||
+      (liveHold.invoice ?? "") !== payload.invoice ||
+      (liveHold.invoiceDate ?? null) !== payload.invoiceDate ||
+      (liveHold.condition || "credito") !== payload.condition ||
+      (liveHold.dueDate ?? null) !== payload.dueDate ||
+      (liveHold.paperTotal ?? "") !== payload.paperTotal ||
+      (liveHold.invoiceAdjustment ?? "") !== payload.invoiceAdjustment ||
+      (liveHold.invoiceAdjustmentNote ?? "") !== payload.invoiceAdjustmentNote ||
+      !sameHeldPurchaseItems(liveHold.items, payload.items);
+
+    if (!differs) {
+      setHoldSyncState("saved");
+      setHoldLastSavedAt(liveHold.updatedAt || liveHold.createdAt || null);
+      return undefined;
+    }
+    if (autoSavePromiseRef.current) return undefined;
+
+    let cancelled = false;
+    setHoldSyncState("saving");
+    autoSaveTimerRef.current = window.setTimeout(() => {
+      autoSaveTimerRef.current = null;
+      if (cancelled || locked || sending || inFlight.current || holdBusyRef.current) return;
+      const latestHold = heldPurchasesRef.current.find((h) => h.id === activeHoldId);
+      if (!latestHold) return;
+      const run = saveHeldPurchase({
+        databaseId: runtime.databaseId,
+        id: latestHold.id,
+        version: latestHold.version,
+        ...payload,
+      })
+        .then((res) => {
+          const updated = res?.state?.comprasEspera?.find((h) => h.id === latestHold.id);
+          if (updated) {
+            activeHoldVersionRef.current = updated.version;
+            setActiveHoldVersion(updated.version);
+            setHoldLastSavedAt(updated.actualizadoEn || updated.creadoEn || new Date().toISOString());
+          } else {
+            activeHoldVersionRef.current = latestHold.version + 1;
+            setActiveHoldVersion(latestHold.version + 1);
+            setHoldLastSavedAt(new Date().toISOString());
+          }
+          if (!cancelled) setHoldSyncState("saved");
+        })
+        .catch(() => {
+          if (!cancelled) setHoldSyncState("error");
+        })
+        .finally(() => {
+          autoSavePromiseRef.current = null;
+        });
+      autoSavePromiseRef.current = run;
+    }, 350);
+
+    return () => {
+      cancelled = true;
+      if (autoSaveTimerRef.current) {
+        window.clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+    };
+  }, [
+    saveHeldPurchase,
+    activeHoldId,
+    activeHoldLabel,
+    lines,
+    supplier?.id,
+    supplier?.name,
+    invoice,
+    invoiceDate,
+    condition,
+    dueDate,
+    paperTotal,
+    invoiceAdjustment,
+    invoiceAdjustmentNote,
+    heldPurchases,
+    locked,
+    sending,
+    holdBusy,
+    runtime?.databaseId,
+    runtime?.pending,
+    runtime?.connection,
+  ]);
+
+  const holdCurrentPurchase = async (customLabel) => {
+    if (!saveHeldPurchase || locked || inFlight.current || holdBusyRef.current || !runtime?.databaseId) return false;
+    await flushHeldAutoSave();
+    const payload = buildHeldPayload(typeof customLabel === "string" && customLabel.trim() ? customLabel.trim() : undefined);
+    if (!payload) {
+      ue.error("Revisa las cantidades de los artículos antes de poner la compra en espera.");
+      return false;
+    }
+    const existingHold = activeHoldId != null ? heldPurchasesRef.current.find((h) => h.id === activeHoldId) : null;
+    const latestVersion = existingHold ? Math.max(existingHold.version, activeHoldVersionRef.current ?? 0) : null;
+    const alreadySynced = Boolean(
+      existingHold &&
+      existingHold.label === payload.label &&
+      (existingHold.supplierId ?? null) === (payload.supplierId ?? null) &&
+      (existingHold.invoice ?? "") === payload.invoice &&
+      (existingHold.invoiceDate ?? null) === payload.invoiceDate &&
+      (existingHold.condition || "credito") === payload.condition &&
+      (existingHold.dueDate ?? null) === payload.dueDate &&
+      (existingHold.paperTotal ?? "") === payload.paperTotal &&
+      (existingHold.invoiceAdjustment ?? "") === payload.invoiceAdjustment &&
+      (existingHold.invoiceAdjustmentNote ?? "") === payload.invoiceAdjustmentNote &&
+      sameHeldPurchaseItems(existingHold.items, payload.items),
+    );
+    if (alreadySynced) {
+      clearFormAfterHoldOrSubmit(false);
+      ue.success("Compra puesta en espera", {
+        description: `${payload.label} · ${payload.items.length} ${payload.items.length === 1 ? "línea" : "líneas"}`,
+      });
+      return true;
+    }
+    holdBusyRef.current = true;
+    setHoldBusy(true);
+    try {
+      await saveHeldPurchase({
+        databaseId: runtime.databaseId,
+        id: existingHold ? existingHold.id : crypto.randomUUID(),
+        ...(existingHold ? { version: latestVersion } : {}),
+        ...payload,
+      });
+      clearFormAfterHoldOrSubmit(false);
+      ue.success("Compra puesta en espera", {
+        description: `${payload.label} · ${payload.items.length} ${payload.items.length === 1 ? "línea" : "líneas"}`,
+      });
+      return true;
+    } catch (cause) {
+      ue.error(cause?.message || "No se pudo poner la compra en espera.");
+      return false;
+    } finally {
+      holdBusyRef.current = false;
+      setHoldBusy(false);
+    }
+  };
+
+  const resumeHeldPurchase = async (holdId) => {
+    if (!saveHeldPurchase || locked || inFlight.current || holdBusyRef.current || !runtime?.databaseId) return false;
+    await flushHeldAutoSave();
+    const entryHold = heldPurchasesRef.current.find((h) => h.id === holdId);
+    if (!entryHold) return false;
+    let stashedPrevious = false;
+    if (linesRef.current.length > 0 && activeHoldId !== entryHold.id) {
+      const currentPayload = buildHeldPayload();
+      if (currentPayload) {
+        const currentHold = activeHoldId != null ? heldPurchasesRef.current.find((h) => h.id === activeHoldId) : null;
+        holdBusyRef.current = true;
+        setHoldBusy(true);
+        try {
+          await saveHeldPurchase({
+            databaseId: runtime.databaseId,
+            id: currentHold ? currentHold.id : crypto.randomUUID(),
+            ...(currentHold ? { version: currentHold.version } : {}),
+            ...currentPayload,
+          });
+          stashedPrevious = true;
+        } catch (cause) {
+          ue.error(cause?.message || "No se pudo guardar la compra actual en espera.");
+          return false;
+        } finally {
+          holdBusyRef.current = false;
+          setHoldBusy(false);
+        }
+      }
+    }
+    const nextSupplier = entryHold.supplierId != null
+      ? suppliers.find((s) => s.id === entryHold.supplierId)
+      : undefined;
+    const restoredLines = (entryHold.items || []).map((item) => {
+      const liveProd = (item.productId != null ? productsById.get(item.productId) : null) ??
+        (item.code ? productsByCode.get(item.code) : null);
+      const qtyText = String(item.quantity).replace(/\.00$/, "").replace(/(\.\d)0$/, "$1");
+      const overrides = {};
+      if (item.price1) overrides.p1 = item.price1;
+      if (item.price2) overrides.p2 = item.price2;
+      if (item.price3) overrides.p3 = item.price3;
+      return {
+        key: crypto.randomUUID(),
+        ...catalogFields(liveProd),
+        code: item.code || liveProd?.code || "",
+        reference: item.reference ?? liveProd?.reference ?? "",
+        name: item.name || liveProd?.name || "",
+        category: item.category || liveProd?.category || "Motor",
+        quantity: qtyText,
+        listPrice: item.listPrice ?? "",
+        listPriceAuto: Boolean(item.listPriceAuto),
+        cost: item.cost ?? "",
+        costManual: Boolean(item.costManual),
+        overrides,
+      };
+    });
+    const nextInvoiceDate = entryHold.invoiceDate || businessTodayIso();
+    const nextCondition = entryHold.condition === "contado" ? "contado" : "credito";
+    setSupplierId(nextSupplier ? String(nextSupplier.id) : "");
+    setInvoice(entryHold.invoice || "");
+    setInvoiceDate(nextInvoiceDate);
+    setCondition(nextCondition);
+    setDueDate(entryHold.dueDate || defaultDueDate(nextSupplier?.creditDays ?? 30, nextInvoiceDate));
+    setDueDateManual(Boolean(entryHold.dueDate));
+    setPaperTotal(entryHold.paperTotal || "");
+    setInvoiceAdjustment(entryHold.invoiceAdjustment || "");
+    setInvoiceAdjustmentNote(entryHold.invoiceAdjustmentNote || "");
+    setEntry(EMPTY_ENTRY);
+    linesRef.current = restoredLines;
+    setLines(restoredLines);
+    setListFilter("");
+    setOnlyDuplicates(false);
+    setActiveRowKey(null);
+    setActiveHoldId(entryHold.id);
+    setActiveHoldVersion(entryHold.version);
+    activeHoldVersionRef.current = entryHold.version;
+    setActiveHoldLabel(entryHold.label || "");
+    setHoldSyncState("saved");
+    setHoldLastSavedAt(entryHold.updatedAt || entryHold.createdAt || null);
+    setError(null);
+    setTried(false);
+    const resumedName = entryHold.label || [entryHold.supplierName, entryHold.invoice].filter(Boolean).join(" · ") || "Compra";
+    if (stashedPrevious) ue.success(`Retomada: ${resumedName}`, { description: "Tu compra anterior se guardó en espera." });
+    else ue.success(`Retomada: ${resumedName}`);
+    return true;
+  };
+
+  const renameHeldPurchase = async (holdId, nextLabel) => {
+    if (!saveHeldPurchase || locked || inFlight.current || holdBusyRef.current || !runtime?.databaseId) return false;
+    await flushHeldAutoSave();
+    const clean = typeof nextLabel === "string" ? nextLabel.trim() : "";
+    if (!clean) return false;
+    const entryHold = heldPurchasesRef.current.find((h) => h.id === holdId);
+    if (!entryHold) return false;
+    holdBusyRef.current = true;
+    setHoldBusy(true);
+    try {
+      const liveVersion = entryHold.id === activeHoldId
+        ? Math.max(entryHold.version, activeHoldVersionRef.current ?? 0)
+        : entryHold.version;
+      await saveHeldPurchase({
+        databaseId: runtime.databaseId,
+        id: entryHold.id,
+        version: liveVersion,
+        label: clean,
+      });
+      if (activeHoldId === entryHold.id) {
+        setActiveHoldLabel(clean);
+        setActiveHoldVersion(liveVersion + 1);
+        activeHoldVersionRef.current = liveVersion + 1;
+      }
+      return true;
+    } catch (cause) {
+      ue.error(cause?.message || "No se pudo renombrar la compra en espera.");
+      return false;
+    } finally {
+      holdBusyRef.current = false;
+      setHoldBusy(false);
+    }
+  };
+
+  const removeHeldPurchase = async (holdId) => {
+    if (!deleteHeldPurchase || locked || inFlight.current || holdBusyRef.current || !runtime?.databaseId) return false;
+    await flushHeldAutoSave();
+    const entryHold = heldPurchasesRef.current.find((h) => h.id === holdId);
+    if (!entryHold) return false;
+    holdBusyRef.current = true;
+    setHoldBusy(true);
+    try {
+      const liveVersion = entryHold.id === activeHoldId
+        ? Math.max(entryHold.version, activeHoldVersionRef.current ?? 0)
+        : entryHold.version;
+      await deleteHeldPurchase({
+        databaseId: runtime.databaseId,
+        id: entryHold.id,
+        version: liveVersion,
+      });
+      if (activeHoldId === entryHold.id) {
+        setActiveHoldId(null);
+        setActiveHoldVersion(null);
+        activeHoldVersionRef.current = null;
+        setActiveHoldLabel("");
+        setHoldSyncState("idle");
+        setHoldLastSavedAt(null);
+      }
+      return true;
+    } catch (cause) {
+      ue.error(cause?.message || "No se pudo eliminar la compra en espera.");
+      return false;
+    } finally {
+      holdBusyRef.current = false;
+      setHoldBusy(false);
+    }
+  };
+
   const submit = async () => {
     if (inFlight.current || databaseChanged) return;
     setTried(true);
     if (!retryInput && (!supplier || (runtime && !invoice.trim()) || !lines.length || hasInvalidLine)) return;
+    await flushHeldAutoSave();
+    const liveHold = activeHoldId != null ? heldPurchasesRef.current.find((h) => h.id === activeHoldId) : null;
+    const liveHoldVersion = liveHold ? Math.max(liveHold.version, activeHoldVersionRef.current ?? 0) : null;
     const input = retryInput ?? {
       databaseId, supplierId: supplier.id, supplierInvoice: invoice.trim(), date: invoiceDate, formulaId: formula?.id, condition,
       dueDate: condition === "credito" ? dueDate || null : null,
+      ...(liveHold ? { heldPurchaseId: liveHold.id, heldPurchaseVersion: liveHoldVersion } : {}),
       ...(adjustmentCents !== 0n ? {
         adjustment: decimalUnits(adjustmentCents, 2),
         adjustmentNote: invoiceAdjustmentNote.trim(),
@@ -1008,22 +1488,7 @@ function PurchaseEntryForm({
     setSending(true);
     try {
       await onSubmit(input);
-      const today = businessTodayIso();
-      setLines([]);
-      setListFilter("");
-      setOnlyDuplicates(false);
-      setActiveRowKey(null);
-      setPaperTotal("");
-      setInvoiceAdjustment("");
-      setInvoiceAdjustmentNote("");
-      setInvoice("");
-      setInvoiceDate(today);
-      setCondition("credito");
-      setDueDate(defaultDueDate(supplier?.creditDays ?? 30, today));
-      setDueDateManual(false);
-      setTried(false);
-      setRetryInput(null);
-      clearPurchaseDraft(runtime?.databaseId);
+      clearFormAfterHoldOrSubmit(true);
     } catch (cause) {
       setError(cause.message || "No se pudo confirmar la compra.");
       if (cause.uncertain) setRetryInput(input);
@@ -1034,18 +1499,19 @@ function PurchaseEntryForm({
     }
   };
   const submitDisabled = sending || databaseChanged || (!retryInput && (hasInvalidLine || !!runtime?.pending || runtime?.connection === "unavailable"));
-  submitRef.current = { submit, submitDisabled, locked, linesCount: lines.length };
+  submitRef.current = { submit, submitDisabled, locked, linesCount: lines.length, canHold: Boolean(saveHeldPurchase) };
   typeSearchRef.current = {
     locked,
     supplierOpen,
     catalogOpen,
     restockOpen: isRestockDialogOpen,
+    heldDialogOpen,
     onCodeChange,
   };
   useEffect(() => {
     const onTypeToSearch = (event) => {
       const st = typeSearchRef.current;
-      if (!st || st.locked || st.supplierOpen || st.catalogOpen || st.restockOpen) return;
+      if (!st || st.locked || st.supplierOpen || st.catalogOpen || st.restockOpen || st.heldDialogOpen) return;
       if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey || event.metaKey) return;
       if (hasOpenModal()) return;
       if (isEditableElement(event.target) || isEditableElement(document.activeElement)) return;
@@ -1085,6 +1551,12 @@ function PurchaseEntryForm({
         window.requestAnimationFrame(() => supplierSearchRef.current?.focus());
         return;
       }
+      const isF11 = event.key === "F11" && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey;
+      if (isF11 && st.canHold && !st.locked) {
+        event.preventDefault();
+        if (!event.repeat) setHeldDialogOpen(true);
+        return;
+      }
       const isF9 = event.key === "F9" && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey;
       const isCtrlEnter = isPrimaryMod(event) && event.key === "Enter";
       if ((isF9 || isCtrlEnter) && !st.submitDisabled && st.linesCount > 0) {
@@ -1116,6 +1588,12 @@ function PurchaseEntryForm({
     setPaperTotal("");
     setInvoiceAdjustment("");
     setInvoiceAdjustmentNote("");
+    setActiveHoldId(null);
+    setActiveHoldVersion(null);
+    activeHoldVersionRef.current = null;
+    setActiveHoldLabel("");
+    setHoldSyncState("idle");
+    setHoldLastSavedAt(null);
     setError(null);
     setRetryInput(null);
     setTried(false);
@@ -1123,6 +1601,47 @@ function PurchaseEntryForm({
   return (
     <div className="purchase-workspace-grid">
       <fieldset disabled={locked} className="min-w-0 space-y-5 rounded-2xl border border-border bg-card p-5">
+        {saveHeldPurchase && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              {activeHoldId && lines.length > 0 && (
+                <span
+                  data-hold-purchase-autosave-status={holdSyncState}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-accent px-2.5 text-xs font-medium text-accent-foreground"
+                >
+                  <span className="truncate">{activeHoldLabel || "Compra en espera"}</span>
+                  {holdSyncState === "saving" && (
+                    <span className="text-[11px] opacity-75">{"· Guardando…"}</span>
+                  )}
+                  {holdSyncState === "saved" && (
+                    <span className="text-[11px] opacity-80 tabular-nums">
+                      {holdLastSavedAt ? `· Guardado ${formatTime(holdLastSavedAt)}` : "· Guardado"}
+                    </span>
+                  )}
+                </span>
+              )}
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={locked || holdBusy}
+              onClick={() => setHeldDialogOpen(true)}
+              className="h-9 shrink-0 rounded-xl bg-card px-3 text-xs font-medium"
+              title="Compras en espera (F11)"
+            >
+              <CirclePause className="h-4 w-4 text-primary" />
+              <span>{"En espera"}</span>
+              {heldPurchases.length > 0 && (
+                <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-muted px-1.5 text-[11px] font-semibold tabular-nums">
+                  {heldPurchases.length}
+                </span>
+              )}
+              <kbd className="hidden rounded border border-border bg-muted px-1 py-0.5 font-mono text-[10px] text-muted-foreground lg:inline">
+                {"F11"}
+              </kbd>
+            </Button>
+          </div>
+        )}
         <div className="purchase-header-grid">
           <Field
             label="Suplidor"
@@ -2557,6 +3076,30 @@ function PurchaseEntryForm({
           }
           return res;
         } : null}
+        />
+      )}
+      {saveHeldPurchase && (
+        <HeldPurchasesDialog
+          open={heldDialogOpen}
+          onOpenChange={(next) => {
+            setHeldDialogOpen(next);
+            if (!next && !isTouchMobile()) {
+              window.requestAnimationFrame(() => codeRef.current?.focus());
+            }
+          }}
+          hasCurrentItems={lines.length > 0}
+          currentItemCount={lines.length}
+          currentTotal={total}
+          supplierName={supplier?.name || ""}
+          invoice={invoice.trim()}
+          activeHoldId={activeHoldId}
+          activeHoldLabel={activeHoldLabel}
+          busy={holdBusy || sending}
+          heldPurchases={heldPurchases}
+          onHoldCurrent={holdCurrentPurchase}
+          onResume={resumeHeldPurchase}
+          onRename={renameHeldPurchase}
+          onRemove={removeHeldPurchase}
         />
       )}
     </div>

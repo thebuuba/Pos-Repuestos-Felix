@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { SlidersHorizontal } from "lucide-react";
+import { Eye, EyeOff, SlidersHorizontal } from "lucide-react";
 import { toast as ue } from "sonner";
 import {
   Dialog,
@@ -35,6 +35,7 @@ export function QuickStockAdjustDialog({
   const [reason, setReason] = useState("Faltante / sin existencia");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState(null);
+  const [showQtyValue, setShowQtyValue] = useState(false);
 
   useEffect(() => {
     if (!open || !product) return;
@@ -42,6 +43,7 @@ export function QuickStockAdjustDialog({
     setValue(product.stock > 0 ? "1" : "0");
     setReason("Faltante / sin existencia");
     setError(null);
+    setShowQtyValue(false);
   }, [open, product?.id, product?.version]);
 
   const currentStock = Number(product?.stock) || 0;
@@ -152,31 +154,46 @@ export function QuickStockAdjustDialog({
             <Field
               label={mode === "remove" ? "Unidades a sacar" : "Existencia física actual"}
               htmlFor="quick-stock-qty"
-              hint={mode === "set" && pinEditActive ? "Atajo: cantidad real + PIN y Enter" : undefined}
+              hint={mode === "set" && pinEditActive ? "Oculta para escribir cantidad real + PIN y Enter" : undefined}
               className="flex-1"
             >
-              <Input
-                id="quick-stock-qty"
-                type="text"
-                inputMode="decimal"
-                autoComplete="off"
-                autoFocus
-                disabled={sending}
-                value={value}
-                onChange={(e) => {
-                  const raw = e.target.value.replace(/[^0-9.]/g, "");
-                  const firstDot = raw.indexOf(".");
-                  const singleDot = firstDot === -1 ? raw : raw.slice(0, firstDot + 1) + raw.slice(firstDot + 1).replace(/\./g, "");
-                  setValue(singleDot);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !submitDisabled) {
-                    e.preventDefault();
-                    handleConfirm();
-                  }
-                }}
-                className={cn(inputClass, "tabular-nums")}
-              />
+              <div className="relative">
+                <Input
+                  id="quick-stock-qty"
+                  type={mode === "set" && pinEditActive && !showQtyValue ? "password" : "text"}
+                  inputMode="decimal"
+                  autoComplete="off"
+                  autoFocus
+                  disabled={sending}
+                  value={value}
+                  onChange={(e) => {
+                    const raw = e.target.value.replace(/[^0-9.]/g, "");
+                    const firstDot = raw.indexOf(".");
+                    const singleDot = firstDot === -1 ? raw : raw.slice(0, firstDot + 1) + raw.slice(firstDot + 1).replace(/\./g, "");
+                    setValue(singleDot);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !submitDisabled) {
+                      e.preventDefault();
+                      handleConfirm();
+                    }
+                  }}
+                  className={cn(inputClass, "tabular-nums", mode === "set" && pinEditActive && "pr-9")}
+                />
+                {mode === "set" && pinEditActive && (
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    disabled={sending}
+                    aria-label={showQtyValue ? "Ocultar cantidad y clave" : "Mostrar cantidad"}
+                    title={showQtyValue ? "Ocultar" : "Mostrar"}
+                    onClick={() => setShowQtyValue((v) => !v)}
+                    className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                  >
+                    {showQtyValue ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                  </button>
+                )}
+              </div>
             </Field>
             {currentStock > 0 && (
               <Button
