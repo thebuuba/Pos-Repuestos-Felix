@@ -2828,9 +2828,16 @@ label {
   }
 }
 
-/* Ventas en espera: cuadro más arriba y filas compactas para ver más clientes a la vez */
+/* Ventas y compras en espera: cuadro más arriba, sin desbordamiento horizontal y filas compactas */
+[role="dialog"].held-sales-dialog {
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 580px;
+  overflow-x: hidden;
+}
 .held-sales-list {
+  min-width: 0;
   max-height: min(56dvh, 420px);
+  overflow-x: hidden;
 }
 @media (min-width: 640px) {
   .held-sales-dialog {

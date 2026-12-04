@@ -432,12 +432,18 @@ test('E2E navegador: las 7 mejoras solicitadas por el dueño en vivo', { timeout
   await heldSaleDlg.getByRole('button', { name: 'Poner en espera' }).click();
   await heldSaleDlg.waitFor({ state: 'hidden' });
 
-  // Verificar hora del último artículo al reabrir F11
+  // Verificar hora del último artículo y que ninguna fila desborda el modal al reabrir F11
   await page.getByRole('button', { name: /En espera/i }).click();
   const heldSaleDlg2 = page.getByRole('dialog');
   const timeChip = heldSaleDlg2.locator('[data-hold-last-time="true"]').first();
   await timeChip.waitFor();
   assert.match(await timeChip.textContent(), /Últ\. art\./);
+  const saleDlgBox = await heldSaleDlg2.boundingBox();
+  const saleRowBox = await heldSaleDlg2.locator('.held-sale-row').first().boundingBox();
+  const saleDlgOverflow = await heldSaleDlg2.evaluate(el => el.scrollWidth > el.clientWidth + 1);
+  assert.equal(saleDlgOverflow, false, 'El modal de Ventas en espera no debe tener desbordamiento horizontal');
+  assert.ok(saleRowBox.x + saleRowBox.width <= saleDlgBox.x + saleDlgBox.width - 4,
+    'Las filas de Ventas en espera deben quedar contenidas dentro del borde derecho del modal');
   await heldSaleDlg2.getByRole('button', { name: 'Retomar' }).first().click();
   await heldSaleDlg2.waitFor({ state: 'hidden' });
 
@@ -475,12 +481,18 @@ test('E2E navegador: las 7 mejoras solicitadas por el dueño en vivo', { timeout
   await heldBuyDlg.waitFor({ state: 'hidden' });
   await main.getByText('Sin artículos en esta compra').waitFor();
 
-  // Reabrir Compras en espera -> verificar hora Últ. art. y Retomar
+  // Reabrir Compras en espera -> verificar hora Últ. art., sin desbordamiento horizontal y Retomar
   await main.getByRole('button', { name: /En espera/i }).click();
   const heldBuyDlg2 = page.getByRole('dialog');
   const buyTimeChip = heldBuyDlg2.locator('[data-hold-purchase-last-time="true"]').first();
   await buyTimeChip.waitFor();
   assert.match(await buyTimeChip.textContent(), /Últ\. art\./);
+  const buyDlgBox = await heldBuyDlg2.boundingBox();
+  const buyRowBox = await heldBuyDlg2.locator('.held-sale-row').first().boundingBox();
+  const buyDlgOverflow = await heldBuyDlg2.evaluate(el => el.scrollWidth > el.clientWidth + 1);
+  assert.equal(buyDlgOverflow, false, 'El modal de Compras en espera no debe tener desbordamiento horizontal');
+  assert.ok(buyRowBox.x + buyRowBox.width <= buyDlgBox.x + buyDlgBox.width - 4,
+    'Las filas de Compras en espera deben quedar contenidas dentro del borde derecho del modal');
   await heldBuyDlg2.getByRole('button', { name: 'Retomar' }).first().click();
   await heldBuyDlg2.waitFor({ state: 'hidden' });
 

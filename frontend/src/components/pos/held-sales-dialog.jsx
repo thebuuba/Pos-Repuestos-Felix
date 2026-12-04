@@ -89,11 +89,11 @@ export function HeldSalesDialog({
             skipReturnFocusRef.current = false;
           }
         }}
-        className="held-sales-dialog max-w-lg gap-3 rounded-2xl p-4 sm:p-5"
+        className="held-sales-dialog gap-3 rounded-2xl p-4 sm:p-5"
         style={{ width: "calc(100vw - 2rem)", maxHeight: "calc(100dvh - 1.5rem)" }}
       >
-        <DialogHeader className="space-y-1 text-left">
-          <div className="flex items-center gap-2.5">
+        <DialogHeader className="space-y-1 pr-8 text-left">
+          <div className="flex min-w-0 items-center gap-2.5">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-accent text-primary">
               <CirclePause className="h-4 w-4" />
             </div>
@@ -143,11 +143,11 @@ export function HeldSalesDialog({
           </form>
         )}
 
-        <div className="space-y-1.5">
+        <div className="min-w-0 space-y-1.5">
           {heldSales.length > 0 && (
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
+            <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
               <span>En pausa</span>
-              <span className="tabular-nums">
+              <span className="shrink-0 tabular-nums">
                 {heldSales.length} {heldSales.length === 1 ? "venta" : "ventas"}
               </span>
             </div>
@@ -158,7 +158,7 @@ export function HeldSalesDialog({
               No hay ventas en espera.
             </p>
           ) : (
-            <ul className="held-sales-list space-y-1 overflow-y-auto pr-0.5" data-arrow-list>
+            <ul className="held-sales-list space-y-1.5 overflow-y-auto pr-0.5" data-arrow-list>
               {heldSales.map((entry) => {
                 const displayName = entry.label || entry.customerName || "Cliente Contado";
                 const showCustomerSub =
@@ -177,7 +177,7 @@ export function HeldSalesDialog({
                   <li
                     key={entry.id}
                     data-arrow-row
-                    className="held-sale-row rounded-lg border border-border bg-card px-2.5 py-1.5 text-sm"
+                    className="held-sale-row min-w-0 rounded-lg border border-border bg-card px-2.5 py-2 text-sm"
                   >
                     {isEditing ? (
                       <form
@@ -227,9 +227,9 @@ export function HeldSalesDialog({
                         </Button>
                       </form>
                     ) : (
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="min-w-0 leading-tight">
-                          <div className="flex items-center gap-1.5">
+                      <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-2.5">
+                        <div className="min-w-0 flex-1 leading-tight">
+                          <div className="flex min-w-0 items-center gap-1.5">
                             <p className="truncate text-[13px] font-medium text-foreground">{displayName}</p>
                             {isActiveInCart && (
                               <span className="shrink-0 rounded-full bg-accent px-1.5 py-0.5 text-[10px] font-medium text-accent-foreground">
@@ -237,27 +237,25 @@ export function HeldSalesDialog({
                               </span>
                             )}
                           </div>
-                          <p className="truncate text-[11px] text-muted-foreground tabular-nums">
-                            {entry.items.length} {entry.items.length === 1 ? "línea" : "líneas"} ·{" "}
-                            {formatMoney(entry.total)}
+                          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground tabular-nums">
+                            <span className="whitespace-nowrap">
+                              {entry.items.length} {entry.items.length === 1 ? "línea" : "líneas"} · {formatMoney(entry.total)}
+                            </span>
                             {lastTime && (
-                              <>
-                                {" · "}
-                                <span
-                                  data-hold-last-time="true"
-                                  className="inline-flex items-center gap-0.5 text-foreground/80"
-                                  title="Hora en que se colocó el último artículo"
-                                >
-                                  <Clock className="inline h-3 w-3 shrink-0" />
-                                  {`Últ. art. ${lastTime}`}
-                                </span>
-                              </>
+                              <span
+                                data-hold-last-time="true"
+                                className="inline-flex items-center gap-1 whitespace-nowrap text-foreground/80"
+                                title="Hora en que se colocó el último artículo"
+                              >
+                                <Clock className="h-3 w-3 shrink-0" />
+                                <span>{`Últ. art. ${lastTime}`}</span>
+                              </span>
                             )}
-                            {showCustomerSub ? ` · ${entry.customerName}` : ""}
-                            {entry.createdBy ? ` · ${entry.createdBy}` : ""}
-                          </p>
+                            {showCustomerSub && <span className="truncate">{entry.customerName}</span>}
+                            {entry.createdBy && <span className="truncate">{entry.createdBy}</span>}
+                          </div>
                         </div>
-                        <div className="held-sale-actions flex shrink-0 items-center gap-1">
+                        <div className="held-sale-actions flex shrink-0 items-center justify-end gap-1">
                           <Button
                             type="button"
                             disabled={busy}
