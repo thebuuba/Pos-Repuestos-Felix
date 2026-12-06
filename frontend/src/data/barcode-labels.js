@@ -320,28 +320,60 @@ export function buildBarcodePrintHtml({ entries = [], config = null, businessNam
 </html>`;
 }
 
+const BARCODE_PRINT_FRAME_ID = 'felix-barcode-print-frame';
+
+function isIosSafariLike() {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return /iP(hone|ad|od)/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+
 /**
- * Envía el documento de etiquetas al diálogo de impresión del sistema (iframe aislado, sin bloqueador de popups).
+ * Envía el documento de etiquetas al diálogo de impresión del sistema:
+ * - En escritorio / ChromeOS / Android: iframe fuera de pantalla con dimensiones reales y limpieza tras `afterprint`.
+ * - En iOS / iPadOS (donde `iframe.contentWindow.print()` suele imprimir la página padre): pestaña dedicada si el navegador lo permite.
  */
 export function printBarcodeLabels({ entries = [], config = null, businessName = 'Repuestos Félix' } = {}) {
   const html = buildBarcodePrintHtml({ entries, config, businessName });
-  if (typeof document === 'undefined') return html;
+  if (typeof document === 'undefined' || typeof window === 'undefined') return html;
+
+  if (isIosSafariLike()) {
+    const popup = window.open('', '_blank', 'noopener');
+    if (popup && popup.document) {
+      popup.document.open();
+      popup.document.write(html);
+      popup.document.close();
+      popup.focus();
+      window.setTimeout(() => {
+        try { popup.print(); } catch { /* noop */ }
+      }, 150);
+      return html;
+    }
+  }
+
+  const stale = document.getElementById(BARCODE_PRINT_FRAME_ID);
+  if (stale?.parentNode) stale.parentNode.removeChild(stale);
 
   const iframe = document.createElement('iframe');
+  iframe.id = BARCODE_PRINT_FRAME_ID;
   iframe.setAttribute('aria-hidden', 'true');
   iframe.style.position = 'fixed';
-  iframe.style.right = '0';
-  iframe.style.bottom = '0';
-  iframe.style.width = '0';
-  iframe.style.height = '0';
+  iframe.style.left = '-10000px';
+  iframe.style.top = '0';
+  iframe.style.width = '210mm';
+  iframe.style.height = '297mm';
   iframe.style.border = '0';
-  iframe.style.opacity = '0';
+  iframe.style.pointerEvents = 'none';
   document.body.appendChild(iframe);
 
+  let cleaned = false;
+  let fallbackTimer = null;
   const cleanup = () => {
-    window.setTimeout(() => {
-      if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
-    }, 1000);
+    if (cleaned) return;
+    cleaned = true;
+    if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
+    try { iframe.contentWindow?.removeEventListener('afterprint', cleanup); } catch { /* noop */ }
+    if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
   };
 
   const doc = iframe.contentDocument || iframe.contentWindow?.document;
@@ -353,14 +385,25 @@ export function printBarcodeLabels({ entries = [], config = null, businessName =
   doc.write(html);
   doc.close();
 
-  window.setTimeout(() => {
+  const triggerPrint = () => {
     try {
-      iframe.contentWindow.focus();
-      iframe.contentWindow.print();
-    } finally {
+      iframe.contentWindow?.addEventListener('afterprint', cleanup, { once: true });
+    } catch { /* noop */ }
+    fallbackTimer = window.setTimeout(cleanup, 60000);
+    try {
+      iframe.contentWindow?.focus();
+      iframe.contentWindow?.print();
+    } catch (err) {
       cleanup();
+      throw err;
     }
-  }, 120);
+  };
+
+  if (typeof window.requestAnimationFrame === 'function') {
+    window.requestAnimationFrame(() => triggerPrint());
+  } else {
+    window.setTimeout(triggerPrint, 50);
+  }
 
   return html;
 }

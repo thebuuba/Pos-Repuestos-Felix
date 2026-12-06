@@ -9,6 +9,7 @@ import { DesktopLedger } from './ledger.js';
 import { DesktopEngine } from './engine.js';
 import { RemoteClient } from './credentials.js';
 import { desktopServer } from './server.js';
+import { startHardwareBridge } from './hardware-bridge.js';
 
 const validUpdateStates = new Set(['available', 'downloading', 'installing', 'error', 'checking', 'up_to_date', 'check_error']);
 
@@ -143,9 +144,13 @@ export async function startDesktop({ directory, assetsDirectory, remoteOptions, 
       if (!bound) await listenOn(0);
     }
     ledger.set('port', server.address().port);
+    const hardwareBridge = await startHardwareBridge({
+      host,
+      getSavedConfig: () => ledger.get('cashDrawer') || {},
+    }).catch(() => null);
     let stopping;
-    return { engine, server, remote, origin: 'http://127.0.0.1:' + server.address().port,
-      stop() { return stopping ||= (async () => { remote.abortAll?.(); server.closeAllConnections(); await new Promise(done => server.close(done)); await engine.close(); await release(); })(); } };
+    return { engine, server, hardwareBridge, remote, origin: 'http://127.0.0.1:' + server.address().port,
+      stop() { return stopping ||= (async () => { remote.abortAll?.(); if (hardwareBridge) await hardwareBridge.stop().catch(() => {}); server.closeAllConnections(); await new Promise(done => server.close(done)); await engine.close(); await release(); })(); } };
   } catch (error) {
     if (error && typeof error === 'object' && !error.startupStage) error.startupStage = stage;
     server?.close();
@@ -212,6 +217,16 @@ async function main() {
         const res = await callHost(id => `FELIX_OPEN_DRAWER=${JSON.stringify({ id, printer, pin })}`);
         if (!res?.ok) {
           throw Object.assign(new Error(res?.error || 'No se pudo abrir la gaveta registradora.'), { status: 400 });
+        }
+        return { ok: true, printer: res.printer || printer || '' };
+      },
+      printRaw: async ({ printer = '', dataBase64 = '', docName = 'Ticket POS Web' } = {}) => {
+        const res = await callHost(
+          id => `FELIX_PRINT_RAW=${JSON.stringify({ id, printer, dataBase64, docName })}`,
+          10000,
+        );
+        if (!res?.ok) {
+          throw Object.assign(new Error(res?.error || 'No se pudo imprimir en la impresora de Windows.'), { status: 400 });
         }
         return { ok: true, printer: res.printer || printer || '' };
       },

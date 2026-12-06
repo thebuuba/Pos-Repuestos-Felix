@@ -1,5 +1,7 @@
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { History, Printer, ReceiptText, ShoppingCart } from "lucide-react";
+import { toast as ue } from "sonner";
 import {
   Dialog,
   DialogContent,
@@ -10,7 +12,8 @@ import {
 import { Button } from "../ui/button.jsx";
 import { balanceOf, formatDate, formatDateTime } from "../../lib/accounts.js";
 import { formatMoney } from "../../lib/format.js";
-import "./receipt-print.css";
+import { getActiveWebPrinterLabel, isWebDirectPrintActive, printPaymentReceipt } from "../../data/cash-drawer.js";
+import { subscribeWebPrinter } from "../../data/web-printer.js";
 
 const METHOD_LABELS = {
   efectivo: "Efectivo",
@@ -178,6 +181,48 @@ export function PaymentReceiptDialog({
   const isReceivable = receipt?.verb === "Cobrar";
   const receiptTitle = isReceivable ? "Recibo de cobro" : "Comprobante de pago";
   const receiptBanner = isReceivable ? "RECIBO DE ABONO" : "COMPROBANTE DE PAGO";
+  const [printing, setPrinting] = useState(false);
+  const [directPrint, setDirectPrint] = useState(() => isWebDirectPrintActive(printFormat));
+  const [webPrinterLabel, setWebPrinterLabel] = useState(() => getActiveWebPrinterLabel());
+  useEffect(() => {
+    const sync = () => {
+      setDirectPrint(isWebDirectPrintActive(printFormat));
+      setWebPrinterLabel(getActiveWebPrinterLabel());
+    };
+    sync();
+    return subscribeWebPrinter(sync);
+  }, [printFormat, open]);
+  const handlePrint = async (forceBrowser = false) => {
+    if (printing || !receipt) return;
+    setPrinting(true);
+    try {
+      const res = await printPaymentReceipt({
+        receipt,
+        business,
+        footer,
+        printFormat,
+        forceBrowser,
+      });
+      if (res.mode === "direct") {
+        if (res.ok) {
+          ue.success("Recibo enviado a la impresora térmica", {
+            description: res.printer || undefined,
+          });
+        } else {
+          ue.error(res.error || "No se pudo imprimir por USB/Serial.", {
+            action: {
+              label: "Imprimir navegador",
+              onClick: () => {
+                printPaymentReceipt({ receipt, business, footer, printFormat, forceBrowser: true });
+              },
+            },
+          });
+        }
+      }
+    } finally {
+      setPrinting(false);
+    }
+  };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -185,7 +230,7 @@ export function PaymentReceiptDialog({
         data-print-format={printFormat}
         className="pos-receipt-dialog max-w-md gap-0 rounded-2xl p-0"
       >
-        <DialogHeader className="items-center space-y-2 px-6 pb-4 pt-6 text-center">
+        <DialogHeader className="pos-receipt-no-print items-center space-y-2 px-6 pb-4 pt-6 text-center">
           <div className="flex h-12 w-12 items-center justify-center rounded-full bg-accent text-primary">
             <ReceiptText className="h-6 w-6" />
           </div>
@@ -260,33 +305,49 @@ export function PaymentReceiptDialog({
           </div>
         )}
 
-        <div className="flex flex-wrap items-center gap-2 p-6">
-          <Button
-            type="button"
-            variant="outline"
-            className="h-11 flex-1 rounded-xl bg-card"
-            onClick={() => window.print()}
-          >
-            <Printer />
-            {"Imprimir"}
-          </Button>
-          {isReceivable && (
+        <div className="pos-receipt-no-print space-y-2 p-6">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
-              asChild
               type="button"
               variant="outline"
               className="h-11 flex-1 rounded-xl bg-card"
-              onClick={() => onOpenChange?.(false)}
+              disabled={printing}
+              title={directPrint && webPrinterLabel ? `Imprimir directo en ${webPrinterLabel}` : undefined}
+              onClick={() => handlePrint(false)}
             >
-              <Link to="/ventas">
-                <ShoppingCart />
-                {"Ir a Ventas"}
-              </Link>
+              <Printer />
+              {printing ? "Imprimiendo…" : "Imprimir"}
             </Button>
+            {isReceivable && (
+              <Button
+                asChild
+                type="button"
+                variant="outline"
+                className="h-11 flex-1 rounded-xl bg-card"
+                onClick={() => onOpenChange?.(false)}
+              >
+                <Link to="/ventas">
+                  <ShoppingCart />
+                  {"Ir a Ventas"}
+                </Link>
+              </Button>
+            )}
+            <Button type="button" className="h-11 flex-1 rounded-xl" onClick={() => onOpenChange?.(false)}>
+              {"Cerrar"}
+            </Button>
+          </div>
+          {directPrint && (
+            <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+              <span className="truncate">{`Térmica web: ${webPrinterLabel}`}</span>
+              <button
+                type="button"
+                className="shrink-0 font-medium text-foreground underline hover:text-primary"
+                onClick={() => handlePrint(true)}
+              >
+                {"Imprimir navegador / PDF"}
+              </button>
+            </div>
           )}
-          <Button type="button" className="h-11 flex-1 rounded-xl" onClick={() => onOpenChange?.(false)}>
-            {"Cerrar"}
-          </Button>
         </div>
       </DialogContent>
     </Dialog>

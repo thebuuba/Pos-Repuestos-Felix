@@ -23,11 +23,11 @@ export function clampPinRememberMinutes(raw) {
 }
 
 export function getDefaultPinRememberMinutes() {
-  if (typeof window === "undefined" || typeof window.localStorage === "undefined") {
+  if (typeof window === "undefined") {
     return DEFAULT_PIN_REMEMBER_MINUTES;
   }
   try {
-    const raw = window.localStorage.getItem(DURATION_PREF_KEY);
+    const raw = window.localStorage?.getItem(DURATION_PREF_KEY);
     if (!raw) return DEFAULT_PIN_REMEMBER_MINUTES;
     return clampPinRememberMinutes(raw);
   } catch {
@@ -37,9 +37,9 @@ export function getDefaultPinRememberMinutes() {
 
 export function setDefaultPinRememberMinutes(minutes) {
   const clamped = clampPinRememberMinutes(minutes);
-  if (typeof window !== "undefined" && typeof window.localStorage !== "undefined") {
+  if (typeof window !== "undefined") {
     try {
-      window.localStorage.setItem(DURATION_PREF_KEY, String(clamped));
+      window.localStorage?.setItem(DURATION_PREF_KEY, String(clamped));
     } catch {
       /* ignore storage errors */
     }

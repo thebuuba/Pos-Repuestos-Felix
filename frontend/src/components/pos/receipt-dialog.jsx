@@ -8,9 +8,11 @@ import { DialogDescription } from "../ui/dialog.jsx";
 import { formatMoney, formatUnitMoney } from "../../lib/format.js";
 import { Button } from "../ui/button.jsx";
 import { Printer } from "lucide-react";
-import { Fragment, useRef } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { toast as ue } from "sonner";
 import { isEditableElement, isTouchMobile } from "../../data/keyboard-shortcuts.js";
-import "./receipt-print.css";
+import { getActiveWebPrinterLabel, isWebDirectPrintActive, printSaleReceipt } from "../../data/cash-drawer.js";
+import { subscribeWebPrinter } from "../../data/web-printer.js";
 var dateFmt2 = new Intl.DateTimeFormat("es-DO", {
   timeZone: "America/Santo_Domingo",
   dateStyle: "short",
@@ -34,6 +36,58 @@ function ReceiptDialog({
   const closeAction = onNewSale ?? (() => onOpenChange?.(false));
   const printBtnRef = useRef(null);
   const newSaleBtnRef = useRef(null);
+  const [printing, setPrinting] = useState(false);
+  const [directPrint, setDirectPrint] = useState(() => isWebDirectPrintActive(printFormat));
+  const [webPrinterLabel, setWebPrinterLabel] = useState(() => getActiveWebPrinterLabel());
+  useEffect(() => {
+    const sync = () => {
+      setDirectPrint(isWebDirectPrintActive(printFormat));
+      setWebPrinterLabel(getActiveWebPrinterLabel());
+    };
+    sync();
+    return subscribeWebPrinter(sync);
+  }, [printFormat, open]);
+  const handlePrint = async (forceBrowser = false) => {
+    if (printing || !sale) return;
+    setPrinting(true);
+    try {
+      const res = await printSaleReceipt({
+        sale,
+        business,
+        footer,
+        printFormat,
+        isQuote,
+        isReprint,
+        forceBrowser,
+      });
+      if (res.mode === "direct") {
+        if (res.ok) {
+          ue.success("Ticket enviado a la impresora térmica", {
+            description: res.printer || undefined,
+          });
+        } else {
+          ue.error(res.error || "No se pudo imprimir por USB/Serial.", {
+            action: {
+              label: "Imprimir navegador",
+              onClick: () => {
+                printSaleReceipt({
+                  sale,
+                  business,
+                  footer,
+                  printFormat,
+                  isQuote,
+                  isReprint,
+                  forceBrowser: true,
+                });
+              },
+            },
+          });
+        }
+      }
+    } finally {
+      setPrinting(false);
+    }
+  };
   const resolvedTitle = title !== "Venta registrada"
     ? title
     : isQuote
@@ -75,14 +129,14 @@ function ReceiptDialog({
           const key = event.key.toLowerCase();
           if (key === "p") {
             event.preventDefault();
-            window.print();
+            handlePrint(false);
           } else if (key === "n" && !isQuote && !isReprint) {
             event.preventDefault();
             closeAction();
           }
         }}
       >
-        <DialogHeader className="items-center space-y-2 px-6 pb-4 pt-6 text-center">
+        <DialogHeader className="pos-receipt-no-print items-center space-y-2 px-6 pb-4 pt-6 text-center">
           <div className={isVoided ? "flex h-12 w-12 items-center justify-center rounded-full bg-accent text-primary" : isReprint ? "flex h-12 w-12 items-center justify-center rounded-full bg-accent text-primary" : "flex h-12 w-12 items-center justify-center rounded-full bg-emerald-500/10"}>
             {isVoided ? <Ban className="h-6 w-6" /> : isReprint ? <ReceiptText className="h-6 w-6" /> : <CircleCheck className="h-6 w-6 text-emerald-600" />}
           </div>
@@ -96,7 +150,7 @@ function ReceiptDialog({
         {sale && !isQuote && !isReprint && isOperational && sale.received !== undefined && (
           <div
             data-testid="receipt-cash-change"
-            className="mx-6 mb-3 flex items-center justify-between gap-3 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-4 py-2.5 text-emerald-800 dark:text-emerald-300"
+            className="pos-receipt-no-print mx-6 mb-3 flex items-center justify-between gap-3 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-4 py-2.5 text-emerald-800 dark:text-emerald-300"
           >
             <div className="min-w-0">
               <p className="text-[11px] font-semibold uppercase tracking-wide opacity-80">
@@ -283,29 +337,45 @@ function ReceiptDialog({
             <p className="mt-4 text-center text-muted-foreground">{footer}</p>
           </div>
         )}
-        <div className="grid grid-cols-2 gap-2 p-6">
-          <Button
-            ref={printBtnRef}
-            variant="outline"
-            className="h-11 rounded-xl bg-card"
-            onClick={() => window.print()}
-          >
-            <Printer />
-            {isOperational ? "Imprimir" : "Reimprimir"}
-            {isOperational && (
-              <kbd aria-hidden="true" className="sale-keyboard-hint ml-1 rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                {"P"}
-              </kbd>
-            )}
-          </Button>
-          <Button ref={newSaleBtnRef} className="h-11 rounded-xl" onClick={closeAction}>
-            {isQuote || isReprint ? "Cerrar" : "Nueva venta"}
-            {isOperational && !isQuote && !isReprint && (
-              <kbd aria-hidden="true" className="sale-keyboard-hint ml-1 rounded bg-primary-foreground/20 px-1.5 py-0.5 font-mono text-[10px]">
-                {"N"}
-              </kbd>
-            )}
-          </Button>
+        <div className="pos-receipt-no-print space-y-2 p-6">
+          <div className="grid grid-cols-2 gap-2">
+            <Button
+              ref={printBtnRef}
+              variant="outline"
+              className="h-11 rounded-xl bg-card"
+              disabled={printing}
+              title={directPrint && webPrinterLabel ? `Imprimir directo en ${webPrinterLabel}` : undefined}
+              onClick={() => handlePrint(false)}
+            >
+              <Printer />
+              {printing ? "Imprimiendo…" : isOperational ? "Imprimir" : "Reimprimir"}
+              {isOperational && !printing && (
+                <kbd aria-hidden="true" className="sale-keyboard-hint ml-1 rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                  {"P"}
+                </kbd>
+              )}
+            </Button>
+            <Button ref={newSaleBtnRef} className="h-11 rounded-xl" onClick={closeAction}>
+              {isQuote || isReprint ? "Cerrar" : "Nueva venta"}
+              {isOperational && !isQuote && !isReprint && (
+                <kbd aria-hidden="true" className="sale-keyboard-hint ml-1 rounded bg-primary-foreground/20 px-1.5 py-0.5 font-mono text-[10px]">
+                  {"N"}
+                </kbd>
+              )}
+            </Button>
+          </div>
+          {directPrint && (
+            <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+              <span className="truncate">{`Térmica web: ${webPrinterLabel}`}</span>
+              <button
+                type="button"
+                className="shrink-0 font-medium text-foreground underline hover:text-primary"
+                onClick={() => handlePrint(true)}
+              >
+                {"Imprimir navegador / PDF"}
+              </button>
+            </div>
+          )}
         </div>
       </DialogContent>
     </Dialog>

@@ -14,7 +14,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../ui/dialog.jsx";
-import "./receipt-print.css";
+import { printBrowserDocument } from "../../data/cash-drawer.js";
 
 export function PurchaseInvoiceDialog({
   purchase,
@@ -85,7 +85,7 @@ export function PurchaseInvoiceDialog({
         className="pos-receipt-dialog flex max-w-2xl flex-col gap-0 overflow-hidden rounded-2xl p-0"
         style={{ width: "calc(100vw - 1.5rem)", maxHeight: "calc(100dvh - 1.5rem)" }}
       >
-        <DialogHeader className="border-b border-border px-5 py-4 text-left sm:px-6">
+        <DialogHeader className="pos-receipt-no-print border-b border-border px-5 py-4 text-left sm:px-6">
           <div className="flex flex-wrap items-center justify-between gap-2 pr-8">
             <div className="flex items-center gap-2.5">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent text-primary">
@@ -115,7 +115,7 @@ export function PurchaseInvoiceDialog({
           </div>
         </DialogHeader>
 
-        <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4 sm:px-6">
+        <div className="pos-receipt-scroll-wrap flex-1 space-y-4 overflow-y-auto px-5 py-4 sm:px-6">
           {/* Printable invoice document */}
           <div className="pos-receipt-document space-y-4 rounded-xl border border-border bg-muted/30 p-4 sm:p-5">
             <div className="flex flex-wrap items-start justify-between gap-3 border-b border-dashed border-border pb-3.5">
@@ -276,7 +276,7 @@ export function PurchaseInvoiceDialog({
           {voiding && !isVoided && (
             <form
               onSubmit={confirmVoid}
-              className="space-y-3 rounded-xl border border-destructive/30 bg-destructive/5 p-4"
+              className="pos-receipt-no-print space-y-3 rounded-xl border border-destructive/30 bg-destructive/5 p-4"
             >
               <div className="space-y-1">
                 <p className="text-sm font-semibold text-destructive">¿Anular esta compra?</p>
@@ -339,13 +339,13 @@ export function PurchaseInvoiceDialog({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-5 py-4 sm:px-6">
+        <div className="pos-receipt-no-print flex flex-wrap items-center justify-between gap-2 border-t border-border px-5 py-4 sm:px-6">
           <div className="flex flex-wrap gap-2">
             <Button
               type="button"
               variant="outline"
               className="h-11 rounded-xl bg-card"
-              onClick={() => window.print()}
+              onClick={() => printBrowserDocument()}
             >
               <Printer className="h-4 w-4" />
               <span>Imprimir</span>

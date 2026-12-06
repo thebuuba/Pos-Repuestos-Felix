@@ -121,6 +121,13 @@ function PosLayout({ children }) {
             ue.success("Gaveta abierta", {
               description: res.printer ? `Impresora: ${res.printer}` : undefined,
             });
+          } else if (res.needsSetup) {
+            ue.info(res.error, {
+              action: {
+                label: "Conectar",
+                onClick: () => navigate(isOwner ? "/configuracion?tab=facturacion" : "/configuracion"),
+              },
+            });
           } else if (res.unsupported) {
             ue.info(res.error);
           } else {

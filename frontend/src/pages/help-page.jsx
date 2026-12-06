@@ -238,7 +238,7 @@ const ESSENTIAL_SHORTCUTS = [
   { keys: "F4", label: "Cambiar Detalle ↔ Por mayor" },
   { keys: "F6", label: "Facturas recientes / reimprimir" },
   { keys: "F11", label: "Ventas en espera" },
-  { keys: "F12", label: "Abrir gaveta física (Windows)" },
+  { keys: "F12", label: "Abrir gaveta física (Windows / RawBT / Web)" },
   { keys: "Ctrl+K", label: "Buscador rápido global" },
 ];
 

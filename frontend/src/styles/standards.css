@@ -2898,3 +2898,94 @@ tbody > tr[data-arrow-focus="true"]:focus {
     grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
   }
 }
+
+/* Impresión consolidada (evita CSS chunks huérfanos en rutas lazy, corrige modo oscuro,
+   desbloquea overflow de Radix Dialog en recibos largos, habilita print:hidden y ofrece respaldo sin :has()). */
+@media print {
+  @page recibo-termico {
+    size: auto;
+    margin: 0;
+  }
+  @page recibo-carta {
+    size: letter;
+    margin: 0.5in;
+  }
+  .print\:hidden {
+    display: none !important;
+  }
+  html:has(.pos-receipt-document),
+  html.pos-printing-receipt,
+  html body:has(.pos-receipt-document),
+  html body.pos-printing-receipt,
+  html body[data-scroll-locked]:has(.pos-receipt-document),
+  html body[data-scroll-locked].pos-printing-receipt {
+    background: #ffffff !important;
+    color: #000000 !important;
+    overflow: visible !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+  body:has(.pos-receipt-document) > :not(.pos-receipt-dialog),
+  body.pos-printing-receipt > :not(.pos-receipt-dialog),
+  .pos-receipt-dialog > :not(.pos-receipt-document):not(:has(.pos-receipt-document)),
+  .pos-receipt-dialog > :has(.pos-receipt-document) > :not(.pos-receipt-document),
+  .pos-receipt-dialog .pos-receipt-no-print,
+  body.pos-printing-receipt .pos-receipt-dialog > button[type="button"] {
+    display: none !important;
+  }
+  .pos-receipt-dialog,
+  .pos-receipt-dialog > :has(.pos-receipt-document),
+  .pos-receipt-dialog .pos-receipt-scroll-wrap,
+  .pos-receipt-document {
+    position: static !important;
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+    overflow: visible !important;
+    transition: none !important;
+    animation: none !important;
+    transform: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+  .pos-receipt-document * {
+    color: #000000 !important;
+  }
+  .pos-receipt-dialog[data-print-format] {
+    max-width: 100% !important;
+    width: min(100%, var(--ticket-width-80, 68mm)) !important;
+    page: recibo-termico;
+  }
+  .pos-receipt-dialog[data-print-format="Térmica 58 mm"] {
+    width: min(100%, var(--ticket-width-58, 46mm)) !important;
+  }
+  .pos-receipt-dialog[data-print-format="Carta (8.5 x 11)"] {
+    width: 7.5in !important;
+    page: recibo-carta;
+  }
+  .pos-receipt-dialog:not([data-print-format="Carta (8.5 x 11)"]) .pos-receipt-document {
+    box-sizing: border-box;
+    padding-left: var(--ticket-pad-left, 1.5mm) !important;
+    padding-right: var(--ticket-pad-right, 2mm) !important;
+    font-size: var(--ticket-font-size, 11px) !important;
+    line-height: 1.35 !important;
+  }
+  .pos-receipt-dialog[data-print-format="Térmica 58 mm"] .pos-receipt-document {
+    padding-left: var(--ticket-pad-left, 1mm) !important;
+    padding-right: var(--ticket-pad-right, 1.5mm) !important;
+    font-size: var(--ticket-font-size-58, 10px) !important;
+    line-height: 1.3 !important;
+  }
+  .pos-receipt-document .truncate {
+    overflow: visible;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}

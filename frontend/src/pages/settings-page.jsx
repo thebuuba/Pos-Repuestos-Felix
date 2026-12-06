@@ -190,7 +190,18 @@ function SettingsPage() {
         </TabsList>
         {runtime && isOwner && <TabsContent value="usuarios" className="mt-0"><UsersSettings /></TabsContent>}
         {runtime && isOwner && <TabsContent value="papelera" className="mt-0"><TrashSettings /></TabsContent>}
-        {runtime && <TabsContent value="cuenta" className="mt-0"><AccountSettings /></TabsContent>}
+        {runtime && (
+          <TabsContent value="cuenta" className="mt-0">
+            <AccountSettings />
+            {!isOwner && (
+              <CashDrawerSettings
+                business={settings.business}
+                printFormat={settings.printer || "Térmica 80 mm"}
+                footer={settings.ticketFooter}
+              />
+            )}
+          </TabsContent>
+        )}
         {(!runtime || isOwner) && <TabsContent value="negocio" className="mt-0">
           <SectionCard
             title="Datos del negocio"
@@ -799,10 +810,16 @@ function SettingsPage() {
           {runtime && isOwner && (
             <EditPinSettings settings={settings} runtime={runtime} onUpdateSettings={updateSettings} />
           )}
-          {runtime && isOwner && <CashDrawerSettings />}
+          {runtime && isOwner && (
+            <CashDrawerSettings
+              business={settings.business}
+              printFormat={billing.printer || settings.printer || "Térmica 80 mm"}
+              footer={billing.ticketFooter ?? settings.ticketFooter}
+            />
+          )}
           {isOwner && (
             <ThermalTicketSettings
-              printFormat={billing.printFormat || settings.printFormat}
+              printFormat={billing.printer || settings.printer || "Térmica 80 mm"}
               business={settings.business}
               footer={billing.ticketFooter ?? settings.ticketFooter}
             />

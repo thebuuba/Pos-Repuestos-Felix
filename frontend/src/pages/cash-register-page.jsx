@@ -27,7 +27,8 @@ import { formatDateTime } from "../lib/accounts.js";
 import { CashCountDialog } from "../components/pos/cash-count-dialog.jsx";
 import { CashMovementDialog } from "../components/pos/cash-movement-dialog.jsx";
 import { isEditableElement, isTouchMobile } from "../data/keyboard-shortcuts.js";
-import { isDesktopHardware, openPhysicalCashDrawer } from "../data/cash-drawer.js";
+import { useNavigate } from "react-router-dom";
+import { canUsePhysicalDrawer, openPhysicalCashDrawer } from "../data/cash-drawer.js";
 import { Inbox } from "lucide-react";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 const CLOSURES_PAGE_SIZE = 25;
@@ -91,6 +92,7 @@ function CashRegisterPage() {
     closeCash,
     addCashMovement,
   } = usePosStore();
+  const navigate = useNavigate();
   const [denomCounts, setDenomCounts] = useState(() => defaultDenomCounts());
   const [opening, setOpening] = useState(runtime ? String(DEFAULT_OPENING_TOTAL) : "5000");
   const openingInputRef = useRef(null);
@@ -199,15 +201,25 @@ function CashRegisterPage() {
         actions={
           cashSession.open && (
             <Fragment>
-              {isDesktopHardware() && (
+              {canUsePhysicalDrawer() && (
                 <Button
                   type="button"
                   variant="outline"
                   className="h-10 rounded-full bg-card px-5"
                   onClick={async () => {
                     const res = await openPhysicalCashDrawer();
-                    if (res.ok) ue.success("Gaveta abierta", { description: res.printer ? `Impresora: ${res.printer}` : undefined });
-                    else ue.error(res.error || "No se pudo abrir la gaveta registradora.");
+                    if (res.ok) {
+                      ue.success("Gaveta abierta", { description: res.printer ? `Impresora: ${res.printer}` : undefined });
+                    } else if (res.needsSetup) {
+                      ue.info(res.error, {
+                        action: {
+                          label: "Conectar",
+                          onClick: () => navigate(runtime?.isOwner ? "/configuracion?tab=facturacion" : "/configuracion"),
+                        },
+                      });
+                    } else {
+                      ue.error(res.error || "No se pudo abrir la gaveta registradora.");
+                    }
                   }}
                 >
                   <Inbox />

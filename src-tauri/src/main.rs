@@ -19,6 +19,7 @@ enum HostCommand {
     CheckUpdate { manual: bool },
     ListPrinters { id: String },
     OpenDrawer { id: String, printer: Option<String>, pin: String },
+    PrintRaw { id: String, printer: Option<String>, data_base64: String, doc_name: String },
 }
 
 struct UpdateController {
@@ -301,6 +302,39 @@ fn start_server_with_commands(
                         }
                     }
                 }
+            } else if let Some(raw_json) = line.trim().strip_prefix("FELIX_PRINT_RAW=") {
+                if let Some(tx) = command_tx.as_ref() {
+                    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(raw_json) {
+                        if let Some(id) = parsed.get("id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                            let printer = parsed
+                                .get("printer")
+                                .and_then(|v| v.as_str())
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(String::from);
+                            let data_base64 = parsed
+                                .get("dataBase64")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            let doc_name = parsed
+                                .get("docName")
+                                .and_then(|v| v.as_str())
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or("Ticket POS")
+                                .chars()
+                                .take(80)
+                                .collect();
+                            let _ = tx.send(HostCommand::PrintRaw {
+                                id: id.to_string(),
+                                printer,
+                                data_base64,
+                                doc_name,
+                            });
+                        }
+                    }
+                }
             }
         }
         if !ready_sent {
@@ -466,8 +500,62 @@ fn list_windows_printers() -> (Vec<String>, Option<String>) {
     (Vec::new(), None)
 }
 
+const MAX_RAW_PRINT_BYTES: usize = 256 * 1024;
+
+fn decode_base64(input: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
+    let clean: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if clean.is_empty() || clean.len() % 4 != 0 {
+        return Err("Los datos de impresión RAW (Base64) no son válidos.".to_string());
+    }
+    let estimated = (clean.len() / 4) * 3;
+    if estimated > max_bytes + 2 {
+        return Err("El trabajo de impresión RAW supera el límite de 256 KB.".to_string());
+    }
+    let val = |b: u8| -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    };
+    let mut out = Vec::with_capacity(estimated);
+    for (idx, chunk) in clean.chunks_exact(4).enumerate() {
+        let is_last = (idx + 1) * 4 == clean.len();
+        let a = val(chunk[0]).ok_or_else(|| "Base64 inválido.".to_string())?;
+        let b = val(chunk[1]).ok_or_else(|| "Base64 inválido.".to_string())?;
+        out.push((a << 2) | (b >> 4));
+        if chunk[2] == b'=' {
+            if !is_last || chunk[3] != b'=' {
+                return Err("Relleno Base64 inválido.".to_string());
+            }
+            break;
+        }
+        let c = val(chunk[2]).ok_or_else(|| "Base64 inválido.".to_string())?;
+        out.push((b << 4) | (c >> 2));
+        if chunk[3] == b'=' {
+            if !is_last {
+                return Err("Relleno Base64 inválido.".to_string());
+            }
+            break;
+        }
+        let d = val(chunk[3]).ok_or_else(|| "Base64 inválido.".to_string())?;
+        out.push((c << 6) | d);
+    }
+    if out.is_empty() || out.len() > max_bytes {
+        return Err("El tamaño de los datos de impresión RAW no es válido.".to_string());
+    }
+    Ok(out)
+}
+
 #[cfg(windows)]
-fn open_cash_drawer_raw(printer_name: Option<&str>, pin: &str) -> Result<String, String> {
+fn send_raw_printer_bytes(
+    printer_name: Option<&str>,
+    doc_title: &str,
+    payload: &[u8],
+) -> Result<String, String> {
     #[repr(C)]
     struct DocInfo1W {
         doc_name: *mut u16,
@@ -497,6 +585,9 @@ fn open_cash_drawer_raw(printer_name: Option<&str>, pin: &str) -> Result<String,
         fn EndDocPrinter(printer_handle: *mut std::ffi::c_void) -> i32;
         fn ClosePrinter(printer_handle: *mut std::ffi::c_void) -> i32;
     }
+    if payload.is_empty() || payload.len() > MAX_RAW_PRINT_BYTES {
+        return Err("El contenido RAW a imprimir está vacío o excede el límite permitido.".to_string());
+    }
     let resolved = match printer_name.map(str::trim).filter(|s| !s.is_empty()) {
         Some(name) => name.to_string(),
         None => windows_default_printer().ok_or_else(|| {
@@ -511,18 +602,17 @@ fn open_cash_drawer_raw(printer_name: Option<&str>, pin: &str) -> Result<String,
             "No se pudo conectar con la impresora «{resolved}». Verifica que esté encendida y seleccionada en Configuración."
         ));
     }
-    let mut doc_name: Vec<u16> = "Abrir Gaveta POS".encode_utf16().chain(std::iter::once(0)).collect();
+    let mut doc_name: Vec<u16> = doc_title.encode_utf16().chain(std::iter::once(0)).collect();
     let mut datatype: Vec<u16> = "RAW".encode_utf16().chain(std::iter::once(0)).collect();
     let doc_info = DocInfo1W {
         doc_name: doc_name.as_mut_ptr(),
         output_file: std::ptr::null_mut(),
         datatype: datatype.as_mut_ptr(),
     };
-    let payload = escpos_drawer_bytes(pin);
     let result = unsafe {
         let job_id = StartDocPrinterW(handle, 1, &doc_info);
         if job_id == 0 {
-            Err(format!("La impresora «{resolved}» no aceptó la orden RAW de apertura de gaveta."))
+            Err(format!("La impresora «{resolved}» no aceptó la orden RAW."))
         } else {
             let page_ok = StartPagePrinter(handle) != 0;
             let mut written: u32 = 0;
@@ -539,7 +629,7 @@ fn open_cash_drawer_raw(printer_name: Option<&str>, pin: &str) -> Result<String,
             if write_ok {
                 Ok(resolved.clone())
             } else {
-                Err(format!("No se pudo enviar el pulso de apertura de gaveta a «{resolved}»."))
+                Err(format!("No se pudo enviar el trabajo RAW a «{resolved}»."))
             }
         }
     };
@@ -550,8 +640,21 @@ fn open_cash_drawer_raw(printer_name: Option<&str>, pin: &str) -> Result<String,
 }
 
 #[cfg(not(windows))]
-fn open_cash_drawer_raw(_printer_name: Option<&str>, _pin: &str) -> Result<String, String> {
-    Err("La apertura física de gaveta solo está disponible en Windows.".to_string())
+fn send_raw_printer_bytes(
+    _printer_name: Option<&str>,
+    _doc_title: &str,
+    _payload: &[u8],
+) -> Result<String, String> {
+    Err("La impresión RAW y apertura física de gaveta solo están disponibles en Windows.".to_string())
+}
+
+fn open_cash_drawer_raw(printer_name: Option<&str>, pin: &str) -> Result<String, String> {
+    send_raw_printer_bytes(printer_name, "Abrir Gaveta POS", escpos_drawer_bytes(pin))
+}
+
+fn print_raw_base64(printer_name: Option<&str>, data_base64: &str, doc_title: &str) -> Result<String, String> {
+    let bytes = decode_base64(data_base64, MAX_RAW_PRINT_BYTES)?;
+    send_raw_printer_bytes(printer_name, doc_title, &bytes)
 }
 
 fn emit_host_result(app: &tauri::AppHandle, payload: serde_json::Value) {
@@ -920,6 +1023,15 @@ fn main() {
                                     emit_host_result(&handle, payload);
                                 });
                             }
+                            HostCommand::PrintRaw { id, printer, data_base64, doc_name } => {
+                                std::thread::spawn(move || {
+                                    let payload = match print_raw_base64(printer.as_deref(), &data_base64, &doc_name) {
+                                        Ok(used) => serde_json::json!({ "id": id, "ok": true, "printer": used }),
+                                        Err(msg) => serde_json::json!({ "id": id, "ok": false, "error": msg }),
+                                    };
+                                    emit_host_result(&handle, payload);
+                                });
+                            }
                         }
                     }
                 });
@@ -962,7 +1074,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{
-        append_update_log, error_message, escpos_drawer_bytes, format_update_event,
+        append_update_log, decode_base64, error_message, escpos_drawer_bytes, format_update_event,
         format_utc_timestamp, ready_url, record_version_change, start_server, UPDATE_LOG_KEEP_BYTES,
         UPDATE_LOG_MAX_BYTES,
     };
@@ -1094,5 +1206,16 @@ mod tests {
         let err_parsed: serde_json::Value = serde_json::from_str(err_line.strip_prefix("FELIX_UPDATE=").unwrap()).unwrap();
         assert_eq!(err_parsed["state"], "error");
         assert_eq!(err_parsed["error"], "Fallo de red\nreintenta");
+    }
+
+    #[test]
+    fn decodes_valid_base64_and_rejects_malformed_or_oversized_payloads() {
+        assert_eq!(decode_base64("G3AAGfo=", 64).unwrap(), vec![0x1B, 0x70, 0x00, 0x19, 0xFA]);
+        assert_eq!(decode_base64("G3AAGfobcAEZ+g==", 64).unwrap(), escpos_drawer_bytes("both"));
+        assert_eq!(decode_base64("SG9sYQ==", 64).unwrap(), b"Hola");
+        assert!(decode_base64("", 64).is_err());
+        assert!(decode_base64("abc", 64).is_err());
+        assert!(decode_base64("!!!!", 64).is_err());
+        assert!(decode_base64("SG9sYQ==", 2).is_err());
     }
 }
