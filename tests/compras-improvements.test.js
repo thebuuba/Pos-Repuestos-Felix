@@ -168,6 +168,8 @@ test('Puntos 1-5 de Compras: Referencia global, fecha de factura, descripción c
   await qtyInput.fill('5');
   await qtyInput.press('Enter');
   assert.equal(await main.locator('table.purchase-lines-table tbody tr').count(), 0, 'Enter en Cantidad no debe bajar la línea de una vez');
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Existencia mínima');
+  await page.keyboard.press('Enter');
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Precio de lista');
   await page.keyboard.type('100');
   assert.equal(await main.getByLabel('Costo unitario').inputValue(), '112');

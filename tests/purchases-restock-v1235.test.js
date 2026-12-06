@@ -330,11 +330,12 @@ test('E2E Compras e Inventario v1.2.35: escritura directa, división /, scroll >
   await main.getByText(/P\/Lista c\/u:\s*1440\s*÷\s*144\s*=\s*RD\$\s*10\.00/).waitFor();
   assert.equal(await main.getByLabel('Costo unitario', { exact: true }).inputValue(), '11.2');
   await listInput.press('Enter');
-  assert.equal(await listInput.inputValue(), '10.00');
+  assert.equal(await listInput.inputValue(), '1440/144');
   await page.keyboard.press('Enter');
 
   assert.equal(await main.locator('table.purchase-lines-table tbody tr').count(), 1);
   assert.equal(await main.getByLabel('Cantidad de la línea').first().inputValue(), '144');
+  assert.equal(await main.getByLabel('P/Lista de la línea').first().inputValue(), '1440/144');
   assert.equal(await main.getByLabel('Costo de la línea').first().inputValue(), '11.20');
 
   // 3. Detección de duplicados + advertencia en barra y tabla + botón Combinar

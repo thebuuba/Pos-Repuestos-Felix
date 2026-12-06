@@ -2976,6 +2976,14 @@ tbody > tr[data-arrow-focus="true"]:focus {
     max-height: 12rem;
   }
 }
+.purchase-quick-save-btn:hover:not(:disabled) {
+  background-color: rgb(16 185 129 / 0.18);
+  color: rgb(4 120 87);
+}
+.dark .purchase-quick-save-btn:hover:not(:disabled) {
+  background-color: rgb(16 185 129 / 0.22);
+  color: rgb(52 211 153);
+}
 
 /* Impresión consolidada (evita CSS chunks huérfanos en rutas lazy, corrige modo oscuro,
    desbloquea overflow de Radix Dialog en recibos largos, habilita print:hidden y ofrece respaldo sin :has()). */

@@ -275,8 +275,10 @@ function checkPayload(method, resource, payload) {
     }
     const shortText = value => typeof value === 'string' && value.length <= 200;
     const draftNum = decimal(/^\d{1,12}(?:\.\d{1,4})?$/);
+    const listDraftNum = value => typeof value === 'string' && value.length <= 40 && /^(?:\d{1,12}(?:\.\d{1,4})?|\d{1,12}(?:\.\d{1,4})?\/\d{1,10}(?:\.\d{1,2})?)$/.test(value);
     const signedDraftNum = decimal(/^-?\d{1,12}(?:\.\d{1,4})?$/);
     const draftOpt = value => value === '' || draftNum(value);
+    const listDraftOpt = value => value === '' || draftNum(value) || listDraftNum(value);
     const signedDraftOpt = value => value === '' || signedDraftNum(value);
     const allowed = {
       version: id,
@@ -303,7 +305,7 @@ function checkPayload(method, resource, payload) {
         nombre: text,
         categoria: shortText,
         cantidad: v => decimalQuantity(v) && Number(v) > 0,
-        precioLista: draftOpt,
+        precioLista: listDraftOpt,
         precioListaAuto: bool,
         costo: draftOpt,
         costoManual: bool,

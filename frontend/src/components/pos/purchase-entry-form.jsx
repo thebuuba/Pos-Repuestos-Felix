@@ -30,7 +30,7 @@ import { SelectItem } from "../ui/select.jsx";
 import { Input } from "../ui/input.jsx";
 import { cn } from "../../lib/utils.js";
 import { Button } from "../ui/button.jsx";
-import { AlertTriangle, Barcode, BookOpen, Check, ChevronDown, CirclePause, Merge, Pencil, Plus, RotateCcw, Scale, Search, Sparkles, X } from "lucide-react";
+import { AlertTriangle, Barcode, BookOpen, Check, ChevronDown, CirclePause, Merge, Pencil, Plus, RotateCcw, Save, Scale, Search, Sparkles, X } from "lucide-react";
 import { CircleCheck } from "lucide-react";
 import { toast as ue } from "sonner";
 import { formatMoney, formatNumber, formatUnitMoney } from "../../lib/format.js";
@@ -50,6 +50,7 @@ import { RestockRecommendationsDialog } from "./restock-recommendations-dialog.j
 import { HeldPurchasesDialog } from "./held-purchases-dialog.jsx";
 import { hasOpenModal, isEditableElement, isPlainAlt, isPrimaryMod, isTouchMobile } from "../../data/keyboard-shortcuts.js";
 import { clearPurchaseDraft, hasPurchaseDraftContent, readPurchaseDraft, writePurchaseDraft } from "../../data/purchase-draft.js";
+import { readRememberedListPrice, rememberProductListPrice, resolveProductListPrice } from "../../data/purchase-list-price-cache.js";
 const PURCHASE_PRICE_COLUMNS = [
   { key: "p2", label: "P/Mayor" },
   { key: "p1", label: "Detalle" },
@@ -160,6 +161,33 @@ function normalizeHeldMoneyDraft(raw, allowSigned = false) {
   const re = allowSigned ? /^-?\d{1,12}(?:\.\d{1,4})?$/ : /^\d{1,12}(?:\.\d{1,4})?$/;
   return re.test(clean) ? clean : "";
 }
+function normalizeHeldListPriceDraft(raw) {
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed) return "";
+  const parsed = evaluatePurchaseDivision(trimmed);
+  if (parsed.isExpression) {
+    if (parsed.error) return "";
+    const compact = trimmed.replace(/\s*\/\s*/, "/");
+    return compact.length <= 40 ? compact : normalizeHeldMoneyDraft(parsed.exactValue);
+  }
+  return normalizeHeldMoneyDraft(trimmed);
+}
+function sameUnitAmount(a, b) {
+  try {
+    return costUnits(purchaseDecimal(String(a ?? "").trim()), "el importe") ===
+      costUnits(purchaseDecimal(String(b ?? "").trim()), "el importe");
+  } catch {
+    return false;
+  }
+}
+function sameQuantityAmount(a, b) {
+  try {
+    return quantityUnits(purchaseDecimal(String(a ?? "").trim()), "la cantidad") ===
+      quantityUnits(purchaseDecimal(String(b ?? "").trim()), "la cantidad");
+  } catch {
+    return false;
+  }
+}
 function normalizeHeldQtyDraft(raw) {
   try {
     const clean = resolvePurchaseQuantityInput(raw);
@@ -212,6 +240,7 @@ function PurchaseEntryForm({
   onApplySuggestedMin = null,
   onPrintLineBarcode = null,
   onEditProduct = null,
+  onQuickSaveProduct = null,
   onSubmit,
 }) {
   const initialDraftRef = useRef(undefined);
@@ -378,48 +407,128 @@ function PurchaseEntryForm({
     writePurchaseDraft(runtime.databaseId, currentDraft);
   }, [runtime?.databaseId, databaseChanged, currentDraft]);
   const editableEntryProduct = match ?? altCodeOwner ?? null;
-  const handleEditProduct = (product) => {
-    if (!onEditProduct || !product || locked) return;
-    onEditProduct(product, (updated) => {
-      if (!updated) return;
-      const nextCatalog = catalogFields(updated);
-      setEntry((prev) => {
-        const matchesEntry =
-          prev.productId === updated.id ||
-          prev.code === product.code ||
-          (product.altCodes || []).some((ac) => ac.toLowerCase() === prev.code.trim().toLowerCase());
-        if (!matchesEntry) return prev;
+  const [savingCatalogKey, setSavingCatalogKey] = useState(null);
+  const applyUpdatedCatalogProduct = (product, updated, options = {}) => {
+    if (!updated) return;
+    const nextCatalog = catalogFields(updated);
+    const updatedListExpr = options.preserveListPrice !== undefined
+      ? options.preserveListPrice
+      : updated.listPrice && evaluatePurchaseDivision(updated.listPrice).isExpression && !evaluatePurchaseDivision(updated.listPrice).error
+        ? updated.listPrice.trim()
+        : resolveProductListPrice(updated, formula, runtime?.databaseId).listPrice;
+    const updatedCostClean = cleanPurchaseDecimal(updated.costExact ?? String(updated.cost));
+    setEntry((prev) => {
+      const matchesEntry =
+        prev.productId === updated.id ||
+        prev.code === product.code ||
+        (product.altCodes || []).some((ac) => ac.toLowerCase() === prev.code.trim().toLowerCase());
+      if (!matchesEntry) return prev;
+      return {
+        ...prev,
+        ...nextCatalog,
+        code: updated.code,
+        reference: updated.reference ?? "",
+        name: updated.name,
+        category: updated.category,
+        minStock: formatMinStockDraft(updated.minStock),
+        listPrice: updatedListExpr,
+        listPriceAuto: true,
+        cost: updatedCostClean,
+        costManual: false,
+      };
+    });
+    setLines((prev) =>
+      prev.map((l) => {
+        if (l.productId !== updated.id && l.code !== product.code) return l;
         return {
-          ...prev,
+          ...l,
           ...nextCatalog,
           code: updated.code,
           reference: updated.reference ?? "",
           name: updated.name,
           category: updated.category,
           minStock: formatMinStockDraft(updated.minStock),
-          ...(prev.costManual ? {} : {
-            listPrice: purchaseListFromCost(updated.costExact ?? String(updated.cost), formula),
+          ...(options.syncRowAmounts !== false ? {
+            listPrice: updatedListExpr,
             listPriceAuto: true,
-            cost: cleanPurchaseDecimal(updated.costExact ?? String(updated.cost)),
-          }),
+            cost: updatedCostClean,
+            costManual: false,
+            overrides: {},
+          } : {}),
         };
+      }),
+    );
+    setError(null);
+  };
+  const handleEditProduct = (product, initialOverrides = null) => {
+    if (!onEditProduct || !product || locked) return;
+    onEditProduct(product, (updated) => {
+      applyUpdatedCatalogProduct(product, updated, { syncRowAmounts: true });
+    }, initialOverrides);
+  };
+  const handleQuickSaveLine = async (line) => {
+    if (!onQuickSaveProduct || !line?.existing || line.error || locked || savingCatalogKey) return;
+    setSavingCatalogKey(line.key);
+    try {
+      const resolvedCost = cleanPurchaseDecimal(resolvePurchaseMoneyInput(line.cost));
+      const cleanMin = line.minStock !== undefined && String(line.minStock).trim() !== ""
+        ? purchaseDecimal(String(line.minStock).trim())
+        : String(line.existing.minStock ?? 0);
+      const updated = await onQuickSaveProduct(line.existing, {
+        reference: line.reference ?? "",
+        minStock: cleanMin,
+        listPrice: String(line.listPrice ?? "").trim(),
+        cost: resolvedCost,
+        p1: line.prices?.p1,
+        p2: line.prices?.p2,
       });
-      setLines((prev) =>
-        prev.map((l) => {
-          if (l.productId !== updated.id && l.code !== product.code) return l;
-          return {
-            ...l,
-            ...nextCatalog,
-            code: updated.code,
-            reference: updated.reference ?? "",
-            name: updated.name,
-            category: updated.category,
-            minStock: formatMinStockDraft(updated.minStock),
-          };
-        }),
-      );
-      setError(null);
-    });
+      if (!updated) return;
+      const keepExpr = evaluatePurchaseDivision(line.listPrice);
+      applyUpdatedCatalogProduct(line.existing, updated, {
+        preserveListPrice: keepExpr.isExpression && !keepExpr.error ? String(line.listPrice).trim() : undefined,
+        syncRowAmounts: true,
+      });
+      ue.success(`Cambios guardados en ${updated.code}`, {
+        description: "Mínimo, costo y precios actualizados en el catálogo.",
+      });
+    } catch (cause) {
+      if (cause?.cancelled) return;
+      ue.error(cause?.message || "No se pudieron guardar los cambios del artículo.");
+    } finally {
+      setSavingCatalogKey(null);
+    }
+  };
+  const handleQuickSaveEntry = async () => {
+    if (!onQuickSaveProduct || !match || entryError || locked || savingCatalogKey) return;
+    setSavingCatalogKey("entry");
+    try {
+      const resolvedCost = cleanPurchaseDecimal(resolvePurchaseMoneyInput(entry.cost));
+      const cleanMin = entry.minStock !== undefined && String(entry.minStock).trim() !== ""
+        ? purchaseDecimal(String(entry.minStock).trim())
+        : String(match.minStock ?? 0);
+      const updated = await onQuickSaveProduct(match, {
+        reference: entry.reference ?? "",
+        minStock: cleanMin,
+        listPrice: String(entry.listPrice ?? "").trim(),
+        cost: resolvedCost,
+        p1: match.pricesExact?.p1 ?? String(match.prices.p1),
+        p2: match.pricesExact?.p2 ?? String(match.prices.p2),
+      });
+      if (!updated) return;
+      const keepExpr = evaluatePurchaseDivision(entry.listPrice);
+      applyUpdatedCatalogProduct(match, updated, {
+        preserveListPrice: keepExpr.isExpression && !keepExpr.error ? String(entry.listPrice).trim() : undefined,
+        syncRowAmounts: false,
+      });
+      ue.success(`Cambios guardados en ${updated.code}`, {
+        description: "Cambios guardados en el catálogo antes de subir la factura.",
+      });
+    } catch (cause) {
+      if (cause?.cancelled) return;
+      ue.error(cause?.message || "No se pudieron guardar los cambios del artículo.");
+    } finally {
+      setSavingCatalogKey(null);
+    }
   };
 
   useEffect(() => {
@@ -444,7 +553,7 @@ function PurchaseEntryForm({
       if (e.listPriceAuto && match) {
         return {
           ...e,
-          listPrice: purchaseListFromCost(match.costExact ?? String(match.cost), nextFormula),
+          listPrice: resolveProductListPrice(match, nextFormula, runtime?.databaseId).listPrice,
         };
       }
       if (!e.listPrice.trim() || e.costManual) return e;
@@ -456,7 +565,13 @@ function PurchaseEntryForm({
     });
     setLines((prev) => prev.map((l) => {
       if (l.listPriceAuto) {
-        return { ...l, listPrice: purchaseListFromCost(l.cost, nextFormula) };
+        const existing = productsByCode.get(l.code) ?? (l.productId != null ? productsById.get(l.productId) : undefined);
+        return {
+          ...l,
+          listPrice: existing
+            ? resolveProductListPrice(existing, nextFormula, runtime?.databaseId).listPrice
+            : purchaseListFromCost(l.cost, nextFormula),
+        };
       }
       if (!l.listPrice || !String(l.listPrice).trim() || l.costManual) return l;
       try {
@@ -552,7 +667,8 @@ function PurchaseEntryForm({
     }
     const currentCost = product.costExact ?? String(product.cost);
     const normalizedCost = purchaseDecimal(cleanPurchaseDecimal(currentCost));
-    const autoList = purchaseListFromCost(currentCost, formula);
+    const resolvedAutoList = resolveProductListPrice(product, formula, runtime?.databaseId);
+    const autoList = resolvedAutoList.listPrice;
     const prev = linesRef.current;
     const existingIdx = prev.findIndex((l) => {
       if (!(l.productId === product.id && !l.costManual && l.listPriceAuto && l.cost === normalizedCost)) return false;
@@ -584,7 +700,7 @@ function PurchaseEntryForm({
           category: product.category || "Motor",
           quantity: purchaseDecimal(cleanPurchaseDecimal(decimalUnits(qtyUnits, 2))),
           minStock: formatMinStockDraft(product.minStock),
-          listPrice: autoList ? purchaseDecimal(autoList) : "",
+          listPrice: autoList ? (resolvedAutoList.isPackage ? autoList : purchaseDecimal(autoList)) : "",
           listPriceAuto: true,
           cost: normalizedCost,
           costManual: false,
@@ -606,7 +722,7 @@ function PurchaseEntryForm({
       name: product.name,
       category: product.category || e.category,
       minStock: formatMinStockDraft(product.minStock),
-      listPrice: purchaseListFromCost(currentCost, formula),
+      listPrice: resolveProductListPrice(product, formula, runtime?.databaseId).listPrice,
       listPriceAuto: true,
       cost: cleanPurchaseDecimal(currentCost),
       costManual: false,
@@ -685,7 +801,27 @@ function PurchaseEntryForm({
         result.changed && existing && line.productId != null && line.productId === existing.id && existing.code === line.code,
       );
       const stockBefore = projectedStock.get(line.code) ?? quantityUnits(existing?.stock ?? 0, "las existencias");
-      if (result.units === undefined) return { ...line, ...result, existing, stockBefore };
+      let catalogDirty = false;
+      if (existing && !result.error) {
+        const resolvedRowCost = (() => {
+          try { return resolvePurchaseMoneyInput(line.cost); } catch { return ""; }
+        })();
+        const cleanMin = line.minStock !== undefined && String(line.minStock).trim() !== ""
+          ? String(line.minStock).trim()
+          : "";
+        const savedPkg = readRememberedListPrice(runtime?.databaseId, existing);
+        const listEval = evaluatePurchaseDivision(line.listPrice);
+        const pkgChanged = Boolean(listEval.isExpression && !listEval.error && savedPkg?.expr !== String(line.listPrice).trim());
+        catalogDirty = Boolean(
+          (cleanMin !== "" && !sameQuantityAmount(cleanMin, existing.minStock ?? 0)) ||
+          (resolvedRowCost && !sameUnitAmount(resolvedRowCost, existing.costExact ?? existing.cost)) ||
+          (result.prices?.p1 !== undefined && !sameUnitAmount(result.prices.p1, existing.pricesExact?.p1 ?? existing.prices.p1)) ||
+          (result.prices?.p2 !== undefined && !sameUnitAmount(result.prices.p2, existing.pricesExact?.p2 ?? existing.prices.p2)) ||
+          (String(line.reference ?? "").trim() !== String(existing.reference ?? "").trim()) ||
+          pkgChanged
+        );
+      }
+      if (result.units === undefined) return { ...line, ...result, existing, stockBefore, catalogDirty };
       const stockAfter = stockBefore + result.units;
       projectedStock.set(line.code, stockAfter);
       try {
@@ -693,7 +829,7 @@ function PurchaseEntryForm({
       } catch (cause) {
         result.error = cause.message;
       }
-      return { ...line, ...result, existing, stockBefore, stockAfter };
+      return { ...line, ...result, existing, stockBefore, stockAfter, catalogDirty };
     });
     const base = purchaseTotals(evaluated);
     let adjCents = 0n;
@@ -950,13 +1086,14 @@ function PurchaseEntryForm({
   const onCodeChange = (code) => {
     const found = findProduct(code);
     const foundCost = found ? (found.costExact ?? String(found.cost)) : "";
+    const resolvedInitialList = found ? resolveProductListPrice(found, formula, runtime?.databaseId).listPrice : "";
     setEntry(e => ({
       ...e, code, ...catalogFields(found),
       reference: found ? (found.reference ?? "") : match ? "" : e.reference,
       name: found ? found.name : match ? "" : e.name,
       category: found ? found.category : e.category,
       minStock: found ? formatMinStockDraft(found.minStock) : match ? "" : e.minStock,
-      listPrice: found ? purchaseListFromCost(foundCost, formula) : match ? "" : e.listPrice,
+      listPrice: found ? resolvedInitialList : match ? "" : e.listPrice,
       listPriceAuto: found ? true : match ? false : e.listPriceAuto,
       cost: found ? cleanPurchaseDecimal(foundCost) : match ? "" : e.cost,
       costManual: false,
@@ -984,13 +1121,15 @@ function PurchaseEntryForm({
   };
   const commitEntryListPrice = () => {
     setEntry((e) => {
-      const parsed = evaluatePurchaseDivision(e.listPrice);
+      const trimmed = String(e.listPrice ?? "").trim();
+      const parsed = evaluatePurchaseDivision(trimmed);
       if (!parsed.isExpression || parsed.error) return e;
+      const preservedExpr = trimmed.replace(/\s*\/\s*/, "/");
       try {
         const computed = purchaseCostFromList(parsed.exactValue, formula);
-        return { ...e, listPrice: parsed.value, listPriceAuto: false, cost: computed, costManual: false };
+        return { ...e, listPrice: preservedExpr, listPriceAuto: false, cost: computed, costManual: false };
       } catch {
-        return { ...e, listPrice: parsed.value, listPriceAuto: false };
+        return { ...e, listPrice: preservedExpr, listPriceAuto: false };
       }
     });
   };
@@ -1026,13 +1165,15 @@ function PurchaseEntryForm({
       const parsed = evaluatePurchaseQuantity(raw);
       if (parsed.isExpression && !parsed.error) updateLine(lineKey, { quantity: parsed.value });
     } else if (field === "list") {
-      const parsed = evaluatePurchaseDivision(raw);
+      const trimmed = String(raw ?? "").trim();
+      const parsed = evaluatePurchaseDivision(trimmed);
       if (parsed.isExpression && !parsed.error) {
+        const preservedExpr = trimmed.replace(/\s*\/\s*/, "/");
         try {
           const computed = purchaseCostFromList(parsed.exactValue, formula);
-          updateLine(lineKey, { listPrice: parsed.value, listPriceAuto: false, cost: computed, costManual: false });
+          updateLine(lineKey, { listPrice: preservedExpr, listPriceAuto: false, cost: computed, costManual: false });
         } catch {
-          updateLine(lineKey, { listPrice: parsed.value, listPriceAuto: false });
+          updateLine(lineKey, { listPrice: preservedExpr, listPriceAuto: false });
         }
       }
     } else if (field === "cost") {
@@ -1046,7 +1187,13 @@ function PurchaseEntryForm({
     if (!canAddLine) return;
     const resolvedQty = resolvePurchaseQuantityInput(entry.quantity);
     const resolvedCost = cleanPurchaseDecimal(resolvePurchaseMoneyInput(entry.cost));
-    const resolvedList = entry.listPrice.trim() ? cleanPurchaseDecimal(resolvePurchaseMoneyInput(entry.listPrice)) : "";
+    const trimmedList = entry.listPrice.trim();
+    const listEval = evaluatePurchaseDivision(trimmedList);
+    const resolvedList = !trimmedList
+      ? ""
+      : listEval.isExpression && !listEval.error
+        ? trimmedList.replace(/\s*\/\s*/, "/")
+        : cleanPurchaseDecimal(resolvePurchaseMoneyInput(trimmedList));
     const newKey = crypto.randomUUID();
     const existingDup = entryDuplicateMatch;
     // Each receipt line keeps its own unit cost and rounded subtotal.
@@ -1097,7 +1244,7 @@ function PurchaseEntryForm({
         name: String(line.name ?? "").trim().slice(0, 2000),
         category: String(line.category ?? "").trim().slice(0, 200),
         quantity: qty,
-        listPrice: normalizeHeldMoneyDraft(line.listPrice),
+        listPrice: normalizeHeldListPriceDraft(line.listPrice),
         listPriceAuto: Boolean(line.listPriceAuto),
         cost: normalizeHeldMoneyDraft(line.cost),
         costManual: Boolean(line.costManual),
@@ -1521,7 +1668,18 @@ function PurchaseEntryForm({
     inFlight.current = true;
     setSending(true);
     try {
+      const listSnapshot = pricedLines.map((l) => ({
+        productId: l.productId ?? l.existing?.id ?? null,
+        code: l.code,
+        listPrice: String(l.listPrice ?? "").trim(),
+        cost: (() => { try { return resolvePurchaseMoneyInput(l.cost); } catch { return ""; } })(),
+      }));
       await onSubmit(input);
+      for (const item of listSnapshot) {
+        if (item.listPrice) {
+          rememberProductListPrice(runtime?.databaseId, { productId: item.productId, code: item.code }, item.listPrice, item.cost);
+        }
+      }
       clearFormAfterHoldOrSubmit(true);
     } catch (cause) {
       setError(cause.message || "No se pudo confirmar la compra.");
@@ -2111,8 +2269,8 @@ function PurchaseEntryForm({
                   } else if (e.key === "Enter") {
                     e.preventDefault();
                     commitEntryQuantity();
-                    listPriceRef.current?.focus();
-                    listPriceRef.current?.select();
+                    minStockRef.current?.focus();
+                    minStockRef.current?.select();
                   }
                 }}
                 placeholder="Ej. 12 o 1*144"
@@ -2211,12 +2369,42 @@ function PurchaseEntryForm({
               <Plus />
               {"Agregar"}
             </Button>
+            {onQuickSaveProduct && match && !entryError && (() => {
+              const cleanMin = entry.minStock !== undefined && String(entry.minStock).trim() !== "" ? String(entry.minStock).trim() : "";
+              const resolvedEntryCost = (() => { try { return entry.cost ? resolvePurchaseMoneyInput(entry.cost) : ""; } catch { return ""; } })();
+              const savedPkg = readRememberedListPrice(runtime?.databaseId, match);
+              const pkgChanged = Boolean(entryListEval.isExpression && !entryListEval.error && savedPkg?.expr !== entry.listPrice.trim().replace(/\s*\/\s*/, "/"));
+              const entryDirty = Boolean(
+                (cleanMin !== "" && !sameQuantityAmount(cleanMin, match.minStock ?? 0)) ||
+                (resolvedEntryCost && !sameUnitAmount(resolvedEntryCost, match.costExact ?? match.cost)) ||
+                (String(entry.reference ?? "").trim() !== String(match.reference ?? "").trim()) ||
+                pkgChanged
+              );
+              return entryDirty ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={locked || Boolean(savingCatalogKey)}
+                  onClick={handleQuickSaveEntry}
+                  className="purchase-quick-save-btn h-10 rounded-xl border-emerald-600/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                  title={`Guardar cambios de ${match.code} ahora en el catálogo (sin subir todavía la factura)`}
+                >
+                  <Save className="h-4 w-4" />
+                  <span>{savingCatalogKey === "entry" ? "Guardando…" : "Guardar"}</span>
+                </Button>
+              ) : null;
+            })()}
             {onEditProduct && editableEntryProduct && (
               <Button
                 type="button"
                 variant="outline"
                 disabled={locked}
-                onClick={() => handleEditProduct(editableEntryProduct)}
+                onClick={() => handleEditProduct(editableEntryProduct, {
+                  reference: entry.reference,
+                  minStock: entry.minStock,
+                  listPrice: entry.listPrice,
+                  cost: (() => { try { return entry.cost ? cleanPurchaseDecimal(resolvePurchaseMoneyInput(entry.cost)) : ""; } catch { return ""; } })(),
+                })}
                 className="purchase-entry-edit h-10 rounded-xl bg-card"
                 title={`Editar producto ${editableEntryProduct.code} (código, referencia, precios…)`}
               >
@@ -2304,7 +2492,12 @@ function PurchaseEntryForm({
                     {" · stock "}
                     {match.stock}
                     {" · P/Lista act. "}
-                    {formatUnitMoney(purchaseListFromCost(match.costExact ?? match.cost, formula))}
+                    {(() => {
+                      const info = resolveProductListPrice(match, formula, runtime?.databaseId);
+                      return info.isPackage
+                        ? `${info.listPrice} (${formatUnitMoney(info.unitList)} c/u)`
+                        : formatUnitMoney(info.listPrice);
+                    })()}
                     {" · costo ant. "}
                     {formatUnitMoney(match.costExact ?? match.cost)}
                   </span>
@@ -2588,7 +2781,7 @@ function PurchaseEntryForm({
                               <Button variant="outline" size="sm" onClick={() => {
                                 updateLine(l.key, { ...catalogFields(existing), code: existing.code, reference: existing.reference ?? "", name: existing.name, category: existing.category,
                                   minStock: formatMinStockDraft(existing.minStock),
-                                  listPrice: purchaseListFromCost(existing.costExact ?? String(existing.cost), formula), listPriceAuto: true,
+                                  listPrice: resolveProductListPrice(existing, formula, runtime?.databaseId).listPrice, listPriceAuto: true,
                                   cost: cleanPurchaseDecimal(existing.costExact ?? String(existing.cost)), costManual: false, overrides: {} });
                                 setError(null);
                               }}>Usar datos actuales</Button>
@@ -2629,7 +2822,7 @@ function PurchaseEntryForm({
                             } else if (e.key === "Enter") {
                               e.preventDefault();
                               commitLineExpression(l.key, "qty", e.currentTarget.value);
-                              focusRowCell(l.key, "list");
+                              focusRowCell(l.key, "min");
                             }
                           }}
                           className="purchase-col-qty mx-auto h-8 rounded-lg px-2 text-center tabular-nums"
@@ -2675,6 +2868,12 @@ function PurchaseEntryForm({
                           data-row-field="list"
                           placeholder="—"
                           value={l.listPrice ?? ""}
+                          title={(() => {
+                            const ev = evaluatePurchaseDivision(l.listPrice);
+                            return ev.isExpression && !ev.error
+                              ? `${ev.numerator} ÷ ${ev.divisor} = ${formatUnitMoney(ev.exactValue)} c/u`
+                              : undefined;
+                          })()}
                           onChange={(e) => onLineListPriceChange(l.key, e.target.value)}
                           onBlur={(e) => commitLineExpression(l.key, "list", e.target.value)}
                           onKeyDown={(e) => {
@@ -2811,6 +3010,20 @@ function PurchaseEntryForm({
                       </td>
                       <td className="px-1.5 py-2.5">
                         <div className="inline-flex items-center gap-0.5">
+                          {onQuickSaveProduct && existing && l.catalogDirty && !l.error && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              disabled={locked || Boolean(savingCatalogKey)}
+                              className="purchase-quick-save-btn h-8 w-8 text-emerald-700 dark:text-emerald-400"
+                              onClick={() => handleQuickSaveLine(l)}
+                              aria-label={`Guardar cambios del artículo ${existing.code}`}
+                              title="Guardar cambios de este artículo en el catálogo ahora (sin subir todavía la factura)"
+                            >
+                              <Save className="h-4 w-4" />
+                            </Button>
+                          )}
                           {onEditProduct && existing && (
                             <Button
                               type="button"
@@ -2818,7 +3031,14 @@ function PurchaseEntryForm({
                               size="icon"
                               disabled={locked}
                               className="h-8 w-8 text-muted-foreground hover:bg-accent hover:text-foreground"
-                              onClick={() => handleEditProduct(existing)}
+                              onClick={() => handleEditProduct(existing, {
+                                reference: l.reference ?? "",
+                                minStock: l.minStock ?? "",
+                                listPrice: l.listPrice ?? "",
+                                cost: (() => { try { return l.cost ? cleanPurchaseDecimal(resolvePurchaseMoneyInput(l.cost)) : ""; } catch { return ""; } })(),
+                                p1: l.prices?.p1 ?? "",
+                                p2: l.prices?.p2 ?? "",
+                              })}
                               aria-label={`Editar producto ${existing.code}`}
                               title="Editar producto (código, referencia, precios…)"
                             >

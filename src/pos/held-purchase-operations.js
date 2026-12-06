@@ -50,6 +50,16 @@ function parseNumericDraft(value, label, allowSigned = false) {
   return clean;
 }
 
+function parseListPriceDraft(value, label) {
+  if (value === undefined || value === null || value === '') return '';
+  if (typeof value !== 'string' && typeof value !== 'number') fail(`Revisa ${label}.`);
+  const clean = String(value).trim();
+  if (clean.length > 40) fail(`Revisa ${label}.`);
+  const numericOrDiv = /^(?:\d{1,12}(?:\.\d{1,4})?|\d{1,12}(?:\.\d{1,4})?\s*\/\s*\d{1,10}(?:\.\d{1,2})?)$/;
+  if (clean !== '' && !numericOrDiv.test(clean)) fail(`Revisa ${label}.`);
+  return clean.replace(/\s*\/\s*/, '/');
+}
+
 function parseOptionalDate(value, label) {
   if (value === undefined || value === null || value === '') return null;
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) ||
@@ -80,7 +90,7 @@ function parseItems(raw) {
       nombre: parseShortText(item.nombre, 'la descripción', 2000),
       categoria: parseShortText(item.categoria, 'la categoría', 200),
       cantidad: decimalUnits(qtyUnits, 2),
-      precioLista: parseNumericDraft(item.precioLista, 'el precio de lista'),
+      precioLista: parseListPriceDraft(item.precioLista, 'el precio de lista'),
       precioListaAuto: Boolean(item.precioListaAuto),
       costo: parseNumericDraft(item.costo, 'el costo'),
       costoManual: Boolean(item.costoManual),

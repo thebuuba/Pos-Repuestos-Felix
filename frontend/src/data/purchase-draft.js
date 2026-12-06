@@ -80,9 +80,26 @@ function sanitizeEntry(entry, emptyEntry) {
 }
 
 export function readPurchaseDraft(databaseId, emptyEntry) {
-  if (!databaseId || typeof sessionStorage === 'undefined') return null;
+  if (!databaseId) return null;
+  const key = PURCHASE_DRAFT_PREFIX + databaseId;
+  let stored = null;
   try {
-    const raw = JSON.parse(sessionStorage.getItem(PURCHASE_DRAFT_PREFIX + databaseId) || 'null');
+    if (typeof localStorage !== 'undefined') {
+      stored = localStorage.getItem(key);
+    }
+    if (!stored && typeof sessionStorage !== 'undefined') {
+      stored = sessionStorage.getItem(key);
+      if (stored && typeof localStorage !== 'undefined') {
+        localStorage.setItem(key, stored);
+        sessionStorage.removeItem(key);
+      }
+    }
+  } catch {
+    return null;
+  }
+  if (!stored) return null;
+  try {
+    const raw = JSON.parse(stored);
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     const isoDate = (value) => (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null);
     const draft = {
@@ -108,23 +125,29 @@ export function readPurchaseDraft(databaseId, emptyEntry) {
 }
 
 export function writePurchaseDraft(databaseId, draft) {
-  if (!databaseId || typeof sessionStorage === 'undefined') return;
+  if (!databaseId) return;
+  const key = PURCHASE_DRAFT_PREFIX + databaseId;
   try {
     if (!hasPurchaseDraftContent(draft)) {
-      sessionStorage.removeItem(PURCHASE_DRAFT_PREFIX + databaseId);
-    } else {
-      sessionStorage.setItem(PURCHASE_DRAFT_PREFIX + databaseId, JSON.stringify(draft));
+      if (typeof localStorage !== 'undefined') localStorage.removeItem(key);
+      if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(key);
+    } else if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(key, JSON.stringify(draft));
+    } else if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(key, JSON.stringify(draft));
     }
   } catch {
-    /* Optional session storage. */
+    /* Optional local storage. */
   }
 }
 
 export function clearPurchaseDraft(databaseId) {
-  if (!databaseId || typeof sessionStorage === 'undefined') return;
+  if (!databaseId) return;
+  const key = PURCHASE_DRAFT_PREFIX + databaseId;
   try {
-    sessionStorage.removeItem(PURCHASE_DRAFT_PREFIX + databaseId);
+    if (typeof localStorage !== 'undefined') localStorage.removeItem(key);
+    if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(key);
   } catch {
-    /* Optional session storage. */
+    /* Optional local storage. */
   }
 }

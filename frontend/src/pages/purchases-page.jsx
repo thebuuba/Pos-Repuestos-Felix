@@ -20,6 +20,7 @@ import { PinUnlockBadge, isInlineStockPinCandidate, usePinAuthorization } from "
 import { cents, decimalUnits } from "../../../src/pos/operation-fields.js";
 import { needsRestock } from "../components/pos/inventory-table.jsx";
 import { buildRestockIntelligence } from "../data/restock-intelligence.js";
+import { rememberProductListPrice } from "../data/purchase-list-price-cache.js";
 
 function PurchasesPage() {
   const [params] = useSearchParams();
@@ -50,7 +51,7 @@ function PurchasesPage() {
   const pinProtected = Boolean(runtime && runtime.isOwner && settings.pinEditActive);
   const { runWithPin, pinDialog } = usePinAuthorization(pinProtected);
   const existingCodes = useMemo(() => new Set(products.map((p) => p.code)), [products]);
-  const openEditProduct = saveProduct && (!runtime || runtime.isOwner) ? (product, onUpdated) => {
+  const openEditProduct = saveProduct && (!runtime || runtime.isOwner) ? (product, onUpdated, initialOverrides = null) => {
     setEditDraft({
       product,
       id: product.id,
@@ -58,9 +59,77 @@ function PurchasesPage() {
       version: product.version,
       existingCodes,
       categories,
+      ...(initialOverrides ? { initialOverrides } : {}),
     });
     setEditCallback(() => onUpdated ?? null);
     setEditSheetOpen(true);
+  } : null;
+  const quickSaveProduct = saveProduct && (!runtime || runtime.isOwner) ? async (product, changes) => {
+    const p1 = String(changes.p1 ?? product.pricesExact?.p1 ?? product.prices.p1);
+    const p2 = String(changes.p2 ?? product.pricesExact?.p2 ?? product.prices.p2);
+    const cost = String(changes.cost ?? product.costExact ?? product.cost);
+    const minStock = changes.minStock !== undefined && changes.minStock !== ""
+      ? Number(changes.minStock)
+      : Number(product.minStock ?? 0);
+    const reference = changes.reference !== undefined ? String(changes.reference).trim() : (product.reference ?? "");
+    const payload = {
+      databaseId: product.databaseId ?? runtime?.databaseId,
+      id: product.id,
+      ...(product.version === undefined ? {} : { version: product.version }),
+      code: product.code,
+      reference,
+      name: product.name,
+      brand: product.brand ?? "",
+      category: product.category ?? "",
+      location: product.location ?? "",
+      cost,
+      stock: product.stock,
+      minStock,
+      notifyMinStock: product.notifyMinStock !== false,
+      taxable: product.taxable,
+      prices: { p1: Number(p1), p2: Number(p2), p3: Number(p2) },
+      pricesExact: { p1, p2, p3: p2 },
+      altCodes: product.altCodes ?? [],
+    };
+    const result = await runWithPin({
+      title: "Autorizar cambios en artículo",
+      description: `${product.code} · ${product.name}`,
+      execute: (authPin) => saveProduct(authPin ? { ...payload, authPin } : payload),
+    });
+    const fresh = result?.state?.productos?.find((row) => row.id === product.id);
+    const updatedProduct = fresh
+      ? {
+          id: fresh.id,
+          version: fresh.version,
+          code: fresh.codigo,
+          reference: fresh.referencia ?? "",
+          altCodes: fresh.codigosAlternativos ?? [],
+          name: fresh.nombre,
+          category: fresh.categoria ?? "",
+          minStock: fresh.stockMinimo ?? minStock,
+          cost: fresh.costo,
+          costExact: fresh.costoExacto ?? String(fresh.costo),
+          pricesExact: fresh.preciosExactos,
+          prices: { p1: fresh.precio1, p2: fresh.precio2, p3: fresh.precio3 },
+        }
+      : {
+          id: product.id,
+          version: (product.version ?? 0) + 1,
+          code: product.code,
+          reference,
+          altCodes: product.altCodes ?? [],
+          name: product.name,
+          category: product.category ?? "",
+          minStock,
+          cost: Number(cost),
+          costExact: cost,
+          pricesExact: { p1, p2, p3: p2 },
+          prices: { p1: Number(p1), p2: Number(p2), p3: Number(p2) },
+        };
+    if (changes.listPrice !== undefined) {
+      rememberProductListPrice(runtime?.databaseId, { productId: updatedProduct.id, code: updatedProduct.code }, changes.listPrice, updatedProduct.costExact);
+    }
+    return updatedProduct;
   } : null;
   const { monthCount, monthTotal } = useMemo(() => {
     const month = businessMonthIso();
@@ -202,6 +271,7 @@ function PurchasesPage() {
         onApplySuggestedMin={handleApplySuggestedMin}
         onPrintLineBarcode={(line) => setBarcodeItems([toBarcodeEntry(line)])}
         onEditProduct={openEditProduct}
+        onQuickSaveProduct={quickSaveProduct}
         onSubmit={async (input) => {
           const result = await registerPurchase(input);
           const purchase = runtime ? result.state.compras.find(row => row.id === result.result.id) : result;
@@ -259,7 +329,7 @@ function PurchasesPage() {
           rounding={settings.rounding}
           restockInsight={editDraft?.product && restockInsights ? restockInsights.byProductId.get(editDraft.product.id) ?? null : null}
           pinEditActive={pinProtected}
-          onSave={async (p) => {
+          onSave={async (p, meta = {}) => {
             let result;
             try {
               const inlineCandidate = isInlineStockPinCandidate(p.stock, pinProtected);
@@ -286,10 +356,12 @@ function PurchasesPage() {
                   altCodes: fresh.codigosAlternativos ?? [],
                   name: fresh.nombre,
                   category: fresh.categoria ?? "",
+                  minStock: fresh.stockMinimo ?? Number(p.minStock ?? 0),
                   cost: fresh.costo,
                   costExact: fresh.costoExacto ?? String(fresh.costo),
                   pricesExact: fresh.preciosExactos,
                   prices: { p1: fresh.precio1, p2: fresh.precio2, p3: fresh.precio3 },
+                  listPrice: meta?.listPrice ?? "",
                 }
               : {
                   id: p.id,
@@ -299,11 +371,16 @@ function PurchasesPage() {
                   altCodes: p.altCodes ?? [],
                   name: p.name,
                   category: p.category ?? "",
+                  minStock: Number(p.minStock ?? 0),
                   cost: Number(p.cost),
                   costExact: String(p.cost),
                   pricesExact: p.pricesExact ?? p.prices,
                   prices: { p1: Number(p.prices.p1), p2: Number(p.prices.p2), p3: Number(p.prices.p3) },
+                  listPrice: meta?.listPrice ?? "",
                 };
+            if (meta?.listPrice) {
+              rememberProductListPrice(runtime?.databaseId, { productId: updatedProduct.id, code: updatedProduct.code }, meta.listPrice, updatedProduct.costExact);
+            }
             editCallback?.(updatedProduct);
             ue.success("Artículo actualizado", {
               description: `${updatedProduct.code} · ${updatedProduct.name}`,

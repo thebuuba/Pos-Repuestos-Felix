@@ -140,6 +140,7 @@ test('E2E Compras: ajuste Black Friday sin límite, prorrateo en costos, Enter=T
   await page.keyboard.press('Enter');
   await page.keyboard.press('Enter');
   await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
   await page.getByRole('cell', { name: /Kit Pistón AX100/ }).waitFor();
 
   // 1b. Salir a Inventario y volver a Compras -> el borrador sigue intacto (suplidor, No. Fact., líneas)
@@ -219,6 +220,7 @@ test('E2E Compras: ajuste Black Friday sin límite, prorrateo en costos, Enter=T
   await page.getByRole('option', { name: 'Suplidor Black Friday SRL' }).click();
   await page.getByLabel('No. factura del suplidor').fill('BF-PRORATE-02');
   await page.getByLabel('Código', { exact: true }).fill('BF-P2-NEW');
+  await page.keyboard.press('Enter');
   await page.keyboard.press('Enter');
   await page.keyboard.press('Enter');
   await page.keyboard.press('Enter');

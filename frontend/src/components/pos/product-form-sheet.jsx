@@ -51,26 +51,33 @@ var LEVEL_LABEL2 = {
   p1: "Precio 1 · Detalle",
   p2: "Precio 2 · Por mayor",
 };
-function fromProduct(p) {
+function fromProduct(p, overrides = null) {
+  const basePrices = p.pricesExact ?? {
+    p1: String(p.prices.p1),
+    p2: String(p.prices.p2),
+    p3: String(p.prices.p3),
+  };
+  const nextP1 = overrides?.p1 !== undefined && overrides.p1 !== "" ? String(overrides.p1) : basePrices.p1;
+  const nextP2 = overrides?.p2 !== undefined && overrides.p2 !== "" ? String(overrides.p2) : basePrices.p2;
   return {
     code: p.code,
-    reference: p.reference ?? "",
+    reference: overrides?.reference !== undefined ? String(overrides.reference) : (p.reference ?? ""),
     altCodes: [...(p.altCodes || [])],
     name: p.name,
     brand: p.brand,
     category: p.category,
     location: p.location,
-    listPrice: "",
-    cost: p.costExact ?? String(p.cost),
+    listPrice: overrides?.listPrice !== undefined ? String(overrides.listPrice) : "",
+    cost: overrides?.cost !== undefined && overrides.cost !== "" ? String(overrides.cost) : (p.costExact ?? String(p.cost)),
     stock: String(p.stock),
-    minStock: String(p.minStock),
+    minStock: overrides?.minStock !== undefined && overrides.minStock !== "" ? String(overrides.minStock) : String(p.minStock),
     notifyMinStock: p.notifyMinStock !== false,
     adjustmentReason: "",
     taxable: p.taxable,
-    prices: p.pricesExact ?? {
-      p1: String(p.prices.p1),
-      p2: String(p.prices.p2),
-      p3: String(p.prices.p3),
+    prices: {
+      p1: nextP1,
+      p2: nextP2,
+      p3: nextP2,
     },
   };
 }
@@ -135,7 +142,7 @@ function ProductFormSheet({
     ? ""
     : (formulaOptions.find((o) => o.formulaId === String(formulas[0]?.id))?.key ?? formulaOptions[0]?.key ?? "");
   const [syncedDraft, setSyncedDraft] = useState(null);
-  const [form, setForm] = useState(() => (open && product ? fromProduct(product) : EMPTY));
+  const [form, setForm] = useState(() => (open && product ? fromProduct(product, draft?.initialOverrides) : EMPTY));
   const [altDraft, setAltDraft] = useState("");
   const [selectedFormulaKey, setSelectedFormulaKey] = useState(defaultFormulaKey);
   const [formulaOpen, setFormulaOpen] = useState(false);
@@ -159,7 +166,7 @@ function ProductFormSheet({
   const targetSync = open ? (draft ?? "__open__") : null;
   if (open && syncedDraft !== targetSync) {
     setSyncedDraft(targetSync);
-    setForm(product ? fromProduct(product) : { ...EMPTY, category: "" });
+    setForm(product ? fromProduct(product, draft?.initialOverrides) : { ...EMPTY, category: "" });
     setAltDraft("");
     setSelectedFormulaKey(defaultFormulaKey);
     setFormulaOpen(false);
@@ -409,7 +416,7 @@ function ProductFormSheet({
     inFlight.current = true;
     setSending(true);
     try {
-      await onSave(payload);
+      await onSave(payload, { listPrice: form.listPrice.trim() });
     } catch (cause) {
       if (cause?.cancelled) return;
       setError(cause?.message || "No se pudo guardar el artículo.");
