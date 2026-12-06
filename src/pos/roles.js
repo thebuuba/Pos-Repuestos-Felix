@@ -22,6 +22,7 @@ export function allowedOperation(role, method, path) {
     '/api/desktop/status', '/api/desktop/pending', '/api/desktop/reconciliation',
     '/api/desktop/archive', '/api/desktop/export', '/api/desktop/printers'].includes(path)) return true;
   if (method === 'GET' && /^\/api\/productos\/[1-9]\d*\/movimientos$/.test(path)) return true;
+  if (method === 'GET' && /^\/api\/caja\/cierres\/[1-9]\d*$/.test(path)) return true;
   if (method === 'PUT' && path === '/api/account') return true;
   if (method === 'POST' && ['/api/ventas', '/api/caja/abrir', '/api/caja/cerrar',
     '/api/caja/movimiento', '/api/clientes', '/api/cuentas/cobros',

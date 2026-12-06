@@ -1,6 +1,7 @@
 import { pbkdf2Sync, randomBytes, timingSafeEqual } from 'node:crypto';
 import { OperationError, fail } from './operation-fields.js';
 import { normalizeRole } from './roles.js';
+import { formatCashBreakdown, normalizeCashBreakdown } from './cash-operations.js';
 
 const PIN_PATTERN = /^\d{4,8}$/;
 const PBKDF2_ITERATIONS = 60000;
@@ -393,6 +394,16 @@ export async function buildAuditForOperation(client, method, path, body, result,
     };
   }
   if (method === 'POST' && path === '/api/caja/abrir') {
+    const parts = [];
+    if (body.nota) parts.push(String(body.nota));
+    if (body.desglose && typeof body.desglose === 'object') {
+      try {
+        const clean = normalizeCashBreakdown(body.desglose);
+        if (clean) parts.push(`Desglose: ${formatCashBreakdown(clean)}`);
+      } catch {
+        /* Ignorar desglose mal formado en bitácora. */
+      }
+    }
     return {
       ...base,
       modulo: 'caja',
@@ -401,12 +412,24 @@ export async function buildAuditForOperation(client, method, path, body, result,
       entidad: 'caja',
       entidadId: result?.id ?? null,
       resumen: `Abrió caja con fondo ${fmtRd(body.monto)}`,
-      detalle: body.nota ? String(body.nota) : '',
+      detalle: parts.join(' · '),
     };
   }
   if (method === 'POST' && path === '/api/caja/cerrar') {
     const diff = Number(result?.counted ?? 0) - Number(result?.expected ?? 0);
     const hasDiff = Math.abs(diff) >= 0.01;
+    const parts = [
+      `Esperado: ${fmtRd(result?.expected)}`,
+      hasDiff ? `Diferencia: ${diff > 0 ? '+' : ''}${fmtRd(diff)}` : 'Cuadre exacto',
+    ];
+    if (body.desglose && typeof body.desglose === 'object') {
+      try {
+        const clean = normalizeCashBreakdown(body.desglose);
+        if (clean) parts.push(`Desglose: ${formatCashBreakdown(clean)}`);
+      } catch {
+        /* Ignorar desglose mal formado en bitácora. */
+      }
+    }
     return {
       ...base,
       modulo: 'caja',
@@ -415,7 +438,7 @@ export async function buildAuditForOperation(client, method, path, body, result,
       entidad: 'caja',
       entidadId: result?.id ?? null,
       resumen: `Cerró caja (contado ${fmtRd(result?.counted)})`,
-      detalle: `Esperado: ${fmtRd(result?.expected)}${hasDiff ? ` · Diferencia: ${diff > 0 ? '+' : ''}${fmtRd(diff)}` : ' · Cuadre exacto'}`,
+      detalle: parts.join(' · '),
     };
   }
   if (method === 'POST' && path === '/api/caja/movimiento') {

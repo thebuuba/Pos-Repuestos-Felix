@@ -119,7 +119,19 @@ function CashCountDialog({ open, onOpenChange, expected, onConfirm, disabled = f
           >
             {"Limpiar conteo"}
           </Button>
-          <Button data-shortcut-submit="true" disabled={disabled || !valid} className="rounded-xl" onClick={() => onConfirm(counted)}>
+          <Button
+            data-shortcut-submit="true"
+            disabled={disabled || !valid}
+            className="rounded-xl"
+            onClick={() => {
+              const breakdown = {};
+              for (const d of [...BILLS, ...COINS]) {
+                const qty = Number(counts[d]) || 0;
+                if (Number.isInteger(qty) && qty > 0) breakdown[String(d)] = qty;
+              }
+              onConfirm(counted, breakdown);
+            }}
+          >
             {"Cerrar caja con "}
             {formatCashMoney(counted)}
           </Button>

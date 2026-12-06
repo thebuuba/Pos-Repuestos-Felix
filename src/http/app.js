@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readAuditLog, readProductMovements, readSnapshot, readTrash, writeOperation } from '../pos/store.js';
+import { readAuditLog, readCashClosureDetail, readProductMovements, readSnapshot, readTrash, writeOperation } from '../pos/store.js';
 import { CURRENT_BACKUP_VERSION, LEGACY_SYNC_BACKUP_VERSION } from '../pos/relational-backup.js';
 import { readSyncBootstrap, writeSyncOperation, retireSyncStream } from '../pos/sync-operations.js';
 import { stateTag, matchesStateTag, bootstrapTag } from '../pos/state-tag.js';
@@ -222,7 +222,8 @@ async function route(request, { pool, hosting, databaseLabel = 'PostgreSQL', rea
       const isAuditRead = request.method === 'GET' && pathname === '/api/bitacora';
       const isSyncBootstrap = request.method === 'GET' && pathname === '/api/sync/bootstrap';
       const productMovementsMatch = request.method === 'GET' ? /^\/api\/productos\/([1-9]\d*)\/movimientos$/.exec(pathname) : null;
-      if (!isBackupRead && !isStateRead && !isTrashRead && !isAuditRead && !isSyncBootstrap && !productMovementsMatch && !['POST', 'PUT', 'DELETE'].includes(request.method)) return json(405, { error: 'Método no permitido.' });
+      const cashClosureMatch = request.method === 'GET' ? /^\/api\/caja\/cierres\/([1-9]\d*)$/.exec(pathname) : null;
+      if (!isBackupRead && !isStateRead && !isTrashRead && !isAuditRead && !isSyncBootstrap && !productMovementsMatch && !cashClosureMatch && !['POST', 'PUT', 'DELETE'].includes(request.method)) return json(405, { error: 'Método no permitido.' });
       const expectedOrigin = hosting.origin || url.origin;
       const origin = request.headers.get('origin');
       if ((origin && origin !== expectedOrigin) || request.headers.get('sec-fetch-site') === 'cross-site') {
@@ -246,6 +247,9 @@ async function route(request, { pool, hosting, databaseLabel = 'PostgreSQL', rea
       }
       if (productMovementsMatch) {
         return json(200, await readProductMovements(pool, Number(productMovementsMatch[1]), { role }));
+      }
+      if (cashClosureMatch) {
+        return json(200, await readCashClosureDetail(pool, Number(cashClosureMatch[1]), { role }));
       }
       if (isSyncBootstrap) {
         const backupVersion = syncBackupVersion(request);

@@ -4,7 +4,15 @@ import { validateState } from './legacy-state.js';
 import { OperationError, fail, text, productCode, id, money, cents, signedCents, wholePesos, quantityUnits, costUnits, decimalUnits } from './operation-fields.js';
 import { contactOperation, restoreContactOperation, settingsOperation } from './contact-operations.js';
 import { backupLayout, exportBackup, rows, tables } from './relational-backup.js';
-import { cashOperation, cashPresentation, lockCash, validateCashRestore } from './cash-operations.js';
+import {
+  breakdownToRows,
+  cashOperation,
+  cashPresentation,
+  cashTurnTotals,
+  lockCash,
+  parseCashBreakdownFromDetalle,
+  validateCashRestore,
+} from './cash-operations.js';
 import { isOwner, MAX_CASHIER_DISCOUNT_BPS } from './roles.js';
 import { accountPayment, addDaysIso, addMonthsIso, ncfSequenceOperation, nextNcfIfActive, returnSaleItems, voidPurchase, voidSale } from './account-operations.js';
 import {
@@ -1045,6 +1053,159 @@ export async function readProductMovements(pool, productId, { limit = 100, role 
         saleId: row.ventaId == null ? null : number(row.ventaId),
         purchaseId: row.compraId == null ? null : number(row.compraId),
         purchaseNumber: row.compraNumero ?? null,
+      })),
+    };
+  } finally {
+    client.release();
+  }
+}
+
+export async function readCashClosureDetail(pool, closureId, { role = 'dueno' } = {}) {
+  const turnId = id(closureId, 'el cierre de caja');
+  const owner = isOwner(role);
+  const client = await pool.connect();
+  try {
+    const turn = (await client.query(
+      `SELECT id, usuario, cajero, fondo::text AS fondo, abierto_en, cerrado_en, cerrado_por,
+              esperado::text AS esperado, contado::text AS contado, ventas::text AS ventas, version
+       FROM public.turnos_caja WHERE id=$1`,
+      [turnId],
+    )).rows[0];
+    if (!turn) fail('El cierre de caja no existe.', 404);
+    const withAudit = await hasAuditTable(client);
+    const hasReturns = Boolean((await client.query(`
+      SELECT 1 FROM information_schema.tables
+      WHERE table_schema='public' AND table_name='devoluciones_venta'
+      LIMIT 1
+    `)).rows[0]);
+
+    const [movesRes, paymentsRes, salesRes, returnsRes, auditRes] = await Promise.all([
+      client.query(
+        `SELECT id, tipo, monto::text AS monto, concepto, usuario, creado_en
+         FROM public.movimientos_caja
+         WHERE caja_id=$1
+         ORDER BY creado_en ASC, id ASC`,
+        [turnId],
+      ),
+      client.query(
+        `SELECT a.id, a.tipo, a.venta_id, a.compra_id, a.metodo_pago, a.monto::text AS monto,
+                a.referencia, a.nota, a.usuario, a.creado_en,
+                v.cliente_nombre,
+                CASE WHEN $2 THEN c.suplidor_nombre ELSE NULL END AS suplidor_nombre,
+                CASE WHEN $2 THEN c.numero ELSE NULL END AS compra_numero
+         FROM public.abonos_cuentas a
+         LEFT JOIN public.ventas v ON v.id = a.venta_id
+         LEFT JOIN public.compras c ON c.id = a.compra_id
+         WHERE a.caja_id=$1
+         ORDER BY a.creado_en ASC, a.id ASC`,
+        [turnId, owner],
+      ),
+      client.query(
+        `SELECT id, cliente_nombre, tipo_comprobante, ncf, condicion, metodo_pago,
+                total::text AS total, descuento::text AS descuento, estado, anulada_en, creado_en
+         FROM public.ventas
+         WHERE caja_id=$1
+         ORDER BY creado_en ASC, id ASC`,
+        [turnId],
+      ),
+      hasReturns
+        ? client.query(
+            `SELECT id, venta_id, metodo_reembolso, motivo, total::text AS total, usuario, creado_en
+             FROM public.devoluciones_venta
+             WHERE caja_id=$1
+             ORDER BY creado_en ASC, id ASC`,
+            [turnId],
+          )
+        : Promise.resolve({ rows: [] }),
+      withAudit
+        ? client.query(
+            `SELECT accion, usuario_nombre, detalle, creado_en
+             FROM public.bitacora_actividad
+             WHERE entidad='caja' AND entidad_id=$1 AND accion IN ('abrir_caja', 'cerrar_caja')
+             ORDER BY id DESC
+             LIMIT 10`,
+            [turnId],
+          )
+        : Promise.resolve({ rows: [] }),
+    ]);
+
+    const closedAt = turn.cerrado_en ? iso(turn.cerrado_en) : null;
+    const calc = cashTurnTotals(turn, salesRes.rows, movesRes.rows, paymentsRes.rows, closedAt);
+    const closedMs = closedAt ? new Date(closedAt).getTime() : null;
+    const voidedSales = salesRes.rows.filter(
+      v => v.estado === 'anulada' && (closedMs === null || !v.anulada_en || new Date(v.anulada_en).getTime() <= closedMs),
+    );
+    const voidedTotal = Number(money(voidedSales.reduce((acc, v) => acc + cents(v.total), 0n)));
+
+    const openAudit = auditRes.rows.find(r => r.accion === 'abrir_caja') || null;
+    const closeAudit = auditRes.rows.find(r => r.accion === 'cerrar_caja') || null;
+    const openingMap = openAudit ? parseCashBreakdownFromDetalle(openAudit.detalle) : null;
+    const closingMap = closeAudit ? parseCashBreakdownFromDetalle(closeAudit.detalle) : null;
+
+    const mergedMovements = [
+      ...movesRes.rows.map(m => ({
+        id: `mov-${m.id}`,
+        source: 'movimiento',
+        type: m.tipo,
+        amount: Number(m.monto),
+        description: m.concepto || (m.tipo === 'entrada' ? 'Entrada de caja' : 'Salida de caja'),
+        date: iso(m.creado_en),
+      })),
+      ...paymentsRes.rows
+        .filter(a => a.metodo_pago === 'efectivo')
+        .map(a => {
+          const isCobro = a.tipo === 'cobro';
+          const who = isCobro
+            ? (a.cliente_nombre ? `Cobro · ${a.cliente_nombre}` : `Cobro factura #${a.venta_id}`)
+            : owner && a.suplidor_nombre
+              ? `Pago · ${a.suplidor_nombre}${a.compra_numero ? ` (${a.compra_numero})` : ''}`
+              : 'Pago a suplidor';
+          const extra = isCobro || owner ? [a.referencia, a.nota].filter(Boolean).join(' · ') : '';
+          return {
+            id: `abono-${a.id}`,
+            source: 'abono',
+            type: a.tipo,
+            amount: Number(a.monto),
+            description: extra ? `${who} — ${extra}` : who,
+            date: iso(a.creado_en),
+          };
+        }),
+    ].sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+
+    const expectedVal = turn.cerrado_en ? Number(turn.esperado) : calc.summary.expected;
+    const countedVal = turn.cerrado_en ? Number(turn.contado) : null;
+    const diffVal = countedVal === null ? null : (Math.round(countedVal * 100) - Math.round(expectedVal * 100)) / 100;
+
+    return {
+      closure: {
+        id: number(turn.id),
+        open: turn.cerrado_en === null,
+        openedAt: iso(turn.abierto_en),
+        closedAt,
+        cashier: turn.cajero,
+        closedBy: closeAudit?.usuario_nombre || turn.cajero,
+        opening: Number(turn.fondo),
+        expected: expectedVal,
+        counted: countedVal,
+        difference: diffVal,
+        sales: turn.cerrado_en ? Number(turn.ventas) : calc.summary.cashSales + calc.summary.cardSales + calc.summary.transferSales + calc.summary.creditSales,
+      },
+      summary: {
+        ...calc.summary,
+        voidedCount: voidedSales.length,
+        voidedTotal,
+      },
+      openingBreakdown: openingMap !== null ? breakdownToRows(openingMap) : null,
+      closingBreakdown: closingMap !== null ? breakdownToRows(closingMap) : null,
+      movements: mergedMovements,
+      refunds: returnsRes.rows.map(r => ({
+        id: number(r.id),
+        saleId: number(r.venta_id),
+        method: r.metodo_reembolso,
+        reason: r.motivo || '',
+        amount: Number(r.total),
+        user: r.usuario || '',
+        date: iso(r.creado_en),
       })),
     };
   } finally {

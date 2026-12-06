@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { memoryPool } from './memory-pool.js';
 import { migrateDatabase } from '../db/migrations.js';
-import { canonical, readAuditLog, readProductMovements, readSnapshot, readTrash, snapshotVersion, writeOperation } from '../pos/store.js';
+import { canonical, readAuditLog, readCashClosureDetail, readProductMovements, readSnapshot, readTrash, snapshotVersion, writeOperation } from '../pos/store.js';
 import { CURRENT_BACKUP_VERSION, tables, rows as exportRows } from '../pos/relational-backup.js';
 import { cashHeadFromBackup, isCashSyncOperation, operationEffect } from '../pos/sync-operations.js';
 import { stateTag } from '../pos/state-tag.js';
@@ -114,6 +114,10 @@ export class DesktopEngine {
   async productMovements(productId, role = 'dueno') {
     if (!this.pool) throw failure('Conecta este equipo e inicia sesión una vez para descargar los datos del negocio.', 503);
     return readProductMovements(this.pool, productId, { role });
+  }
+  async cashClosureDetail(closureId, role = 'dueno') {
+    if (!this.pool) throw failure('Conecta este equipo e inicia sesión una vez para descargar los datos del negocio.', 503);
+    return readCashClosureDetail(this.pool, closureId, { role });
   }
   async trash() {
     if (!this.pool) throw failure('Conecta este equipo e inicia sesión una vez para descargar los datos del negocio.', 503);

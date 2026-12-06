@@ -412,6 +412,15 @@ export function desktopServer(engine, remote, assetsDirectory, desktopHost = nul
           return send(200, await engine.productMovements(Number(productMovementsMatch[1]), role));
         });
       }
+      const cashClosureMatch = request.method === 'GET' ? /^\/api\/caja\/cierres\/([1-9]\d*)$/.exec(path) : null;
+      if (cashClosureMatch) {
+        if (!engine.pool && syncing) await syncing.catch(() => {});
+        return await engine.serial(async () => {
+          const profile = requireAccess();
+          const role = normalizeRole(profile.role);
+          return send(200, await engine.cashClosureDetail(Number(cashClosureMatch[1]), role));
+        });
+      }
       if (path === '/api/papelera' && request.method === 'GET') {
         if (!engine.pool && syncing) await syncing.catch(() => {});
         return await engine.serial(async () => {

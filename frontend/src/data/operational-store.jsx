@@ -281,6 +281,27 @@ function actions(client) {
         window.clearTimeout(timer);
       }
     },
+    fetchCashClosureDetail: async (closureId) => {
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 15000);
+      try {
+        const response = await fetch('/api/caja/cierres/' + encodeURIComponent(String(closureId)), {
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.error || 'No se pudo cargar el detalle del cierre de caja.');
+        return body;
+      } catch (err) {
+        if (err?.name === 'AbortError') throw new Error('Tiempo de espera agotado al consultar el cierre de caja.');
+        if (err instanceof TypeError || /failed to fetch|networkerror|load failed/i.test(String(err?.message || ''))) {
+          throw new Error('Sin conexión al servidor. No se pudo cargar el detalle del cierre.');
+        }
+        throw err;
+      } finally {
+        window.clearTimeout(timer);
+      }
+    },
     fetchProductMovements: async (productId) => {
       const controller = new AbortController();
       const timer = window.setTimeout(() => controller.abort(), 15000);

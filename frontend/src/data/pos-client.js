@@ -232,9 +232,23 @@ function checkPayload(method, resource, payload) {
     return;
   }
   if (resource.startsWith('caja/')) {
-    const fields = resource === 'caja/abrir' ? { monto: amount } : resource === 'caja/cerrar'
-      ? { cajaId: id, version: id, conteo: amount }
-      : { cajaId: id, version: id, tipo: oneOf('entrada','salida'), monto: value => amount(value) && Number(value) > 0, concepto: name };
+    const validCashBreakdown = value => {
+      if (value === null || value === undefined || typeof value !== 'object' || Array.isArray(value)) return false;
+      const allowedDenoms = new Set(['2000', '1000', '500', '200', '100', '50', '25', '10', '5', '1']);
+      return Object.entries(value).every(([k, v]) => allowedDenoms.has(k) && Number.isInteger(v) && v >= 0 && v <= 999999);
+    };
+    if (resource === 'caja/abrir') {
+      const allowed = { monto: amount, desglose: validCashBreakdown };
+      if (!Object.hasOwn(payload, 'monto') || Object.entries(payload).some(([k, v]) => !allowed[k] || !allowed[k](v))) invalid();
+      return;
+    }
+    if (resource === 'caja/cerrar') {
+      const allowed = { cajaId: id, version: id, conteo: amount, desglose: validCashBreakdown };
+      const req = ['cajaId', 'version', 'conteo'];
+      if (req.some(k => !Object.hasOwn(payload, k)) || Object.entries(payload).some(([k, v]) => !allowed[k] || !allowed[k](v))) invalid();
+      return;
+    }
+    const fields = { cajaId: id, version: id, tipo: oneOf('entrada','salida'), monto: value => amount(value) && Number(value) > 0, concepto: name };
     if (Object.keys(payload).length !== Object.keys(fields).length || !complete(payload, fields)) invalid();
     return;
   }

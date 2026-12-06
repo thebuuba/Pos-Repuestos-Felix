@@ -1,5 +1,75 @@
 import { cents, decimalUnits, money, wholePesos, roundPesoCents, id, text, fail } from './operation-fields.js';
 
+export const CASH_DENOMINATIONS = [2000, 1000, 500, 200, 100, 50, 25, 10, 5, 1];
+const ALLOWED_DENOM_KEYS = new Set(CASH_DENOMINATIONS.map(String));
+
+export function normalizeCashBreakdown(raw, expectedTotalCents = null) {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    fail('Revisa el desglose de billetes y monedas.');
+  }
+  const clean = {};
+  let sumPesos = 0n;
+  for (const [key, value] of Object.entries(raw)) {
+    if (!ALLOWED_DENOM_KEYS.has(key)) fail('Denominación de billete o moneda no admitida.');
+    if (value === '' || value === null || value === undefined) continue;
+    const str = String(value).trim();
+    if (!/^\d{1,6}$/.test(str)) fail('La cantidad de billetes y monedas debe ser un número entero.');
+    const qty = Number.parseInt(str, 10);
+    if (!Number.isSafeInteger(qty) || qty < 0 || qty > 999999) fail('Cantidad inválida en el desglose de efectivo.');
+    if (qty > 0) {
+      clean[key] = qty;
+      sumPesos += BigInt(key) * BigInt(qty);
+    }
+  }
+  if (expectedTotalCents !== null && sumPesos * 100n !== expectedTotalCents) {
+    fail('El desglose de billetes y monedas no coincide con el total indicado.');
+  }
+  return clean;
+}
+
+export function formatCashBreakdown(breakdown) {
+  if (!breakdown || typeof breakdown !== 'object') return '';
+  const parts = [];
+  for (const denom of CASH_DENOMINATIONS) {
+    const qty = Number(breakdown[String(denom)] ?? breakdown[denom] ?? 0);
+    if (Number.isSafeInteger(qty) && qty > 0) parts.push(`${denom}×${qty}`);
+  }
+  return parts.length ? parts.join(', ') : 'sin billetes ni monedas (RD$ 0)';
+}
+
+export function parseCashBreakdownFromDetalle(detalle) {
+  if (typeof detalle !== 'string' || !detalle) return null;
+  const marker = /Desglose:\s*([^\n·]+)/i.exec(detalle);
+  if (!marker) return null;
+  const raw = marker[1].trim();
+  if (/^sin billetes ni monedas/i.test(raw)) return {};
+  const result = {};
+  for (const part of raw.split(',')) {
+    const m = /^\s*(\d+)\s*[×xX*]\s*(\d+)\s*$/.exec(part);
+    if (!m || !ALLOWED_DENOM_KEYS.has(m[1])) continue;
+    const qty = Number.parseInt(m[2], 10);
+    if (Number.isSafeInteger(qty) && qty > 0) result[m[1]] = qty;
+  }
+  return Object.keys(result).length > 0 ? result : null;
+}
+
+export function breakdownToRows(breakdown) {
+  if (!breakdown || typeof breakdown !== 'object') return null;
+  return CASH_DENOMINATIONS
+    .map(denom => {
+      const qty = Number(breakdown[String(denom)] ?? breakdown[denom] ?? 0);
+      if (!Number.isSafeInteger(qty) || qty <= 0) return null;
+      return {
+        denom,
+        kind: denom >= 50 ? 'billete' : 'moneda',
+        qty,
+        subtotal: denom * qty,
+      };
+    })
+    .filter(Boolean);
+}
+
 const emptySummary = () => ({ opening: 0, cashSales: 0, cardSales: 0, transferSales: 0, creditSales: 0,
   entradas: 0, salidas: 0, cobros: 0, pagos: 0, expected: 0, roundingAdjustment: 0, invoices: 0 });
 const iso = date => date instanceof Date ? date.toISOString() : date;
@@ -30,6 +100,9 @@ function totals(turn, sales, movements, payments = [], closedAt = null) {
     roundingAdjustment: Number(decimalUnits(roundingAdjustment, 2)),
     invoices: activeSales.length,
   } };
+}
+export function cashTurnTotals(turn, sales, movements, payments = [], closedAt = null) {
+  return totals(turn, sales, movements, payments, closedAt);
 }
 export function cashPresentation(data) {
   const turn = data.turnos_caja.find(row => row.cerrado_en === null);
@@ -73,7 +146,9 @@ export async function lockCash(client, cajaId, version, occurredAt = null) {
 export async function cashOperation(client, path, body, actor, occurredAt = null) {
   const user = text(actor.id, 'el usuario de caja');
   if (path === '/api/caja/abrir') {
-    const amount = money(wholePesos(body.monto, 'el fondo inicial'));
+    const openingCents = wholePesos(body.monto, 'el fondo inicial');
+    normalizeCashBreakdown(body.desglose, openingCents);
+    const amount = money(openingCents);
     await client.query('SELECT pg_advisory_xact_lock(74198233)');
     if ((await client.query('SELECT 1 FROM turnos_caja WHERE cerrado_en IS NULL')).rowCount) fail('Ya hay un turno de caja abierto. Actualiza los datos.', 409);
     if (occurredAt) {
@@ -101,6 +176,7 @@ export async function cashOperation(client, path, body, actor, occurredAt = null
     return { id: Number(row.id) };
   }
   const counted = wholePesos(body.conteo, 'el conteo');
+  normalizeCashBreakdown(body.desglose, counted);
   const row = (await client.query(`UPDATE turnos_caja SET cerrado_en=COALESCE($6::timestamptz,clock_timestamp()),cerrado_por=$2,esperado=$3,contado=$4,ventas=$5,version=version+1
     WHERE id=$1 RETURNING *`, [turn.id, user, money(summary.expected), money(counted), money(summary.sales), occurredAt])).rows[0];
   return closure(row);

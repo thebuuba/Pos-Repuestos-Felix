@@ -22,10 +22,11 @@ import { SectionCard } from "../components/pos/section-card.jsx";
 import { Wallet } from "lucide-react";
 import { EmptyState } from "../components/pos/section-card.jsx";
 import { cn } from "../lib/utils.js";
-import { History } from "lucide-react";
+import { History, ChevronRight } from "lucide-react";
 import { formatDateTime } from "../lib/accounts.js";
 import { CashCountDialog } from "../components/pos/cash-count-dialog.jsx";
 import { CashMovementDialog } from "../components/pos/cash-movement-dialog.jsx";
+import { CashClosureDetailDialog } from "../components/pos/cash-closure-detail-dialog.jsx";
 import { isEditableElement, isTouchMobile } from "../data/keyboard-shortcuts.js";
 import { useNavigate } from "react-router-dom";
 import { canUsePhysicalDrawer, openPhysicalCashDrawer } from "../data/cash-drawer.js";
@@ -91,6 +92,7 @@ function CashRegisterPage() {
     openCash,
     closeCash,
     addCashMovement,
+    fetchCashClosureDetail,
   } = usePosStore();
   const navigate = useNavigate();
   const [denomCounts, setDenomCounts] = useState(() => defaultDenomCounts());
@@ -120,6 +122,7 @@ function CashRegisterPage() {
   );
   const [countOpen, setCountOpen] = useState(false);
   const [moveOpen, setMoveOpen] = useState(false);
+  const [selectedClosure, setSelectedClosure] = useState(null);
   const [sending, setSending] = useState(null);
   const [failure, setFailure] = useState(null);
   const inFlight = useRef(false);
@@ -153,9 +156,24 @@ function CashRegisterPage() {
     try {
       let result;
       if (retry) result = await failure.retry();
-      else if (kind === "open") result = await openCash(runtime ? { databaseId: runtime.databaseId, monto: args.amount } : Number(args.amount));
-      else if (kind === "close") result = await closeCash(runtime ? {
-        databaseId: runtime.databaseId, cajaId: cashSession.id, version: cashSession.version, conteo: args.counted,
+      else if (kind === "open") {
+        let openingBreakdown;
+        if (runtime && sumDenomCounts(denomCounts) === Number(args.amount)) {
+          openingBreakdown = {};
+          for (const d of OPENING_DENOMINATIONS) {
+            const qty = Math.floor(Number(denomCounts[d.value]) || 0);
+            if (qty > 0) openingBreakdown[String(d.value)] = qty;
+          }
+        }
+        result = await openCash(runtime
+          ? { databaseId: runtime.databaseId, monto: args.amount, ...(openingBreakdown ? { desglose: openingBreakdown } : {}) }
+          : Number(args.amount));
+      } else if (kind === "close") result = await closeCash(runtime ? {
+        databaseId: runtime.databaseId,
+        cajaId: cashSession.id,
+        version: cashSession.version,
+        conteo: args.counted,
+        ...(args.breakdown ? { desglose: args.breakdown } : {}),
       } : args.counted);
       else result = await (runtime ? addCashMovement({ databaseId: runtime.databaseId, cajaId: cashSession.id,
         version: cashSession.version, tipo: args.type, monto: args.amount, concepto: args.description })
@@ -524,6 +542,7 @@ function CashRegisterPage() {
       )}
       <SectionCard
         title="Cierres anteriores"
+        description={closures.length > 0 ? "Haz clic en un cierre para ver billetes, entradas, salidas y ventas del turno." : undefined}
         icon={History}
         bodyClassName="p-0 pt-4"
       >
@@ -557,8 +576,17 @@ function CashRegisterPage() {
                 const diff = (Math.round(c.counted * 100) - Math.round(c.expected * 100)) / 100;
                 return (
                   <tr
-                    className="border-b border-border last:border-0"
                     key={c.id}
+                    tabIndex={0}
+                    title={`Ver detalle del cierre ${formatDateTime(c.closedAt)}`}
+                    onClick={() => setSelectedClosure(c)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setSelectedClosure(c);
+                      }
+                    }}
+                    className="cursor-pointer border-b border-border transition-colors last:border-0 hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:outline-none"
                   >
                     <td className="px-5 py-3 font-medium">
                       {formatDateTime(c.closedAt)}
@@ -576,19 +604,22 @@ function CashRegisterPage() {
                       {formatCashMoney(c.counted)}
                     </td>
                     <td className="px-5 py-3 text-right">
-                      <span
-                        className={cn(
-                          "rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums",
-                          diff === 0
-                            ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
-                            : diff > 0
-                              ? "bg-amber-500/10 text-amber-700 dark:text-amber-400"
-                              : "bg-accent text-primary",
-                        )}
-                      >
-                        {diff === 0
-                          ? "Cuadrada"
-                          : `${diff > 0 ? "+" : "−"} ${formatCashMoney(Math.abs(diff))}`}
+                      <span className="inline-flex items-center justify-end gap-1.5">
+                        <span
+                          className={cn(
+                            "rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums",
+                            diff === 0
+                              ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                              : diff > 0
+                                ? "bg-amber-500/10 text-amber-700 dark:text-amber-400"
+                                : "bg-accent text-primary",
+                          )}
+                        >
+                          {diff === 0
+                            ? "Cuadrada"
+                            : `${diff > 0 ? "+" : "−"} ${formatCashMoney(Math.abs(diff))}`}
+                        </span>
+                        <ChevronRight className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
                       </span>
                     </td>
                   </tr>
@@ -621,7 +652,14 @@ function CashRegisterPage() {
         failure={failure?.kind === "close" ? failure : null}
         onRetry={retry}
         retryDisabled={!!sending || runtime?.busy}
-        onConfirm={(counted) => submit("close", { counted })}
+        onConfirm={(counted, breakdown) => submit("close", { counted, breakdown })}
+      />
+      <CashClosureDetailDialog
+        closure={selectedClosure}
+        open={Boolean(selectedClosure)}
+        onOpenChange={(open) => !open && setSelectedClosure(null)}
+        fetchDetail={fetchCashClosureDetail}
+        fallbackMovements={cashMovements}
       />
       <CashMovementDialog
         open={moveOpen}
