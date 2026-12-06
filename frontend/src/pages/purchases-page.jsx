@@ -253,7 +253,9 @@ function PurchasesPage() {
             if (!open) setEditCallback(null);
           }}
           draft={editDraft}
+          suppliers={suppliers}
           formulas={formulas}
+          operational={Boolean(runtime)}
           rounding={settings.rounding}
           restockInsight={editDraft?.product && restockInsights ? restockInsights.byProductId.get(editDraft.product.id) ?? null : null}
           pinEditActive={pinProtected}

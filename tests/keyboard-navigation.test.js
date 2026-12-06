@@ -164,7 +164,7 @@ test('E2E operación completa por teclado: navegación, Ctrl+K, Inventario, Caja
     await page.waitForFunction(() => document.activeElement?.getAttribute('data-sale-received') === 'true');
     await page.keyboard.press('F8'); // 2da vez llena Exacto
     const receivedVal = await page.getByLabel('Monto recibido').inputValue();
-    assert.equal(receivedVal, '486', 'F8 dos veces debe llenar el monto exacto con P2 y 10% de descuento (540 - 54 = 486)');
+    assert.equal(receivedVal, '485', 'F8 dos veces debe llenar el monto exacto con P2 y 10% de descuento redondeado de 5 en 5 (540 - 54 = 486 -> 485)');
 
     await page.keyboard.press('Enter'); // Cobra directo desde Monto recibido
     const receiptDialog = page.getByRole('dialog');

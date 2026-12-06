@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { PosStoreContext } from './pos-context.jsx';
 import { catalogCategories } from './catalog-options.js';
 import { purchaseOperation } from './operational-purchases.js';
-import { compareSuppliers } from '../lib/suppliers.js';
+import { compareFormulas, compareSuppliers } from '../lib/suppliers.js';
 import { isOwner, normalizeRole } from '../../../src/pos/roles.js';
 
 const adaptedProductCache = new WeakMap();
@@ -455,11 +455,25 @@ export function OperationalStoreProvider({ client, children }) {
       .sort(compareSuppliers) ?? [],
     [rawState?.suplidores, databaseId],
   );
-  const formulas = useMemo(
-    () => rawState?.formulas.map(f => ({ ...recordIdentity(f, databaseId), name: f.nombre, costFactor: f.factorCosto,
-      margins: { p1: f.recargo1, p2: f.recargo2, p3: f.recargo3 } })) ?? [],
-    [rawState?.formulas, databaseId],
-  );
+  const formulas = useMemo(() => {
+    const supplierNameByFormulaId = new Map();
+    for (const s of suppliers) {
+      if (s.formulaId != null && !supplierNameByFormulaId.has(String(s.formulaId))) {
+        supplierNameByFormulaId.set(String(s.formulaId), s.name);
+      }
+    }
+    return (rawState?.formulas ?? [])
+      .map(f => ({
+        ...recordIdentity(f, databaseId),
+        name: f.nombre,
+        costFactor: f.factorCosto,
+        margins: { p1: f.recargo1, p2: f.recargo2, p3: f.recargo3 },
+      }))
+      .sort((a, b) => compareFormulas(
+        { ...a, sortName: supplierNameByFormulaId.get(String(a.id)) ?? a.name },
+        { ...b, sortName: supplierNameByFormulaId.get(String(b.id)) ?? b.name },
+      ));
+  }, [rawState?.formulas, suppliers, databaseId]);
   const settings = useMemo(() => {
     const config = rawState?.configuracion;
     return {

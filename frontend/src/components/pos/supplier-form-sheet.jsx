@@ -78,7 +78,14 @@ function SupplierFormSheet({
     });
     if (linked) {
       setCalcDraft(formulaFromRecord(linked));
-      setCalcNameEdited(true);
+      const trimmedLinked = String(linked.name ?? "").trim().toLowerCase();
+      const trimmedSupplier = supplierName.trim().toLowerCase();
+      const autoNamed = !trimmedLinked
+        || trimmedLinked === `fórmula ${trimmedSupplier}`
+        || trimmedLinked === `formula ${trimmedSupplier}`
+        || trimmedLinked === trimmedSupplier;
+      const shared = (formulaUsage[linked.id] ?? 0) > 1;
+      setCalcNameEdited(!autoNamed || shared);
     } else {
       setCalcDraft({
         name: supplierName.trim() ? `Fórmula ${supplierName.trim()}` : "",

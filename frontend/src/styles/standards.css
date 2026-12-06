@@ -2939,6 +2939,44 @@ tbody > tr[data-arrow-focus="true"]:focus {
   }
 }
 
+/* Formulario Nuevo / Editar artículo adaptado a 13 pulgadas y selector buscable de fórmula */
+@media (min-width: 640px) {
+  .product-form-sheet {
+    max-width: 36rem;
+  }
+}
+.product-formula-listbox {
+  max-height: 13.5rem;
+  overflow-y: auto;
+}
+.product-pricing-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+@media (max-width: 359px) {
+  .product-pricing-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-height: 820px) {
+  .product-form-sheet .product-form-header {
+    padding-top: 0.875rem;
+    padding-bottom: 0.875rem;
+  }
+  .product-form-sheet .product-form-body {
+    padding-top: 0.875rem;
+    padding-bottom: 0.875rem;
+  }
+  .product-form-sheet .product-form-footer {
+    padding-top: 0.75rem;
+    padding-bottom: 0.75rem;
+  }
+  .product-formula-listbox {
+    max-height: 12rem;
+  }
+}
+
 /* Impresión consolidada (evita CSS chunks huérfanos en rutas lazy, corrige modo oscuro,
    desbloquea overflow de Radix Dialog en recibos largos, habilita print:hidden y ofrece respaldo sin :has()). */
 @media print {

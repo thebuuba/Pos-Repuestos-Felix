@@ -22,7 +22,7 @@ import { computeRecentOutOfStock } from "../data/smart-notifications.js";
 const wholeMoney = new Intl.NumberFormat("es-DO", { maximumFractionDigits: 0 });
 const roundedValue = millionths => decimalUnits((millionths + 5000n) / 10000n, 2);
 function InventoryPage() {
-  const { products, sales = [], categories, formulas, settings, saveProduct, deleteProduct, restoreDeleted, fetchProductMovements, runtime } =
+  const { products, sales = [], categories, suppliers = [], formulas, settings, saveProduct, deleteProduct, restoreDeleted, fetchProductMovements, runtime } =
     usePosStore();
   const isOwner = !runtime || runtime.isOwner;
   const pinProtected = Boolean(runtime && isOwner && settings.pinEditActive);
@@ -180,7 +180,9 @@ function InventoryPage() {
         open={sheetOpen}
         onOpenChange={setSheetOpen}
         draft={draft}
+        suppliers={suppliers}
         formulas={formulas}
+        operational={Boolean(runtime)}
         rounding={settings.rounding}
         restockInsight={draft?.product && restockInsights ? restockInsights.byProductId.get(draft.product.id) ?? null : null}
         pinEditActive={pinProtected}

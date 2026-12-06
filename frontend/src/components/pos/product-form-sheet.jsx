@@ -1,5 +1,7 @@
 // Recovered from the approved Polymet reference; see docs/design/polymet-reference.json.
-import { ACTIVE_PRICE_KEYS, cascadeFromCost, formulaSummary, marginPct } from "../../lib/pricing.js";
+import { cascadeFromCost, cascadeFromListPrice, formulaSummary, marginPct } from "../../lib/pricing.js";
+import { buildFormulaOptions, filterFormulaOptions } from "../../lib/suppliers.js";
+import { cleanPurchaseDecimal, evaluatePurchaseDivision } from "../../data/operational-purchases.js";
 import { Sheet } from "../ui/sheet.jsx";
 import { SheetContent } from "../ui/sheet.jsx";
 import { SheetHeader } from "../ui/sheet.jsx";
@@ -9,13 +11,8 @@ import { Field } from "./form-field.jsx";
 import { Input } from "../ui/input.jsx";
 import { cn } from "../../lib/utils.js";
 import { inputClass } from "./form-field.jsx";
-import { Select } from "../ui/select.jsx";
-import { SelectTrigger } from "../ui/select.jsx";
-import { SelectValue } from "../ui/select.jsx";
-import { SelectContent } from "../ui/select.jsx";
-import { SelectItem } from "../ui/select.jsx";
 import { Button } from "../ui/button.jsx";
-import { Eye, EyeOff, Sparkles } from "lucide-react";
+import { Check, ChevronDown, Eye, EyeOff, Search, Sparkles, X } from "lucide-react";
 import { formatMoney, formatNumber } from "../../lib/format.js";
 import { Switch } from "../ui/switch.jsx";
 import { SheetFooter } from "../ui/sheet.jsx";
@@ -29,6 +26,7 @@ const EMPTY = {
   brand: "",
   category: "",
   location: "",
+  listPrice: "",
   cost: "",
   stock: "0",
   minStock: "5",
@@ -48,6 +46,7 @@ const ADJUSTMENT_SUGGESTIONS = [
   "Devolución",
   "Error de digitación",
 ];
+const PRICE_FIELD_ORDER = ["p2", "p1"];
 var LEVEL_LABEL2 = {
   p1: "Precio 1 · Detalle",
   p2: "Precio 2 · Por mayor",
@@ -61,6 +60,7 @@ function fromProduct(p) {
     brand: p.brand,
     category: p.category,
     location: p.location,
+    listPrice: "",
     cost: p.costExact ?? String(p.cost),
     stock: String(p.stock),
     minStock: String(p.minStock),
@@ -96,11 +96,27 @@ function validUnit(value) {
     throw error;
   }
 }
+function parseListPriceInput(raw) {
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed) return { ok: true, value: "", division: false };
+  const parsed = evaluatePurchaseDivision(trimmed);
+  if (parsed.isExpression) {
+    if (parsed.error) return { ok: false, error: parsed.error, division: true };
+    return { ok: true, value: parsed.exactValue, division: true };
+  }
+  const decimal = normalizeDecimal(parsed.value);
+  if (!validUnit(decimal)) {
+    return { ok: false, error: "Usa un importe válido con hasta cuatro decimales", division: false };
+  }
+  return { ok: true, value: decimal, division: false };
+}
 function ProductFormSheet({
   open,
   onOpenChange,
   draft,
-  formulas,
+  suppliers = [],
+  formulas = [],
+  operational = false,
   rounding,
   restockInsight = null,
   pinEditActive = false,
@@ -111,10 +127,20 @@ function ProductFormSheet({
   const categoryChoices = product?.category && !categories.includes(product.category)
     ? [product.category, ...categories]
     : categories;
+  const formulaOptions = useMemo(
+    () => buildFormulaOptions(formulas, suppliers, formulaSummary),
+    [formulas, suppliers],
+  );
+  const defaultFormulaKey = operational
+    ? ""
+    : (formulaOptions.find((o) => o.formulaId === String(formulas[0]?.id))?.key ?? formulaOptions[0]?.key ?? "");
   const [syncedDraft, setSyncedDraft] = useState(null);
   const [form, setForm] = useState(() => (open && product ? fromProduct(product) : EMPTY));
   const [altDraft, setAltDraft] = useState("");
-  const [formulaId, setFormulaId] = useState(String(formulas[0]?.id ?? ""));
+  const [selectedFormulaKey, setSelectedFormulaKey] = useState(defaultFormulaKey);
+  const [formulaOpen, setFormulaOpen] = useState(false);
+  const [formulaQuery, setFormulaQuery] = useState("");
+  const [formulaHighlight, setFormulaHighlight] = useState(0);
   const [submitted, setSubmitted] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState(null);
@@ -122,6 +148,11 @@ function ProductFormSheet({
   const [showStockValue, setShowStockValue] = useState(false);
   const inFlight = useRef(false);
   const fields = useRef(null);
+  const formulaBoxRef = useRef(null);
+  const formulaTriggerRef = useRef(null);
+  const formulaSearchRef = useRef(null);
+  const formulaListRef = useRef(null);
+  const listPriceInputRef = useRef(null);
   const formId = useId();
   const fieldId = (key) => `${formId}-${key}`;
   const locked = sending || retryPayload !== null;
@@ -130,42 +161,163 @@ function ProductFormSheet({
     setSyncedDraft(targetSync);
     setForm(product ? fromProduct(product) : { ...EMPTY, category: "" });
     setAltDraft("");
+    setSelectedFormulaKey(defaultFormulaKey);
+    setFormulaOpen(false);
+    setFormulaQuery("");
+    setFormulaHighlight(0);
     setSubmitted(false);
     setError(null);
     setRetryPayload(null);
     setShowStockValue(false);
   } else if (!open && syncedDraft !== null) {
     setSyncedDraft(null);
+    setFormulaOpen(false);
   }
+  useEffect(() => {
+    if (!formulaOpen) return undefined;
+    const onPointerDown = (event) => {
+      if (formulaBoxRef.current && !formulaBoxRef.current.contains(event.target)) {
+        setFormulaOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    const frame = window.requestAnimationFrame(() => {
+      formulaBoxRef.current?.scrollIntoView({ block: "nearest" });
+      formulaSearchRef.current?.focus();
+    });
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      window.cancelAnimationFrame(frame);
+    };
+  }, [formulaOpen]);
   const set = (key, value) =>
     setForm((f) => ({
       ...f,
       [key]: value,
     }));
   const unitError = "Usa un importe válido con hasta cuatro decimales";
+  const selectedFormulaOption = useMemo(() => {
+    if (!selectedFormulaKey) return null;
+    return (
+      formulaOptions.find((o) => o.key === selectedFormulaKey)
+      ?? formulaOptions.find((o) => o.formulaId === selectedFormulaKey)
+      ?? null
+    );
+  }, [formulaOptions, selectedFormulaKey]);
+  const formula = selectedFormulaOption?.formula ?? null;
+  const filteredFormulaOptions = useMemo(
+    () => filterFormulaOptions(formulaOptions, formulaQuery),
+    [formulaOptions, formulaQuery],
+  );
+  useEffect(() => {
+    if (!formulaOpen || !formulaListRef.current) return;
+    const activeItem = formulaListRef.current.querySelector(`[data-formula-index="${formulaHighlight}"]`);
+    activeItem?.scrollIntoView({ block: "nearest" });
+  }, [formulaOpen, formulaHighlight]);
+  const formulaPlaceholder = useMemo(() => {
+    const sample = formulaOptions[0]?.label;
+    if (sample) return `Ej. ${sample}`;
+    return "Ej. 01 IMPORTADORA · buscar por número o nombre";
+  }, [formulaOptions]);
+  const listTrimmed = form.listPrice.trim();
+  const listParsed = useMemo(() => parseListPriceInput(listTrimmed), [listTrimmed]);
   const costDecimal = normalizeDecimal(form.cost);
   const validCost = validUnit(costDecimal);
   const cost = validCost ? Number(costDecimal) : 0;
-  const formula = formulas.find((f) => String(f.id) === formulaId) ?? formulas[0];
   let suggested, suggestionError;
-  if (formula && form.cost !== "") {
-    if (!validCost) suggestionError = unitError;
-    else if (cost > 0) {
-      try {
-        const calc = cascadeFromCost(costDecimal, formula, rounding);
-        suggested = { p1: Number(calc.prices.p1), p2: Number(calc.prices.p2) };
-      } catch (cause) {
-        suggestionError = cause.message;
+  if (formula) {
+    if (listTrimmed !== "") {
+      if (!listParsed.ok) {
+        suggestionError = listParsed.error;
+      } else if (Number(listParsed.value) > 0) {
+        try {
+          const calc = cascadeFromListPrice(listParsed.value, formula, rounding);
+          suggested = {
+            cost: cleanPurchaseDecimal(calc.costExact),
+            p1: Number(calc.prices.p1),
+            p2: Number(calc.prices.p2),
+          };
+        } catch (cause) {
+          suggestionError = cause.message;
+        }
+      }
+    } else if (form.cost !== "") {
+      if (!validCost) suggestionError = unitError;
+      else if (cost > 0) {
+        try {
+          const calc = cascadeFromCost(costDecimal, formula, rounding);
+          suggested = { p1: Number(calc.prices.p1), p2: Number(calc.prices.p2) };
+        } catch (cause) {
+          suggestionError = cause.message;
+        }
       }
     }
+  } else if (listTrimmed !== "" && !listParsed.ok) {
+    suggestionError = listParsed.error;
   }
+  const applyFromListPrice = (rawList, activeFormula) => {
+    if (!activeFormula) return;
+    const trimmed = String(rawList ?? "").trim();
+    if (!trimmed) return;
+    const parsed = parseListPriceInput(trimmed);
+    if (!parsed.ok || !(Number(parsed.value) > 0)) return;
+    try {
+      const calc = cascadeFromListPrice(parsed.value, activeFormula, rounding);
+      const nextCost = cleanPurchaseDecimal(calc.costExact);
+      const nextP2 = String(Number(calc.prices.p2));
+      const nextP1 = String(Number(calc.prices.p1));
+      setForm((prev) => ({
+        ...prev,
+        listPrice: rawList,
+        cost: nextCost,
+        prices: { p1: nextP1, p2: nextP2, p3: nextP2 },
+      }));
+    } catch {
+      /* Error surfaced via suggestionError. */
+    }
+  };
+  const handleListPriceChange = (rawList) => {
+    setForm((prev) => ({ ...prev, listPrice: rawList }));
+    applyFromListPrice(rawList, formula);
+  };
+  const handleCostChange = (rawCost) => {
+    setForm((prev) => ({ ...prev, listPrice: "", cost: rawCost }));
+  };
+  const selectFormulaOption = (option) => {
+    if (!option) return;
+    setSelectedFormulaKey(option.key);
+    setFormulaOpen(false);
+    setFormulaQuery("");
+    setFormulaHighlight(0);
+    if (form.listPrice.trim() !== "") {
+      applyFromListPrice(form.listPrice, option.formula);
+    }
+    window.requestAnimationFrame(() => {
+      if (form.listPrice.trim() === "" && form.cost === "") {
+        listPriceInputRef.current?.focus();
+      } else {
+        formulaTriggerRef.current?.focus();
+      }
+    });
+  };
+  const clearFormulaSelection = () => {
+    setSelectedFormulaKey("");
+    setFormulaOpen(false);
+    setFormulaQuery("");
+    setFormulaHighlight(0);
+    formulaTriggerRef.current?.focus();
+  };
   const applyFormula = () => {
     if (!suggested) return;
-    set("prices", {
-      p1: String(suggested.p1),
-      p2: String(suggested.p2),
-      p3: String(suggested.p2),
-    });
+    setForm((prev) => ({
+      ...prev,
+      ...(suggested.cost !== undefined ? { cost: suggested.cost } : {}),
+      prices: {
+        p1: String(suggested.p1),
+        p2: String(suggested.p2),
+        p3: String(suggested.p2),
+      },
+    }));
   };
   const existingCodesSet = useMemo(() => {
     const src = draft?.existingCodes;
@@ -276,20 +428,20 @@ function ProductFormSheet({
       }}
     >
       <SheetContent
-        className="flex w-full flex-col gap-0 p-0 sm:max-w-lg"
+        className="product-form-sheet flex w-full flex-col gap-0 p-0 sm:max-w-lg"
         aria-busy={sending}
       >
-        <SheetHeader className="border-b border-border px-6 py-5 text-left">
+        <SheetHeader className="product-form-header border-b border-border px-6 py-4 text-left">
           <SheetTitle>
             {product ? "Editar artículo" : "Nuevo artículo"}
           </SheetTitle>
           <SheetDescription>
-            {"Los campos con precio se pueden calcular solos con una fórmula."}
+            {"Elige una compañía opcional para calcular Costo, Por mayor y Detalle desde P/Lista."}
           </SheetDescription>
         </SheetHeader>
         <div
           ref={fields}
-          className="flex-1 space-y-6 overflow-y-auto px-6 py-5"
+          className="product-form-body flex-1 space-y-5 overflow-y-auto px-6 py-4"
         >
           <div className="grid grid-cols-2 gap-4">
             <Field
@@ -463,25 +615,7 @@ function ProductFormSheet({
               />
             </Field>
           </div>
-          <div className="grid grid-cols-3 gap-4 rounded-xl bg-muted/60 p-4">
-            <Field
-              label="Costo base RD$"
-              htmlFor={fieldId("cost")}
-              error={submitted ? errors.cost : undefined}
-            >
-              <Input
-                id={fieldId("cost")}
-                disabled={locked}
-                aria-invalid={submitted && !!errors.cost}
-                type="number"
-                inputMode="decimal"
-                step="0.0001"
-                value={form.cost}
-                onChange={(e) => set("cost", e.target.value)}
-                placeholder="0.00"
-                className={inputClass}
-              />
-            </Field>
+          <div className="grid grid-cols-2 gap-4 rounded-xl bg-muted/60 p-4">
             <Field
               label={product && pinEditActive ? `Existencia (actual: ${formatNumber(product.stock)})` : "Existencia"}
               htmlFor={fieldId("stock")}
@@ -643,54 +777,237 @@ function ProductFormSheet({
               </Field>
             </div>
           )}
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-end gap-2">
-              <Field
-                label="Fórmula de precios"
-                htmlFor={fieldId("formula")}
-                className="min-w-0 flex-1"
-              >
-                <Select
-                  value={String(formula?.id ?? "")}
-                  onValueChange={setFormulaId}
-                  disabled={locked || !formula}
-                >
-                  <SelectTrigger
+          <div className="space-y-4 rounded-xl bg-muted/60 p-4">
+            <Field
+              label="Fórmula de precios"
+              htmlFor={fieldId("formula")}
+              hint={
+                selectedFormulaOption
+                  ? selectedFormulaOption.summary
+                  : "Opcional · busca por número o nombre de compañía."
+              }
+            >
+              <div ref={formulaBoxRef} className="relative">
+                <div className="flex items-center gap-2">
+                  <button
+                    ref={formulaTriggerRef}
                     id={fieldId("formula")}
-                    className={inputClass}
+                    type="button"
+                    role="combobox"
+                    aria-label="Fórmula de precios"
+                    aria-expanded={formulaOpen}
+                    aria-haspopup="listbox"
+                    aria-controls={formulaOpen ? fieldId("formula-listbox") : undefined}
+                    disabled={locked || formulaOptions.length === 0}
+                    onClick={() => {
+                      setFormulaOpen((v) => !v);
+                      setFormulaQuery("");
+                      const currentIdx = selectedFormulaOption
+                        ? formulaOptions.findIndex((o) => o.key === selectedFormulaOption.key)
+                        : 0;
+                      setFormulaHighlight(currentIdx >= 0 ? currentIdx : 0);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setFormulaOpen(true);
+                        setFormulaQuery("");
+                        const currentIdx = selectedFormulaOption
+                          ? formulaOptions.findIndex((o) => o.key === selectedFormulaOption.key)
+                          : 0;
+                        setFormulaHighlight(currentIdx >= 0 ? currentIdx : 0);
+                      }
+                    }}
+                    className={cn(
+                      inputClass,
+                      "flex min-w-0 flex-1 items-center justify-between gap-2 border border-input px-3 text-left text-sm shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
+                      !selectedFormulaOption && "text-muted-foreground",
+                    )}
                   >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {formulas.map((f) => (
-                      <SelectItem value={String(f.id)} key={f.id}>
-                        {f.name}
-                        {" ("}
-                        {formulaSummary(f)}
-                        {")"}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </Field>
-              <Button
-                type="button"
-                variant="outline"
-                className="h-10 rounded-xl bg-card"
-                onClick={applyFormula}
-                disabled={locked || !suggested}
-              >
-                <Sparkles />
-                {"Calcular"}
-              </Button>
-            </div>
+                    <span className="truncate">
+                      {selectedFormulaOption
+                        ? selectedFormulaOption.label
+                        : formulaOptions.length === 0
+                          ? "Sin fórmulas configuradas"
+                          : formulaPlaceholder}
+                    </span>
+                    <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" />
+                  </button>
+                  {selectedFormulaOption && !locked && (
+                    <button
+                      type="button"
+                      aria-label="Quitar fórmula seleccionada"
+                      title="Quitar fórmula"
+                      onClick={clearFormulaSelection}
+                      className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-input bg-card text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  )}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="h-10 shrink-0 rounded-xl bg-card"
+                    onClick={applyFormula}
+                    disabled={locked || !formula || !suggested}
+                  >
+                    <Sparkles />
+                    {"Calcular"}
+                  </Button>
+                </div>
+                {formulaOpen && (
+                  <div className="absolute left-0 right-0 top-full z-30 mt-1.5 overflow-hidden rounded-xl border border-border bg-popover shadow-lg">
+                    <div className="relative border-b border-border p-2">
+                      <Search className="pointer-events-none absolute left-4 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                      <Input
+                        ref={formulaSearchRef}
+                        value={formulaQuery}
+                        onChange={(e) => {
+                          setFormulaQuery(e.target.value);
+                          setFormulaHighlight(0);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "ArrowDown") {
+                            e.preventDefault();
+                            setFormulaHighlight((h) => Math.min(h + 1, Math.max(0, filteredFormulaOptions.length - 1)));
+                          } else if (e.key === "ArrowUp") {
+                            e.preventDefault();
+                            setFormulaHighlight((h) => Math.max(h - 1, 0));
+                          } else if (e.key === "Home") {
+                            e.preventDefault();
+                            setFormulaHighlight(0);
+                          } else if (e.key === "End") {
+                            e.preventDefault();
+                            setFormulaHighlight(Math.max(0, filteredFormulaOptions.length - 1));
+                          } else if (e.key === "Enter") {
+                            e.preventDefault();
+                            const picked = filteredFormulaOptions[formulaHighlight] ?? filteredFormulaOptions[0];
+                            if (picked) selectFormulaOption(picked);
+                          } else if (e.key === "Escape") {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setFormulaOpen(false);
+                            formulaTriggerRef.current?.focus();
+                          }
+                        }}
+                        placeholder="Buscar por número o nombre…"
+                        aria-label="Buscar fórmula de precios"
+                        className="h-9 rounded-lg bg-card pl-8 pr-8 text-sm"
+                      />
+                      {formulaQuery && (
+                        <button
+                          type="button"
+                          aria-label="Limpiar búsqueda de fórmula"
+                          onClick={() => {
+                            setFormulaQuery("");
+                            setFormulaHighlight(0);
+                            formulaSearchRef.current?.focus();
+                          }}
+                          className="absolute right-4 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                    <ul
+                      ref={formulaListRef}
+                      id={fieldId("formula-listbox")}
+                      role="listbox"
+                      aria-label="Fórmulas de precios"
+                      className="product-formula-listbox py-1"
+                    >
+                      {filteredFormulaOptions.length === 0 ? (
+                        <li className="px-3 py-4 text-center text-xs text-muted-foreground">
+                          {`Sin compañías ni fórmulas para “${formulaQuery}”`}
+                        </li>
+                      ) : (
+                        filteredFormulaOptions.map((opt, idx) => {
+                          const isSelected = selectedFormulaOption?.key === opt.key;
+                          return (
+                            <li key={opt.key} data-formula-index={idx}>
+                              <button
+                                type="button"
+                                role="option"
+                                aria-selected={isSelected}
+                                data-highlighted={idx === formulaHighlight ? "true" : undefined}
+                                onMouseDown={(e) => e.preventDefault()}
+                                onMouseEnter={() => setFormulaHighlight(idx)}
+                                onClick={() => selectFormulaOption(opt)}
+                                className={cn(
+                                  "flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm transition-colors",
+                                  idx === formulaHighlight && "bg-accent",
+                                )}
+                              >
+                                <div className="min-w-0">
+                                  <p className="truncate font-medium text-foreground">{opt.label}</p>
+                                  {opt.summary && (
+                                    <p className="truncate text-xs text-muted-foreground">{opt.summary}</p>
+                                  )}
+                                </div>
+                                {isSelected && <Check className="h-4 w-4 shrink-0 text-primary" />}
+                              </button>
+                            </li>
+                          );
+                        })
+                      )}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            </Field>
             {suggestionError && (!submitted || validCost) && (
               <p role="alert" className="text-xs font-medium text-primary">
                 {suggestionError}
               </p>
             )}
-            <div className="grid grid-cols-2 gap-3">
-              {ACTIVE_PRICE_KEYS.map((k) => {
+            <div className="product-pricing-grid">
+              <Field
+                label="Precio de lista (P/Lista)"
+                htmlFor={fieldId("listPrice")}
+                hint={
+                  listTrimmed && listParsed.ok && listParsed.division
+                    ? `= ${formatMoney(Number(listParsed.value))}`
+                    : listTrimmed && !formula
+                      ? "Elige una fórmula arriba para calcular"
+                      : "Opcional · admite 1440/144"
+                }
+              >
+                <Input
+                  ref={listPriceInputRef}
+                  id={fieldId("listPrice")}
+                  disabled={locked}
+                  type="text"
+                  inputMode="decimal"
+                  value={form.listPrice}
+                  onChange={(e) => handleListPriceChange(e.target.value)}
+                  placeholder="0.00 o 1440/144"
+                  className={inputClass}
+                />
+              </Field>
+              <Field
+                label="Costo base RD$"
+                htmlFor={fieldId("cost")}
+                hint={
+                  suggested?.cost !== undefined && form.cost === ""
+                    ? `Sugerido ${formatMoney(Number(suggested.cost))}`
+                    : undefined
+                }
+                error={submitted ? errors.cost : undefined}
+              >
+                <Input
+                  id={fieldId("cost")}
+                  disabled={locked}
+                  aria-invalid={submitted && !!errors.cost}
+                  type="number"
+                  inputMode="decimal"
+                  step="0.0001"
+                  value={form.cost}
+                  onChange={(e) => handleCostChange(e.target.value)}
+                  placeholder="0.00"
+                  className={inputClass}
+                />
+              </Field>
+              {PRICE_FIELD_ORDER.map((k) => {
                 const price = validUnit(form.prices[k])
                   ? Number(form.prices[k])
                   : 0;
@@ -773,7 +1090,7 @@ function ProductFormSheet({
             {error}
           </p>
         )}
-        <SheetFooter className="gap-2 border-t border-border px-6 py-4 sm:space-x-0">
+        <SheetFooter className="product-form-footer gap-2 border-t border-border px-6 py-4 sm:space-x-0">
           <Button
             variant="outline"
             className="h-11 rounded-xl bg-card"
@@ -784,6 +1101,10 @@ function ProductFormSheet({
               else {
                 setForm({ ...EMPTY, category: "" });
                 setAltDraft("");
+                setSelectedFormulaKey(defaultFormulaKey);
+                setFormulaOpen(false);
+                setFormulaQuery("");
+                setFormulaHighlight(0);
                 setSubmitted(false);
                 setError(null);
               }

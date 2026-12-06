@@ -118,9 +118,8 @@ async function newDraft(page) {
   await sheet
     .getByPlaceholder("Ej. Bujía NGK C7HSA")
     .fill("Artículo de prueba");
-  const numbers = sheet.getByRole("spinbutton");
-  await numbers.nth(0).fill("10.25");
-  await numbers.nth(3).fill("20.15");
+  await sheet.getByLabel("Costo base RD$", { exact: true }).fill("10.25");
+  await sheet.getByLabel("Precio 1 · Detalle", { exact: true }).fill("20.15");
   return sheet;
 }
 
@@ -273,26 +272,26 @@ test(
       return confirmNewProduct(route, state);
     });
     const sheet = await newDraft(page);
-    const numbers = sheet.getByRole("spinbutton");
     const submit = sheet.getByRole("button", {
       name: "Guardar artículo",
       exact: true,
     });
-    for (const [field, value, message] of [
-      [0, "", /Indica el costo/],
-      [3, "", /Indica el precio/],
-      [0, "1e100", /hasta cuatro decimales/],
-      [1, "1.501", /hasta dos decimales/],
-      [2, "2147483648", /hasta dos decimales/],
-      [3, "10.25555", /hasta cuatro decimales/],
-      [4, "-1", /hasta cuatro decimales/],
+    for (const [label, value, message] of [
+      ["Costo base RD$", "", /Indica el costo/],
+      ["Precio 1 · Detalle", "", /Indica el precio/],
+      ["Costo base RD$", "1e100", /hasta cuatro decimales/],
+      ["Existencia", "1.501", /hasta dos decimales/],
+      ["Mínimo", "2147483648", /hasta dos decimales/],
+      ["Precio 1 · Detalle", "10.25555", /hasta cuatro decimales/],
+      ["Precio 2 · Por mayor", "-1", /hasta cuatro decimales/],
     ]) {
-      const input = numbers.nth(field);
+      const input = sheet.getByLabel(label, { exact: true });
       const original = await input.inputValue();
       await input.fill(value);
       await submit.click();
       await noToast(page, "Artículo creado");
-      assert.match(await input.locator("..").innerText(), message);
+      const container = label === "Existencia" ? input.locator("../..") : input.locator("..");
+      assert.match(await container.innerText(), message);
       await input.fill(original);
     }
     assert.equal(packets.length, 0);
@@ -659,14 +658,15 @@ test("keyboard selection uses the server's numeric formula ID to calculate produ
   const sheet = await newDraft(page);
   const select = sheet.getByRole("combobox", { name: "Fórmula de precios" });
   await select.press("Enter");
-  const second = page.getByRole("option", { name: /Tarifa 7/ });
+  const search = sheet.getByRole("textbox", { name: "Buscar fórmula de precios" });
+  await search.waitFor({ timeout: 2000 });
+  const second = sheet.getByRole("option", { name: /Tarifa 7/ });
   await second.waitFor({ timeout: 2000 });
-  await page.waitForFunction(() => document.activeElement?.getAttribute("role") === "option");
   await page.keyboard.press("End");
-  await page.waitForFunction(() => document.activeElement?.textContent.includes("Tarifa 7"));
+  await page.waitForFunction(() => document.querySelector('[role="option"][data-highlighted="true"]')?.textContent.includes("Tarifa 7"));
   await page.keyboard.press("Enter");
   await second.waitFor({ state: "hidden" });
   assert.match(await select.innerText(), /Tarifa 7/);
   await sheet.getByRole("button", { name: "Calcular" }).click();
-  assert.equal(await sheet.getByRole("spinbutton").nth(3).inputValue(), "20.5");
+  assert.equal(await sheet.getByLabel("Precio 1 · Detalle", { exact: true }).inputValue(), "20.5");
 });
