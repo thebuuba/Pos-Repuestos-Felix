@@ -6,7 +6,7 @@ import { contactOperation, restoreContactOperation, settingsOperation } from './
 import { backupLayout, exportBackup, rows, tables } from './relational-backup.js';
 import { cashOperation, cashPresentation, lockCash, validateCashRestore } from './cash-operations.js';
 import { isOwner, MAX_CASHIER_DISCOUNT_BPS } from './roles.js';
-import { accountPayment, addDaysIso, ncfSequenceOperation, nextNcfIfActive, returnSaleItems, voidPurchase, voidSale } from './account-operations.js';
+import { accountPayment, addDaysIso, addMonthsIso, ncfSequenceOperation, nextNcfIfActive, returnSaleItems, voidPurchase, voidSale } from './account-operations.js';
 import {
   billWorkshopAccount, cancelWorkshopAccount, dispatchWorkshopItems,
   openWorkshopAccount, presentWorkshopAccount, returnWorkshopItem,
@@ -1232,13 +1232,15 @@ async function purchase(client, body, occurredAt) {
     const cost = costUnits(item.costo, 'el costo');
     const hasReference = Object.hasOwn(item, 'referencia') && item.referencia !== undefined && item.referencia !== null;
     const reference = hasReference ? text(item.referencia, 'la referencia', false) : '';
+    const hasMinStock = Object.hasOwn(item, 'stockMinimo') && item.stockMinimo !== undefined && item.stockMinimo !== null && item.stockMinimo !== '';
+    const minStock = hasMinStock ? quantityText(quantityUnits(item.stockMinimo, 'la existencia mínima')) : '0.00';
     let expected;
     if (Object.hasOwn(item, 'productoId') || Object.hasOwn(item, 'versionProducto')) {
       expected = item.productoId === null && item.versionProducto === null ? null :
         { id: id(item.productoId, 'el artículo'), version: id(item.versionProducto, 'la versión del artículo') };
     }
     return { code: productCode(item.codigo), name: text(item.nombre, 'la descripción'),
-      hasReference, reference,
+      hasReference, reference, hasMinStock, minStock,
       expected, quantity, amounts: prices(item, cost), total: lineCents(cost, quantity, 10000n) };
   });
   const codes = [...new Set(lines.map(line => line.code))].sort();
@@ -1279,7 +1281,11 @@ async function purchase(client, body, occurredAt) {
     closedHoldPurchaseId = holdId;
   }
   const purchaseDate = requestedDate ?? (await client.query("SELECT (COALESCE($1::timestamptz,clock_timestamp()) AT TIME ZONE 'America/Santo_Domingo')::date::text AS d", [occurredAt ?? null])).rows[0].d;
-  const dueDate = condition === 'Credito' ? (requestedDue ?? addDaysIso(purchaseDate, supplier.dias_credito ?? 30)) : null;
+  const dueDate = condition === 'Credito'
+    ? (requestedDue ?? (supplier.dias_credito !== null && supplier.dias_credito !== undefined
+        ? addDaysIso(purchaseDate, supplier.dias_credito)
+        : addMonthsIso(purchaseDate, 2)))
+    : null;
   if (dueDate && dueDate < purchaseDate) fail('La fecha de vencimiento no puede ser anterior a la fecha de compra.');
   const subtotal = lines.reduce((sum, line) => sum + line.total, 0n);
   const adjustment = body.ajuste !== undefined && body.ajuste !== null && body.ajuste !== ''
@@ -1304,12 +1310,13 @@ async function purchase(client, body, occurredAt) {
         VALUES($1,$2,$3,$4::date,$5,$6,$7,COALESCE($8::timestamptz,clock_timestamp())) RETURNING id`,
         [supplier.id, supplier.nombre, invoice, purchaseDate, money(total), condition, dueDate, occurredAt ?? null])).rows[0];
   for (const line of lines) {
-    const product = (await client.query(`INSERT INTO productos(codigo,nombre,costo,precio1,precio2,precio3,stock,referencia)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+    const product = (await client.query(`INSERT INTO productos(codigo,nombre,costo,precio1,precio2,precio3,stock,referencia,stock_minimo)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
       ON CONFLICT (codigo) DO UPDATE SET nombre=EXCLUDED.nombre,costo=EXCLUDED.costo,precio1=EXCLUDED.precio1,precio2=EXCLUDED.precio2,precio3=EXCLUDED.precio3,
       stock=productos.stock+EXCLUDED.stock,
-      referencia=CASE WHEN $9::boolean THEN EXCLUDED.referencia ELSE productos.referencia END,
-      activo=true,version=productos.version+1,actualizado_en=now() RETURNING id,stock`, [line.code, line.name, ...line.amounts, quantityText(line.quantity), line.reference, line.hasReference])).rows[0];
+      referencia=CASE WHEN $10::boolean THEN EXCLUDED.referencia ELSE productos.referencia END,
+      stock_minimo=CASE WHEN $11::boolean THEN EXCLUDED.stock_minimo ELSE productos.stock_minimo END,
+      activo=true,version=productos.version+1,actualizado_en=now() RETURNING id,stock`, [line.code, line.name, ...line.amounts, quantityText(line.quantity), line.reference, line.minStock, line.hasReference, line.hasMinStock])).rows[0];
     const detail = (await client.query(`INSERT INTO compra_detalles(compra_id,producto_id,codigo,nombre,cantidad,costo,precio1,precio2,precio3,total)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`, [header.id, product.id, line.code, line.name, quantityText(line.quantity), ...line.amounts, money(line.total)])).rows[0];
     await movement(client, product.id, line.quantity, quantityUnits(product.stock, 'las existencias'), 'compra', detail.id, '', occurredAt);
@@ -1389,6 +1396,7 @@ async function restore(client, body, context = {}) {
           v.total<>sum(d.total)-v.descuento
           AND v.total<>CASE WHEN sum(d.total)-v.descuento<=0 THEN 0::numeric ELSE GREATEST(1::numeric, FLOOR(sum(d.total)-v.descuento+0.49)) END
           AND v.total<>CASE WHEN sum(d.total)-v.descuento<=0 THEN 0::numeric ELSE GREATEST(1::numeric, ROUND(sum(d.total)-v.descuento)) END
+          AND v.total<>CASE WHEN sum(d.total)-v.descuento<=0 THEN 0::numeric ELSE GREATEST(5::numeric, FLOOR((sum(d.total)-v.descuento+2.50)/5::numeric)*5::numeric) END
         )
         OR v.base+v.itbis<>v.total
         OR (v.descuento=0 AND v.total=sum(d.total) AND (v.base<>sum(d.base) OR v.itbis<>sum(d.itbis)))

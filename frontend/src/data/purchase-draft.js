@@ -28,6 +28,7 @@ function sanitizeSnapshot(snap) {
     p1: typeof snap.p1 === 'string' ? snap.p1 : '',
     p2: typeof snap.p2 === 'string' ? snap.p2 : '',
     p3: typeof snap.p3 === 'string' ? snap.p3 : '',
+    minStock: typeof snap.minStock === 'string' ? snap.minStock : '',
   };
 }
 
@@ -45,6 +46,7 @@ function sanitizeLine(line) {
     name: typeof line.name === 'string' ? line.name : '',
     category: typeof line.category === 'string' ? line.category : 'Motor',
     quantity: typeof line.quantity === 'string' ? line.quantity : String(line.quantity ?? '1'),
+    minStock: typeof line.minStock === 'string' ? line.minStock : (line.minStock != null ? String(line.minStock) : ''),
     listPrice: typeof line.listPrice === 'string' ? line.listPrice : '',
     listPriceAuto: Boolean(line.listPriceAuto),
     cost: typeof line.cost === 'string' ? line.cost : String(line.cost ?? ''),
@@ -69,6 +71,7 @@ function sanitizeEntry(entry, emptyEntry) {
     name: typeof entry.name === 'string' ? entry.name : '',
     category: typeof entry.category === 'string' ? entry.category : emptyEntry.category,
     quantity: typeof entry.quantity === 'string' ? entry.quantity : emptyEntry.quantity,
+    minStock: typeof entry.minStock === 'string' ? entry.minStock : (entry.minStock != null ? String(entry.minStock) : ''),
     listPrice: typeof entry.listPrice === 'string' ? entry.listPrice : '',
     listPriceAuto: Boolean(entry.listPriceAuto),
     cost: typeof entry.cost === 'string' ? entry.cost : '',

@@ -113,7 +113,7 @@ export async function openPhysicalCashDrawer(override = {}) {
     ok: false,
     needsSetup: true,
     unsupported: false,
-    error: 'Activa RawBT, Puente Windows o USB en Configuración → Facturación para abrir la gaveta (F12) desde la web.',
+    error: 'Activa RawBT, Puente Windows o USB en Configuración para abrir la gaveta (F12) desde la web.',
   };
 }
 
@@ -169,7 +169,7 @@ export async function printSaleReceipt({
       const res = await sendWebEscPos(bytes);
       return { ok: true, mode: 'direct', printer: res.printer };
     } catch (err) {
-      return { ok: false, mode: 'direct', error: err?.message || 'No se pudo imprimir por USB/Serial.' };
+      return { ok: false, mode: 'direct', error: err?.message || 'No se pudo imprimir en la impresora térmica.' };
     }
   }
   printBrowserDocument();
@@ -198,7 +198,7 @@ export async function printPaymentReceipt({
       const res = await sendWebEscPos(bytes);
       return { ok: true, mode: 'direct', printer: res.printer };
     } catch (err) {
-      return { ok: false, mode: 'direct', error: err?.message || 'No se pudo imprimir el recibo por USB/Serial.' };
+      return { ok: false, mode: 'direct', error: err?.message || 'No se pudo imprimir el recibo en la impresora térmica.' };
     }
   }
   printBrowserDocument();

@@ -9,7 +9,7 @@ import { DesktopLedger } from './ledger.js';
 import { DesktopEngine } from './engine.js';
 import { RemoteClient } from './credentials.js';
 import { desktopServer } from './server.js';
-import { startHardwareBridge } from './hardware-bridge.js';
+import { HARDWARE_BRIDGE_PORT, startHardwareBridge } from './hardware-bridge.js';
 
 const validUpdateStates = new Set(['available', 'downloading', 'installing', 'error', 'checking', 'up_to_date', 'check_error']);
 
@@ -118,7 +118,17 @@ export async function startDesktop({ directory, assetsDirectory, remoteOptions, 
     }
     stage = 'server';
     const remote = new RemoteClient(ledger, remoteOptions);
-    server = desktopServer(engine, remote, assetsDirectory, host);
+    let hardwareBridge = null;
+    const serverHost = host
+      ? {
+          ...host,
+          bridgeStatus: () => ({
+            active: Boolean(hardwareBridge?.port),
+            port: hardwareBridge?.port || HARDWARE_BRIDGE_PORT,
+          }),
+        }
+      : null;
+    server = desktopServer(engine, remote, assetsDirectory, serverHost);
     const port = ledger.get('port');
     if (port !== null && (!Number.isSafeInteger(port) || port < 1 || port > 65535)) throw new Error('El puerto guardado del POS necesita revisión.');
     // IndexedDB is scoped to the origin. Keep the first assigned port so an
@@ -144,7 +154,7 @@ export async function startDesktop({ directory, assetsDirectory, remoteOptions, 
       if (!bound) await listenOn(0);
     }
     ledger.set('port', server.address().port);
-    const hardwareBridge = await startHardwareBridge({
+    hardwareBridge = await startHardwareBridge({
       host,
       getSavedConfig: () => ledger.get('cashDrawer') || {},
     }).catch(() => null);

@@ -19,6 +19,15 @@ export function addDaysIso(isoDate, days) {
   return date.toISOString().slice(0, 10);
 }
 
+export function addMonthsIso(isoDate, months) {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const totalMonths = y * 12 + (m - 1) + months;
+  const targetYear = Math.floor(totalMonths / 12);
+  const targetMonth = totalMonths % 12;
+  const lastDay = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(targetYear, targetMonth, Math.min(d, lastDay))).toISOString().slice(0, 10);
+}
+
 export async function voidSale(client, saleId, body, actor, occurredAt = null, context = null) {
   const expectedVersion = id(body.version, 'la versión de la factura');
   const reason = text(body.motivo, 'el motivo de anulación');

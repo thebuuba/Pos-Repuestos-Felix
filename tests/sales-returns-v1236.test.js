@@ -192,7 +192,7 @@ test('backend + SQLite offline: tope 13% cajero, devoluciones parciales (efectiv
   // 4. Respaldo v14 export + restore round-trip + negociación v13 compatible con PCs v1.2.35
   const backupV14 = await readSnapshot(pool, 'Nube', true);
   assert.equal(backupV14.version, CURRENT_BACKUP_VERSION);
-  assert.equal(backupV14.version, 15);
+  assert.ok(backupV14.version >= 15);
   assert.equal(backupV14.tables.devoluciones_venta.length, 2);
   assert.equal(backupV14.tables.devoluciones_venta_items.length, 2);
   const init2 = await readSnapshot(pool2, 'Restaurada');

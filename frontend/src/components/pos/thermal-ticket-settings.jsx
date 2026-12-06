@@ -33,7 +33,7 @@ const SAMPLE_SALE = {
   totals: { subtotal: 203.39, itbis: 36.61, discount: 0, total: 240 },
 };
 
-function ThermalTicketSettings({ printFormat = "Térmica 80 mm", business, footer }) {
+function ThermalTicketSettings({ printFormat = "Térmica 80 mm", business, footer, className = "" }) {
   const [cfg, setCfg] = useState(() => loadThermalTicketSettings());
   const [testOpen, setTestOpen] = useState(false);
 
@@ -69,6 +69,7 @@ function ThermalTicketSettings({ printFormat = "Térmica 80 mm", business, foote
       title="Ajuste del ticket térmico (este equipo)"
       description={`Calibra el ancho imprimible y márgenes para tu impresora ${printFormat}. Se guarda en esta computadora.`}
       icon={SlidersHorizontal}
+      className={className}
       actions={
         <div className="flex flex-wrap items-center gap-2">
           <Button

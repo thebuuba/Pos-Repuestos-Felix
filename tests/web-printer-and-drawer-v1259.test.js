@@ -256,23 +256,8 @@ test('E2E v1.2.59: RawBT (App + WS), Puente Windows, WebUSB y correcciones de im
   await buildOperational(directory);
 
   const bridgeCalls = [];
-  bridge = (await startHardwareBridge({
-    port: 19421,
-    getSavedConfig: () => ({ printer: 'EPSON TM-T20III', pin: 'both', autoOpenOnCash: true }),
-    host: {
-      async listPrinters() {
-        return { printers: ['EPSON TM-T20III', 'Xprinter XP-80C'], defaultPrinter: 'EPSON TM-T20III' };
-      },
-      async openDrawer(args) {
-        bridgeCalls.push({ op: 'drawer', args });
-        return { ok: true, printer: args.printer || 'EPSON TM-T20III' };
-      },
-      async printRaw(args) {
-        bridgeCalls.push({ op: 'raw', args });
-        return { ok: true, printer: args.printer || 'EPSON TM-T20III' };
-      },
-    },
-  })) || (await startHardwareBridge({
+  // Usar puerto efímero (0) en pruebas para no colisionar con la app real de Repuestos Félix si está abierta en 19421.
+  bridge = await startHardwareBridge({
     port: 0,
     getSavedConfig: () => ({ printer: 'EPSON TM-T20III', pin: 'both', autoOpenOnCash: true }),
     host: {
@@ -288,13 +273,35 @@ test('E2E v1.2.59: RawBT (App + WS), Puente Windows, WebUSB y correcciones de im
         return { ok: true, printer: args.printer || 'EPSON TM-T20III' };
       },
     },
-  }));
+  });
 
   pool = new pg.Pool({ connectionString: database.connectionString, options: '-c role=pos_app' });
-  server = await createApp(pool, { assetsDirectory: pathToFileURL(directory + path.sep) });
+  const rawServer = await createApp(pool, { assetsDirectory: pathToFileURL(directory + path.sep) });
+  // Agregar el puerto efímero del puente al CSP real del servidor HTTP (sin usar context.route,
+  // que cambia IPAddressSpace a público en Chromium y bloquea loopback en modo headless).
+  const bridgeUrl = `http://127.0.0.1:${bridge.port}`;
+  const rawHandler = rawServer.listeners('request')[0];
+  rawServer.removeAllListeners('request');
+  rawServer.on('request', (req, res) => {
+    const origWriteHead = res.writeHead.bind(res);
+    res.writeHead = (statusCode, statusMessage, headers) => {
+      const hdrs = typeof statusMessage === 'object' ? statusMessage : headers;
+      if (hdrs && typeof hdrs === 'object') {
+        for (const k of Object.keys(hdrs)) {
+          if (k.toLowerCase() === 'content-security-policy' && typeof hdrs[k] === 'string') {
+            hdrs[k] = hdrs[k].replace('http://127.0.0.1:19421', `http://127.0.0.1:19421 ${bridgeUrl}`);
+          }
+        }
+      }
+      return typeof statusMessage === 'object'
+        ? origWriteHead(statusCode, hdrs)
+        : origWriteHead(statusCode, statusMessage, hdrs);
+    };
+    return rawHandler(req, res);
+  });
+  server = rawServer;
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;
-  const bridgeUrl = `http://127.0.0.1:${bridge.port}`;
   const { databaseId } = await (await fetch(origin + '/api/state')).json();
   const post = async (resource, data) => {
     const res = await fetch(origin + '/api/' + resource, {
@@ -340,32 +347,12 @@ test('E2E v1.2.59: RawBT (App + WS), Puente Windows, WebUSB y correcciones de im
 
   browser = await chromium.launch({ channel: 'msedge', headless: true });
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: 'es-DO' });
-  // Simular que el usuario aceptó el permiso único de Chrome/Edge "Acceso a red/aplicaciones locales" (LNA)
-  const cdp = await context.newCDPSession(await context.newPage());
-  for (const perm of ['local-network-access', 'loopback-network']) {
-    await cdp.send('Browser.setPermission', {
-      origin,
-      permission: { name: perm },
-      setting: 'granted',
-    }).catch(() => {});
-  }
-  if (bridge.port !== 19421) {
-    await context.route((url) => url.origin === origin, async (route) => {
-      const res = await route.fetch();
-      const headers = { ...res.headers() };
-      if (headers['content-security-policy']) {
-        headers['content-security-policy'] = headers['content-security-policy'].replace(
-          'http://127.0.0.1:19421',
-          `http://127.0.0.1:19421 ${bridgeUrl}`,
-        );
-      }
-      await route.fulfill({ status: res.status(), headers, body: await res.body() });
-    });
-  }
-  const page = context.pages()[0];
+  const page = await context.newPage();
   page.setDefaultTimeout(12000);
   const pageErrors = [];
+  const consoleErrors = [];
   page.on('pageerror', (e) => pageErrors.push(e.message));
+  page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
 
   await page.addInitScript((injectedBridgeUrl) => {
     window.__FELIX_HARDWARE_BRIDGE_URL__ = injectedBridgeUrl;
@@ -464,9 +451,15 @@ test('E2E v1.2.59: RawBT (App + WS), Puente Windows, WebUSB y correcciones de im
     Object.defineProperty(navigator, 'usb', { value: usbMock, configurable: true });
   }, bridgeUrl);
 
-  // 1. Configuración -> Facturación: probar RawBT App, RawBT WS, Puente Windows y WebUSB
+  // 1. Configuración -> Facturación: probar organización, RawBT App, RawBT WS, Puente Windows y WebUSB
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(origin + '/configuracion?tab=facturacion');
-  await page.getByText('Impresora térmica y gaveta RJ11 (Web / Chromebook / Windows)').waitFor();
+  await page.getByText('Reglas del negocio').waitFor();
+  await page.getByText('Hardware e impresión de este equipo').waitFor();
+  await page.getByText('Impresora térmica y gaveta RJ11 (Web / PWA / Chromebook)').waitFor();
+  await page.mouse.move(0, 0);
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: path.join(shotsDir, 'settings-facturacion-organized-1440-light.png') });
 
   // Arreglo #3: ThermalTicketSettings reacciona a #billing-printer (58mm / Carta / 80mm)
   await page.locator('#billing-printer').click();
@@ -503,7 +496,12 @@ test('E2E v1.2.59: RawBT (App + WS), Puente Windows, WebUSB y correcciones de im
 
   // 1C. Probar Puente Windows (local) contra el servidor HTTP loopback real
   await page.getByRole('button', { name: 'Puente Windows (local)' }).click();
-  await page.getByText('Puente Windows conectado').waitFor();
+  try {
+    await page.getByText('Puente Windows conectado').waitFor();
+  } catch (err) {
+    const alertText = await page.locator('[role="alert"]').allTextContents().catch(() => []);
+    throw new Error(`${err.message} | alerts=${JSON.stringify(alertText)} | console=${JSON.stringify(consoleErrors)}`);
+  }
   await page.locator('#web-bridge-printer').waitFor();
   await page.mouse.move(0, 0);
   await page.locator('#web-bridge-printer').scrollIntoViewIfNeeded();
@@ -639,6 +637,33 @@ test('E2E v1.2.59: RawBT (App + WS), Puente Windows, WebUSB y correcciones de im
     document.getElementById('felix-barcode-print-frame')?.contentWindow?.dispatchEvent(new Event('afterprint'));
   });
   assert.equal(await page.evaluate(() => Boolean(document.getElementById('felix-barcode-print-frame'))), false);
+
+  // 7. Modo escritorio Windows: indicador en vivo del Puente Web/PWA en Configuración -> Facturación
+  const desktopCtx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'es-DO', serviceWorkers: 'block' });
+  t.after(() => desktopCtx.close());
+  const desktopPage = await desktopCtx.newPage();
+  desktopPage.on('pageerror', (err) => pageErrors.push(err.message));
+  await desktopPage.addInitScript(() => {
+    window.__FELIX_DESKTOP__ = true;
+  });
+  await desktopCtx.route('**/api/desktop/printers', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        available: true,
+        printers: ['EPSON TM-T20III', 'Xprinter XP-80C'],
+        defaultPrinter: 'EPSON TM-T20III',
+        config: { printer: 'EPSON TM-T20III', pin: 'both', autoOpenOnCash: true },
+        bridge: { active: true, port: 19421 },
+      }),
+    });
+  });
+  await desktopPage.goto(origin + '/configuracion?tab=facturacion');
+  await desktopPage.getByText('Puente Web / PWA activo · 127.0.0.1:19421').waitFor();
+  await desktopPage.locator('#drawer-printer').scrollIntoViewIfNeeded();
+  await desktopPage.waitForTimeout(200);
+  await desktopPage.screenshot({ path: path.join(shotsDir, 'settings-windows-desktop-bridge-light.png') });
 
   assert.deepEqual(pageErrors, [], `errores inesperados en página: ${pageErrors.join('; ')}`);
 });

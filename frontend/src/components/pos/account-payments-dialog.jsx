@@ -209,7 +209,7 @@ export function PaymentReceiptDialog({
             description: res.printer || undefined,
           });
         } else {
-          ue.error(res.error || "No se pudo imprimir por USB/Serial.", {
+          ue.error(res.error || "No se pudo imprimir en la impresora térmica.", {
             action: {
               label: "Imprimir navegador",
               onClick: () => {

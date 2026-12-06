@@ -7,10 +7,18 @@ export function saleLineAmounts(priceUnits, quantityUnits, taxRateUnits) {
   return { total, base, tax: total - base };
 }
 
-// Redondea el total final de una venta a pesos dominicanos enteros (RD$ 1):
-// .49 y .50 redondean hacia abajo; .51 en adelante redondea hacia arriba.
-// Un total positivo menor o igual a RD$ 0.50 sube a RD$ 1.00 para nunca regalar una venta cobrada.
+// Redondea el total final a pagar de una venta de 5 en 5 (RD$ 5):
+// residuo <= RD$ 2.49 baja al múltiplo de 5 anterior (ej. 42.49 -> 40);
+// residuo >= RD$ 2.50 sube al siguiente múltiplo de 5 (ej. 42.50 -> 45).
+// Un total positivo <= RD$ 2.49 sube a RD$ 5.00 para nunca regalar una venta cobrada.
 export function roundSaleTotalCents(totalCents) {
+  if (totalCents <= 0n) return 0n;
+  const rounded = ((totalCents + 250n) / 500n) * 500n;
+  return rounded === 0n ? 500n : rounded;
+}
+
+// Redondeo a pesos enteros (RD$ 1) reservado para devoluciones parciales.
+function roundWholePesoCents(totalCents) {
   if (totalCents <= 0n) return 0n;
   const rounded = ((totalCents + 49n) / 100n) * 100n;
   return rounded === 0n ? 100n : rounded;
@@ -28,7 +36,7 @@ export function reconcileReturnAmounts(resolved, remainingTotalPool, returningAl
   if (returningAllRemaining) {
     targetTotal = remainingTotalPool > 0n ? remainingTotalPool : 0n;
   } else {
-    targetTotal = roundSaleTotalCents(rawSum);
+    targetTotal = roundWholePesoCents(rawSum);
     if (targetTotal > remainingTotalPool) {
       targetTotal = remainingTotalPool >= 100n
         ? (remainingTotalPool / 100n) * 100n

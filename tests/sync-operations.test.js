@@ -153,7 +153,7 @@ test('price and configuration changes cannot alter a sale already confirmed loca
   await write(cloud, '/api/productos/' + product.id, { ...product, version: product.version, precio1: '200.0001' }, 'PUT');
   await assert.rejects(writeSyncOperation(cloud, sale, 'Prueba', actor), { status: 409 });
   assert.equal((await read(cloud)).state.facturas.length, count);
-  assert.equal((await read(local)).state.facturas.at(-1).total, 118);
+  assert.equal((await read(local)).state.facturas.at(-1).total, 120);
   const missingVersion = structuredClone(sale); delete missingVersion.body.versionConfiguracion;
   await assert.rejects(writeSyncOperation(cloud, missingVersion, 'Prueba', actor), { status: 400 });
 });

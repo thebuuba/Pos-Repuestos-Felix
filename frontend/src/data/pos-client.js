@@ -341,7 +341,7 @@ function checkPayload(method, resource, payload) {
       precioUnitario: v => cost(v) && Number(v) > 0,
       actualizarPrecioCatalogo: bool } :
       { codigo: name, referencia: text, nombre: name, cantidad: v => decimalQuantity(v) && Number(v) > 0, costo: cost, precio1: cost, precio2: cost, precio3: cost,
-        productoId: nullable(id), versionProducto: nullable(id) };
+        stockMinimo: decimalQuantity, productoId: nullable(id), versionProducto: nullable(id) };
     const required = sale ? ['productoId','cantidad','nivelPrecio'] : ['codigo','nombre','cantidad','costo','precio1','precio2','precio3'];
     if (!Array.isArray(payload.items) || !payload.items.length || payload.items.length > 1000 ||
         Object.entries(payload).some(([key,value]) => key !== 'items' && (!header[key] || !header[key](value))) ||

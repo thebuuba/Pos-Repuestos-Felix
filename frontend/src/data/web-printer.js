@@ -406,10 +406,20 @@ function sendViaRawBtWebSocket(bytes, wsUrl = DEFAULT_RAWBT_WS_URL) {
       try {
         const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
         ws.send(buffer);
-        window.setTimeout(() => {
-          try { ws.close(1000, 'ok'); } catch { /* noop */ }
-          finish(resolve, { ok: true, printer: 'RawBT WebSocket', transport: 'rawbt-ws' });
-        }, 80);
+        const startedAt = Date.now();
+        const waitDrain = () => {
+          if (settled) return;
+          const remaining = typeof ws.bufferedAmount === 'number' ? ws.bufferedAmount : 0;
+          if (remaining > 0 && Date.now() - startedAt < 1500) {
+            window.setTimeout(waitDrain, 25);
+            return;
+          }
+          window.setTimeout(() => {
+            finish(resolve, { ok: true, printer: 'RawBT WebSocket', transport: 'rawbt-ws' });
+            try { ws.close(1000, 'ok'); } catch { /* noop */ }
+          }, 40);
+        };
+        waitDrain();
       } catch {
         try { ws.close(); } catch { /* noop */ }
         finish(reject, new Error('No se pudieron enviar los datos a RawBT WebSocket.'));
@@ -418,15 +428,18 @@ function sendViaRawBtWebSocket(bytes, wsUrl = DEFAULT_RAWBT_WS_URL) {
     ws.onerror = () => {
       finish(reject, new Error('No se pudo conectar con RawBT WebSocket (127.0.0.1:40213). Verifica que el servidor WebSocket de RawBT esté activo o usa «RawBT (Chromebook / Android)».'));
     };
+    ws.onclose = () => {
+      finish(reject, new Error('RawBT WebSocket cerró la conexión antes de completar el envío (puerto 40213).'));
+    };
   });
 }
 
-export async function probeWindowsBridge() {
+export async function probeWindowsBridge({ timeoutMs = 2500 } = {}) {
   const baseUrl = resolveWindowsBridgeUrl();
   const controller = new AbortController();
   const timer = typeof window !== 'undefined'
-    ? window.setTimeout(() => controller.abort(), 2500)
-    : setTimeout(() => controller.abort(), 2500);
+    ? window.setTimeout(() => controller.abort(), timeoutMs)
+    : setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(`${baseUrl}/hardware/status`, {
       method: 'GET',
@@ -456,7 +469,7 @@ export async function probeWindowsBridge() {
 async function callWindowsBridge(path, payload) {
   const baseUrl = resolveWindowsBridgeUrl();
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 8000);
+  const timer = window.setTimeout(() => controller.abort(), 15000);
   try {
     const res = await fetch(`${baseUrl}${path}`, {
       method: 'POST',
@@ -495,7 +508,8 @@ export function selectRawBtWebSocket(wsUrl = DEFAULT_RAWBT_WS_URL) {
 }
 
 export async function connectWindowsBridge(printerOverride) {
-  const probe = await probeWindowsBridge();
+  // Dar hasta 25 s para que el usuario pueda leer y aceptar el permiso único de red local en Chrome/Edge.
+  const probe = await probeWindowsBridge({ timeoutMs: 25000 });
   if (!probe.available) {
     throw new Error('No se detectó el Puente Windows en 127.0.0.1:19421. Abre (o deja minimizada) la app de Windows Repuestos Félix v1.2.59+ en esta PC y acepta el permiso de red local en Chrome.');
   }

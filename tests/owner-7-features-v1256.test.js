@@ -22,22 +22,23 @@ import { temporaryPostgres } from './postgres.js';
 
 const ownerActor = { id: 'owner-1256', name: 'Dueño Prueba', role: 'dueno' };
 
-test('redondeo al más cercano (.49/.50 abajo, .51 arriba) en ventas, fórmulas y respaldo v17', { timeout: 60000 }, async t => {
-  // 1. Dominio ventas
+test('redondeo de 5 en 5 en ventas (42.49->40, 42.50->45), fórmulas y respaldo v17', { timeout: 60000 }, async t => {
+  // 1. Dominio ventas (de 5 en 5: residuo <= 2.49 baja, >= 2.50 sube)
   assert.equal(roundSaleTotalCents(0n), 0n);
-  assert.equal(roundSaleTotalCents(1n), 100n);
-  assert.equal(roundSaleTotalCents(50n), 100n);
-  assert.equal(roundSaleTotalCents(149n), 100n);
-  assert.equal(roundSaleTotalCents(150n), 100n);
-  assert.equal(roundSaleTotalCents(151n), 200n);
-  assert.equal(roundSaleTotalCents(10049n), 10000n);
-  assert.equal(roundSaleTotalCents(10050n), 10000n);
-  assert.equal(roundSaleTotalCents(10051n), 10100n);
+  assert.equal(roundSaleTotalCents(1n), 500n);
+  assert.equal(roundSaleTotalCents(249n), 500n);
+  assert.equal(roundSaleTotalCents(250n), 500n);
+  assert.equal(roundSaleTotalCents(4249n), 4000n);
+  assert.equal(roundSaleTotalCents(4250n), 4500n);
+  assert.equal(roundSaleTotalCents(4749n), 4500n);
+  assert.equal(roundSaleTotalCents(4750n), 5000n);
+  assert.equal(roundSaleTotalCents(10249n), 10000n);
+  assert.equal(roundSaleTotalCents(10250n), 10500n);
 
-  const lDown = saleLineAmounts(1005000n, 100n, 0n); // RD$ 100.50
-  assert.equal(saleDocumentTotals([lDown], 0n, 0n).total, 10000n);
-  const lUp = saleLineAmounts(1005100n, 100n, 0n); // RD$ 100.51
-  assert.equal(saleDocumentTotals([lUp], 0n, 0n).total, 10100n);
+  const lDown = saleLineAmounts(424900n, 100n, 0n); // RD$ 42.49 -> RD$ 40.00
+  assert.equal(saleDocumentTotals([lDown], 0n, 0n).total, 4000n);
+  const lUp = saleLineAmounts(425000n, 100n, 0n); // RD$ 42.50 -> RD$ 45.00
+  assert.equal(saleDocumentTotals([lUp], 0n, 0n).total, 4500n);
 
   // 2. Dominio fórmulas de precios (pasos 1, 5, 10, 25)
   const flat = { costFactor: 1, margins: { p1: 0, p2: 0, p3: 0 } };
@@ -71,10 +72,10 @@ test('redondeo al más cercano (.49/.50 abajo, .51 arriba) en ventas, fórmulas 
   const turn = await write('POST', '/api/caja/abrir', { monto: '1000', nota: 'Turno' });
   const cashCustomer = init.state.clientes.find(c => c.esContado);
   const pDown = await write('POST', '/api/productos', {
-    codigo: 'RND-DOWN', nombre: 'Pieza 100.50', costo: '50', precio1: '100.50', precio2: '100.50', precio3: '100.50', stock: '10', gravado: false,
+    codigo: 'RND-DOWN', nombre: 'Pieza 42.49', costo: '20', precio1: '42.49', precio2: '42.49', precio3: '42.49', stock: '10', gravado: false,
   });
   const pUp = await write('POST', '/api/productos', {
-    codigo: 'RND-UP', nombre: 'Pieza 100.51', costo: '50', precio1: '100.51', precio2: '100.51', precio3: '100.51', stock: '10', gravado: false,
+    codigo: 'RND-UP', nombre: 'Pieza 42.50', costo: '20', precio1: '42.50', precio2: '42.50', precio3: '42.50', stock: '10', gravado: false,
   });
 
   const sDown = await write('POST', '/api/ventas', {
@@ -82,14 +83,14 @@ test('redondeo al más cercano (.49/.50 abajo, .51 arriba) en ventas, fórmulas 
     cajaId: turn.result.id, metodoPago: 'efectivo',
     items: [{ productoId: pDown.result.id, cantidad: 1, nivelPrecio: 'precio1' }],
   });
-  assert.equal(sDown.state.facturas.find(f => f.id === sDown.result.id).total, 100);
+  assert.equal(sDown.state.facturas.find(f => f.id === sDown.result.id).total, 40);
 
   const sUp = await write('POST', '/api/ventas', {
     clienteId: cashCustomer.id, condicion: 'Contado', tipoComprobante: 'B02',
     cajaId: turn.result.id, metodoPago: 'efectivo',
     items: [{ productoId: pUp.result.id, cantidad: 1, nivelPrecio: 'precio1' }],
   });
-  assert.equal(sUp.state.facturas.find(f => f.id === sUp.result.id).total, 101);
+  assert.equal(sUp.state.facturas.find(f => f.id === sUp.result.id).total, 45);
 
   const backup = await readSnapshot(pool, 'Prueba', true);
   assert.equal(backup.version, CURRENT_BACKUP_VERSION);
@@ -317,7 +318,7 @@ test('E2E navegador: las 7 mejoras solicitadas por el dueño en vivo', { timeout
     codigo: 'ACE-01', nombre: 'Aceite 20W50 Galón', costo: '50', precio1: '100.50', precio2: '100.50', precio3: '100.50', stock: '20', gravado: false,
   });
   await write('POST', '/api/productos', {
-    codigo: 'FIL-01', nombre: 'Filtro de aire estándar', costo: '50', precio1: '100.51', precio2: '100.51', precio3: '100.51', stock: '15', gravado: false,
+    codigo: 'FIL-01', nombre: 'Filtro de aire estándar', costo: '50', precio1: '102.50', precio2: '102.50', precio3: '102.50', stock: '15', gravado: false,
   });
 
   server = await createApp(pool, {
@@ -455,14 +456,14 @@ test('E2E navegador: las 7 mejoras solicitadas por el dueño en vivo', { timeout
   const autoSavedHold = stateAfterAutoSave.state.ventasEspera.find(h => h.etiqueta === 'Taller Carlos');
   assert.ok(autoSavedHold, 'La venta en espera debe existir en servidor');
   assert.equal(autoSavedHold.items.length, 2, 'El segundo artículo debe guardarse automáticamente antes de F11');
-  // Verificar redondeo combinado: 100.50 + 100.51 = 201.01 -> RD$ 201.00
-  await page.locator('.sale-summary').getByText(/201\.00/).first().waitFor();
+  // Verificar redondeo combinado de 5 en 5: 100.50 + 102.50 = 203.00 -> RD$ 205.00
+  await page.locator('.sale-summary').getByText(/205\.00/).first().waitFor();
 
-  // Probar 100.51 solo -> redondea hacia arriba a RD$ 101.00
+  // Probar 102.50 solo -> redondea hacia arriba a RD$ 105.00
   await page.getByRole('button', { name: /Nueva venta|Limpiar/i }).click();
   await saleSearch.fill('FIL-01');
   await saleSearch.press('Enter');
-  await page.locator('.sale-summary').getByText(/101\.00/).first().waitFor();
+  await page.locator('.sale-summary').getByText(/105\.00/).first().waitFor();
 
   // === 3. Compras en espera: F11, hora último artículo, auto-guardado y cierre automático al subir ===
   await page.goto(origin + '/compras');

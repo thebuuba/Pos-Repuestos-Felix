@@ -18,7 +18,7 @@ import { cn } from "../../lib/utils.js";
 
 const PIN_RE = /^\d{4,8}$/;
 
-export function EditPinSettings({ settings, runtime, onUpdateSettings }) {
+export function EditPinSettings({ settings, runtime, onUpdateSettings, className = "" }) {
   const [currentPin, setCurrentPin] = useState("");
   const [newPin, setNewPin] = useState("");
   const [confirmPin, setConfirmPin] = useState("");
@@ -100,7 +100,7 @@ export function EditPinSettings({ settings, runtime, onUpdateSettings }) {
       title="PIN de autorización para editar artículos"
       description="Exige una clave de 4 dígitos (hasta 8) antes de guardar cambios, ajustar existencias o eliminar un artículo existente. También puedes escribir la existencia seguida de tu PIN y pulsar Enter para guardar directo."
       icon={isActive ? Lock : LockOpen}
-      className="mt-6"
+      className={className}
       actions={
         <span
           data-pin-status={isActive ? "active" : "inactive"}
@@ -114,8 +114,8 @@ export function EditPinSettings({ settings, runtime, onUpdateSettings }) {
         </span>
       }
     >
-      <form onSubmit={handleSavePin} className="max-w-3xl space-y-4">
-        <div className="grid gap-4 sm:grid-cols-3">
+      <form onSubmit={handleSavePin} className="space-y-4">
+        <div className="grid gap-4 sm:grid-cols-2">
           {isActive && (
             <Field label="PIN actual" htmlFor="edit-pin-current">
               <Input

@@ -13,6 +13,7 @@ import { migrateDatabase } from '../src/db/migrations.js';
 import { createApp } from '../src/server.js';
 import { DesktopLedger } from '../src/desktop/ledger.js';
 import { DesktopEngine } from '../src/desktop/engine.js';
+import { CURRENT_BACKUP_VERSION } from '../src/pos/relational-backup.js';
 import { readSyncBootstrap, writeSyncOperation } from '../src/pos/sync-operations.js';
 import { temporaryPostgres } from './postgres.js';
 
@@ -75,9 +76,9 @@ test('Puntos 1-5 de Compras: Referencia global, fecha de factura, descripción c
     costo: '250.0000', precio1: '500.0000', precio2: '450.0000', precio3: '420.0000', stock: '8',
   });
 
-  // Validar respaldo v11 con referencia + compatibilidad hacia atrás con respaldo v9
+  // Validar respaldo actual con referencia + compatibilidad hacia atrás con respaldo v9
   const backupV10 = await (await fetch(origin + '/api/backup')).json();
-  assert.equal(backupV10.version, 15);
+  assert.equal(backupV10.version, CURRENT_BACKUP_VERSION);
   assert.equal(backupV10.tables.productos.find(p => p.codigo === 'CAD-001').referencia, 'OEM-94701-A');
   const backupV9 = structuredClone(backupV10);
   backupV9.version = 9;
@@ -86,6 +87,10 @@ test('Puntos 1-5 de Compras: Referencia global, fecha de factura, descripción c
   delete backupV9.tables.ventas_espera_items;
   delete backupV9.tables.devoluciones_venta;
   delete backupV9.tables.devoluciones_venta_items;
+  delete backupV9.tables.compras_espera;
+  delete backupV9.tables.compras_espera_items;
+  delete backupV9.tables.bitacora_actividad;
+  for (const row of backupV9.tables.configuracion) delete row.pin_edicion_hash;
   for (const row of backupV9.tables.productos) delete row.referencia;
   for (const row of backupV9.tables.compras) {
     for (const col of ['subtotal', 'ajuste', 'nota_ajuste']) delete row[col];
@@ -200,15 +205,16 @@ test('Puntos 1-5 de Compras: Referencia global, fecha de factura, descripción c
   assert.ok(Math.abs(layoutCheck.qtyY - layoutCheck.costY) <= 2, `Desnivel Cantidad/Costo: ${JSON.stringify(layoutCheck)}`);
   await page.setViewportSize({ width: 1440, height: 960 });
 
-  // Verificar orden exacto de columnas: [Artículo, Cantidad, P/Lista, Costo, P/Mayor, Detalle, Subtotal, ""]
+  // Verificar orden exacto de columnas: [Artículo, Cantidad, Mínimo, P/Lista, Costo, P/Mayor, Detalle, Subtotal, ""]
   const headers = await main.locator('table.purchase-lines-table thead th').allTextContents();
   assert.match(headers[0], /Artículo/);
   assert.match(headers[1], /Cantidad/);
-  assert.match(headers[2], /P\/Lista/);
-  assert.match(headers[3], /Costo/);
-  assert.match(headers[4], /P\/Mayor/);
-  assert.match(headers[5], /Detalle/);
-  assert.match(headers[6], /Subtotal/);
+  assert.match(headers[2], /Mínimo/);
+  assert.match(headers[3], /P\/Lista/);
+  assert.match(headers[4], /Costo/);
+  assert.match(headers[5], /P\/Mayor/);
+  assert.match(headers[6], /Detalle/);
+  assert.match(headers[7], /Subtotal/);
 
   // Verificar sugerencias encima de P/Mayor (126.56) y Detalle (145.54) SIN sobrescribir precios existentes (800.00 / 900.00)
   await main.getByRole('button', { name: 'Sugerencia P/Mayor: 126.56' }).waitFor();
@@ -269,7 +275,7 @@ test('Puntos 1-5 de Compras: Referencia global, fecha de factura, descripción c
   await posSearch.fill('ngkcr7hsa');
   await page.getByRole('button', { name: /Bujía NGK Nueva con Referencia/i }).getByText('Ref. NGK-CR7HSA').waitFor();
   await page.getByRole('button', { name: /Bujía NGK Nueva con Referencia/i }).click();
-  await page.getByRole('table').getByText('Ref. NGK-CR7HSA').waitFor();
+  await page.getByRole('table').getByText('Ref. NGK-CR7HSA', { exact: true }).waitFor();
 
   // 3. Inventario: buscar por Referencia, sin columna ni campo Precio 3, y editar Referencia
   await page.goto(origin + '/inventario');

@@ -6,13 +6,7 @@ import { PageHeader } from "../components/pos/page-header.jsx";
 import { Tabs } from "../components/ui/tabs.jsx";
 import { TabsList } from "../components/ui/tabs.jsx";
 import { TabsTrigger } from "../components/ui/tabs.jsx";
-import { Building } from "lucide-react";
-import { Calculator } from "lucide-react";
-import { FileBadge } from "lucide-react";
-import { Printer } from "lucide-react";
-import { Trash2 } from "lucide-react";
-import { UserRound } from "lucide-react";
-import { Users } from "lucide-react";
+import { Barcode, Building, Calculator, FileBadge, Inbox, Laptop, Printer, SlidersHorizontal, Trash2, UserRound, Users } from "lucide-react";
 import { AccountSettings } from "../components/pos/account-settings.jsx";
 import { UsersSettings } from "../components/pos/users-settings.jsx";
 import { TrashSettings } from "../components/pos/trash-settings.jsx";
@@ -20,6 +14,7 @@ import { CashDrawerSettings } from "../components/pos/cash-drawer-settings.jsx";
 import { EditPinSettings } from "../components/pos/edit-pin-settings.jsx";
 import { BarcodeLabelSettings } from "../components/pos/barcode-label-settings.jsx";
 import { ThermalTicketSettings } from "../components/pos/thermal-ticket-settings.jsx";
+import { isDesktopHardware } from "../data/cash-drawer.js";
 import { TabsContent } from "../components/ui/tabs.jsx";
 import { SectionCard } from "../components/pos/section-card.jsx";
 import { Field } from "../components/pos/form-field.jsx";
@@ -193,8 +188,9 @@ function SettingsPage() {
         {runtime && (
           <TabsContent value="cuenta" className="mt-0">
             <AccountSettings />
-            {!isOwner && (
+            {!isOwner && !isDesktopHardware() && (
               <CashDrawerSettings
+                className="mt-6"
                 business={settings.business}
                 printFormat={settings.printer || "Térmica 80 mm"}
                 footer={settings.ticketFooter}
@@ -658,173 +654,277 @@ function SettingsPage() {
             </>}
           </SectionCard>
         </TabsContent>}
-        {(!runtime || isOwner) && <TabsContent value="facturacion" className="mt-0">
-          <SectionCard title="Facturación e impresión" icon={Printer}>
-            <fieldset disabled={busy || Boolean(request)} className="grid min-w-0 max-w-3xl gap-4 sm:grid-cols-3">
-              <Field label="ITBIS %" htmlFor="billing-tax">
-                <Input id="billing-tax"
-                  type="number"
-                  min="0"
-                  max="100"
-                  step="0.0001"
-                  value={billing.itbisRate}
-                  onChange={(e) =>
-                    setBilling({
-                      ...billing,
-                      itbisRate: e.target.value,
-                    })
-                  }
-                  className={inputClass}
-                />
-              </Field>
-              <Field label="Redondear precios a" htmlFor="billing-rounding" hint="Al calcular con fórmula">
-                <Select
-                  value={billing.rounding}
-                  onValueChange={(v) =>
-                    setBilling({
-                      ...billing,
-                      rounding: v,
-                    })
-                  }
-                >
-                  <SelectTrigger id="billing-rounding" className={inputClass}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="0">{"Sin redondeo"}</SelectItem>
-                    <SelectItem value="1">{"RD$ 1"}</SelectItem>
-                    <SelectItem value="5">{"RD$ 5"}</SelectItem>
-                    <SelectItem value="10">{"RD$ 10"}</SelectItem>
-                    <SelectItem value="25">{"RD$ 25"}</SelectItem>
-                  </SelectContent>
-                </Select>
-              </Field>
-              <Field label="Precio por defecto en ventas" htmlFor="billing-level">
-                <Select
-                  value={billing.defaultPriceLevel === "p3" ? "p1" : (billing.defaultPriceLevel ?? "")}
-                  onValueChange={(v) =>
-                    setBilling({
-                      ...billing,
-                      defaultPriceLevel: v,
-                    })
-                  }
-                >
-                  <SelectTrigger id="billing-level" className={inputClass}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {PRICE_LEVELS.map((l) => (
-                      <SelectItem value={l.value} key={l.value}>
-                        {l.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </Field>
-              <Field label="Impresora" htmlFor="billing-printer" className="sm:col-span-3">
-                <Select
-                  value={billing.printer ?? ""}
-                  onValueChange={(v) =>
-                    setBilling({
-                      ...billing,
-                      printer: v,
-                    })
-                  }
-                >
-                  <SelectTrigger id="billing-printer" className={inputClass}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="Térmica 80 mm">
-                      {"Térmica 80 mm"}
-                    </SelectItem>
-                    <SelectItem value="Térmica 58 mm">
-                      {"Térmica 58 mm"}
-                    </SelectItem>
-                    <SelectItem value="Carta (8.5 x 11)">
-                      {"Carta (8.5 x 11)"}
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
-              </Field>
-              <Field
-                label="Mensaje al pie del ticket" htmlFor="billing-footer"
-                className="sm:col-span-3"
-              >
-                <Textarea id="billing-footer"
-                  value={billing.ticketFooter}
-                  onChange={(e) =>
-                    setBilling({
-                      ...billing,
-                      ticketFooter: e.target.value,
-                    })
-                  }
-                  className="min-h-[80px] rounded-xl"
-                />
-              </Field>
-              <label className="flex items-center justify-between gap-4 rounded-xl border border-border p-4 sm:col-span-3">
-                <div>
-                  <p className="text-sm font-medium">
-                    {"Permitir vender sin existencia"}
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    {
-                      runtime ? "El servicio exige existencias suficientes para confirmar la venta." : "Si está apagado, el punto de venta bloquea artículos agotados."
-                    }
-                  </p>
-                </div>
-                <Switch
-                  disabled={Boolean(runtime)}
-                  checked={billing.allowNegativeStock}
-                  onCheckedChange={(v) =>
-                    setBilling({
-                      ...billing,
-                      allowNegativeStock: v,
-                    })
-                  }
-                />
-              </label>
-            </fieldset>
-            <Button
-              disabled={saveDisabled("facturacion")}
-              className="mt-6 rounded-xl"
-              onClick={() =>
-                save(
-                  {
-                    itbisRate: runtime ? billing.itbisRate : Number(billing.itbisRate),
-                    rounding: Number(billing.rounding) || 0,
-                    defaultPriceLevel: billing.defaultPriceLevel,
-                    allowNegativeStock: billing.allowNegativeStock,
-                    ticketFooter: billing.ticketFooter,
-                    printer: billing.printer,
-                  },
-                  "Configuración de facturación",
-                )
-              }
-            >
-              <Save />
-              {saveLabel("facturacion")}
-            </Button>
-            {controls("facturacion")}
-          </SectionCard>
-          {runtime && isOwner && (
-            <EditPinSettings settings={settings} runtime={runtime} onUpdateSettings={updateSettings} />
-          )}
-          {runtime && isOwner && (
-            <CashDrawerSettings
-              business={settings.business}
-              printFormat={billing.printer || settings.printer || "Térmica 80 mm"}
-              footer={billing.ticketFooter ?? settings.ticketFooter}
-            />
-          )}
-          {isOwner && (
-            <ThermalTicketSettings
-              printFormat={billing.printer || settings.printer || "Térmica 80 mm"}
-              business={settings.business}
-              footer={billing.ticketFooter ?? settings.ticketFooter}
-            />
-          )}
-          {isOwner && <BarcodeLabelSettings businessName={settings.business?.name || "Repuestos Félix"} />}
+        {(!runtime || isOwner) && <TabsContent value="facturacion" className="mt-0 space-y-6">
+          {(() => {
+            const activePrintFormat = billing.printer || settings.printer || "Térmica 80 mm";
+            const showThermalAdjust = isOwner && activePrintFormat !== "Carta (8.5 x 11)";
+            const jumpTo = (id) => {
+              const el = typeof document !== "undefined" ? document.getElementById(id) : null;
+              el?.scrollIntoView({ behavior: "smooth", block: "start" });
+            };
+            return (
+              <>
+                {runtime && isOwner && (
+                  <nav
+                    aria-label="Accesos rápidos de facturación"
+                    className="flex flex-wrap items-center gap-2 rounded-2xl border border-border bg-card/85 px-3 py-2.5"
+                  >
+                    <span className="px-1 text-xs font-medium text-muted-foreground">
+                      {"Ir a:"}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => jumpTo("facturacion-reglas")}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-background px-3 text-xs font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
+                    >
+                      <Printer className="h-3.5 w-3.5" />
+                      {"Reglas y PIN"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => jumpTo("facturacion-hardware")}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-background px-3 text-xs font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
+                    >
+                      <Inbox className="h-3.5 w-3.5" />
+                      {"Impresora y gaveta"}
+                    </button>
+                    {showThermalAdjust && (
+                      <button
+                        type="button"
+                        onClick={() => jumpTo("facturacion-ticket")}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-background px-3 text-xs font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
+                      >
+                        <SlidersHorizontal className="h-3.5 w-3.5" />
+                        {"Ticket térmico"}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => jumpTo("facturacion-etiquetas")}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-background px-3 text-xs font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
+                    >
+                      <Barcode className="h-3.5 w-3.5" />
+                      {"Etiquetas"}
+                    </button>
+                  </nav>
+                )}
+
+                <section id="facturacion-reglas" className="billing-section-anchor space-y-3">
+                  {runtime && isOwner && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                      <div>
+                        <h2 className="text-sm font-semibold text-foreground">
+                          {"Reglas del negocio"}
+                        </h2>
+                        <p className="text-xs text-muted-foreground">
+                          {"Se sincronizan automáticamente en todas las computadoras del negocio."}
+                        </p>
+                      </div>
+                      <span className="rounded-full bg-muted px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                        {"Global"}
+                      </span>
+                    </div>
+                  )}
+                  <div className={runtime && isOwner ? "billing-global-grid" : ""}>
+                    <SectionCard title="Facturación e impresión" icon={Printer}>
+                      <fieldset disabled={busy || Boolean(request)} className="grid min-w-0 gap-4 sm:grid-cols-3">
+                        <Field label="ITBIS %" htmlFor="billing-tax">
+                          <Input id="billing-tax"
+                            type="number"
+                            min="0"
+                            max="100"
+                            step="0.0001"
+                            value={billing.itbisRate}
+                            onChange={(e) =>
+                              setBilling({
+                                ...billing,
+                                itbisRate: e.target.value,
+                              })
+                            }
+                            className={inputClass}
+                          />
+                        </Field>
+                        <Field label="Redondear precios a" htmlFor="billing-rounding" hint="Al calcular con fórmula">
+                          <Select
+                            value={billing.rounding}
+                            onValueChange={(v) =>
+                              setBilling({
+                                ...billing,
+                                rounding: v,
+                              })
+                            }
+                          >
+                            <SelectTrigger id="billing-rounding" className={inputClass}>
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="0">{"Sin redondeo"}</SelectItem>
+                              <SelectItem value="1">{"RD$ 1"}</SelectItem>
+                              <SelectItem value="5">{"RD$ 5"}</SelectItem>
+                              <SelectItem value="10">{"RD$ 10"}</SelectItem>
+                              <SelectItem value="25">{"RD$ 25"}</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </Field>
+                        <Field label="Precio por defecto en ventas" htmlFor="billing-level">
+                          <Select
+                            value={billing.defaultPriceLevel === "p3" ? "p1" : (billing.defaultPriceLevel ?? "")}
+                            onValueChange={(v) =>
+                              setBilling({
+                                ...billing,
+                                defaultPriceLevel: v,
+                              })
+                            }
+                          >
+                            <SelectTrigger id="billing-level" className={inputClass}>
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {PRICE_LEVELS.map((l) => (
+                                <SelectItem value={l.value} key={l.value}>
+                                  {l.label}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </Field>
+                        <Field label="Impresora" htmlFor="billing-printer" className="sm:col-span-3">
+                          <Select
+                            value={billing.printer ?? ""}
+                            onValueChange={(v) =>
+                              setBilling({
+                                ...billing,
+                                printer: v,
+                              })
+                            }
+                          >
+                            <SelectTrigger id="billing-printer" className={inputClass}>
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="Térmica 80 mm">
+                                {"Térmica 80 mm"}
+                              </SelectItem>
+                              <SelectItem value="Térmica 58 mm">
+                                {"Térmica 58 mm"}
+                              </SelectItem>
+                              <SelectItem value="Carta (8.5 x 11)">
+                                {"Carta (8.5 x 11)"}
+                              </SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </Field>
+                        <Field
+                          label="Mensaje al pie del ticket" htmlFor="billing-footer"
+                          className="sm:col-span-3"
+                        >
+                          <Textarea id="billing-footer"
+                            value={billing.ticketFooter}
+                            onChange={(e) =>
+                              setBilling({
+                                ...billing,
+                                ticketFooter: e.target.value,
+                              })
+                            }
+                            className="min-h-[80px] rounded-xl"
+                          />
+                        </Field>
+                        <label className="flex items-center justify-between gap-4 rounded-xl border border-border p-4 sm:col-span-3">
+                          <div>
+                            <p className="text-sm font-medium">
+                              {"Permitir vender sin existencia"}
+                            </p>
+                            <p className="text-xs text-muted-foreground">
+                              {
+                                runtime ? "El servicio exige existencias suficientes para confirmar la venta." : "Si está apagado, el punto de venta bloquea artículos agotados."
+                              }
+                            </p>
+                          </div>
+                          <Switch
+                            disabled={Boolean(runtime)}
+                            checked={billing.allowNegativeStock}
+                            onCheckedChange={(v) =>
+                              setBilling({
+                                ...billing,
+                                allowNegativeStock: v,
+                              })
+                            }
+                          />
+                        </label>
+                      </fieldset>
+                      <Button
+                        disabled={saveDisabled("facturacion")}
+                        className="mt-6 rounded-xl"
+                        onClick={() =>
+                          save(
+                            {
+                              itbisRate: runtime ? billing.itbisRate : Number(billing.itbisRate),
+                              rounding: Number(billing.rounding) || 0,
+                              defaultPriceLevel: billing.defaultPriceLevel,
+                              allowNegativeStock: billing.allowNegativeStock,
+                              ticketFooter: billing.ticketFooter,
+                              printer: billing.printer,
+                            },
+                            "Configuración de facturación",
+                          )
+                        }
+                      >
+                        <Save />
+                        {saveLabel("facturacion")}
+                      </Button>
+                      {controls("facturacion")}
+                    </SectionCard>
+                    {runtime && isOwner && (
+                      <EditPinSettings settings={settings} runtime={runtime} onUpdateSettings={updateSettings} />
+                    )}
+                  </div>
+                </section>
+
+                {isOwner && (
+                  <section id="facturacion-hardware" className="billing-section-anchor space-y-6">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-6 px-1">
+                      <div className="flex items-center gap-2">
+                        <Laptop className="h-4 w-4 text-primary" />
+                        <div>
+                          <h2 className="text-sm font-semibold text-foreground">
+                            {"Hardware e impresión de este equipo"}
+                          </h2>
+                          <p className="text-xs text-muted-foreground">
+                            {"Se guarda solo en esta computadora, navegador o PWA instalada."}
+                          </p>
+                        </div>
+                      </div>
+                      <span className="rounded-full bg-muted px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                        {"Local"}
+                      </span>
+                    </div>
+
+                    {runtime && (
+                      <CashDrawerSettings
+                        business={settings.business}
+                        printFormat={activePrintFormat}
+                        footer={billing.ticketFooter ?? settings.ticketFooter}
+                      />
+                    )}
+
+                    {showThermalAdjust && (
+                      <div id="facturacion-ticket" className="billing-section-anchor">
+                        <ThermalTicketSettings
+                          printFormat={activePrintFormat}
+                          business={settings.business}
+                          footer={billing.ticketFooter ?? settings.ticketFooter}
+                        />
+                      </div>
+                    )}
+
+                    <div id="facturacion-etiquetas" className="billing-section-anchor">
+                      <BarcodeLabelSettings businessName={settings.business?.name || "Repuestos Félix"} />
+                    </div>
+                  </section>
+                )}
+              </>
+            );
+          })()}
         </TabsContent>}
       </Tabs>
     </div>

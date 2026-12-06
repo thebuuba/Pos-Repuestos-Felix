@@ -60,11 +60,18 @@ var EMPTY_ENTRY = {
   name: "",
   category: "Motor",
   quantity: "1",
+  minStock: "",
   listPrice: "",
   listPriceAuto: false,
   cost: "",
   costManual: false,
 };
+function formatMinStockDraft(value) {
+  if (value === null || value === undefined || value === "") return "";
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < 0) return "";
+  return String(num).replace(/\.00$/, "").replace(/(\.\d)0$/, "$1");
+}
 function productCatalogSnapshot(product) {
   if (!product) return null;
   const p = product.pricesExact ?? product.prices ?? {};
@@ -76,6 +83,7 @@ function productCatalogSnapshot(product) {
     p1: String(p.p1 ?? ""),
     p2: String(p.p2 ?? ""),
     p3: String(p.p3 ?? ""),
+    minStock: formatMinStockDraft(product.minStock),
   };
 }
 function snapshotsEqual(a, b) {
@@ -87,7 +95,8 @@ function snapshotsEqual(a, b) {
     a.cost === b.cost &&
     a.p1 === b.p1 &&
     a.p2 === b.p2 &&
-    a.p3 === b.p3
+    a.p3 === b.p3 &&
+    (a.minStock ?? "") === (b.minStock ?? "")
   );
 }
 function catalogFields(product) {
@@ -109,14 +118,26 @@ function isBenignCatalogVersionBump(line, product) {
   if (line.productVersion === product.version) return false;
   return snapshotsEqual(line.catalogSnapshot, productCatalogSnapshot(product));
 }
+function addMonthsIso(anchor, months = 2) {
+  const [y, m, d] = anchor.split("-").map(Number);
+  const totalMonths = y * 12 + (m - 1) + months;
+  const targetYear = Math.floor(totalMonths / 12);
+  const targetMonth = totalMonths % 12;
+  const lastDay = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(targetYear, targetMonth, Math.min(d, lastDay))).toISOString().slice(0, 10);
+}
 function defaultDueDate(days, baseIso = businessTodayIso()) {
-  const parsed = Number(days);
-  const n = days !== null && days !== undefined && days !== "" && Number.isFinite(parsed) && parsed >= 0 ? Math.trunc(parsed) : 30;
   const anchor = /^\d{4}-\d{2}-\d{2}$/.test(baseIso || "") ? baseIso : businessTodayIso();
-  const d = new Date(anchor + "T00:00:00Z");
-  if (!Number.isFinite(d.getTime())) return businessTodayIso();
-  d.setUTCDate(d.getUTCDate() + n);
-  return d.toISOString().slice(0, 10);
+  if (days !== null && days !== undefined && days !== "") {
+    const parsed = Number(days);
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      const d = new Date(anchor + "T00:00:00Z");
+      if (!Number.isFinite(d.getTime())) return businessTodayIso();
+      d.setUTCDate(d.getUTCDate() + Math.trunc(parsed));
+      return d.toISOString().slice(0, 10);
+    }
+  }
+  return addMonthsIso(anchor, 2);
 }
 function normalizeFilterText(value) {
   return String(value || "")
@@ -211,7 +232,7 @@ function PurchaseEntryForm({
   const [invoice, setInvoice] = useState(() => savedDraft?.invoice ?? "");
   const [invoiceDate, setInvoiceDate] = useState(() => savedDraft?.invoiceDate ?? businessTodayIso());
   const [condition, setCondition] = useState(() => savedDraft?.condition ?? "credito");
-  const [dueDate, setDueDate] = useState(() => savedDraft?.dueDate ?? defaultDueDate(effectiveInitialSupplier?.creditDays ?? 30, savedDraft?.invoiceDate ?? businessTodayIso()));
+  const [dueDate, setDueDate] = useState(() => savedDraft?.dueDate ?? defaultDueDate(effectiveInitialSupplier?.creditDays, savedDraft?.invoiceDate ?? businessTodayIso()));
   const [dueDateManual, setDueDateManual] = useState(() => Boolean(savedDraft?.dueDateManual));
   const appliedInitialSupplierRef = useRef(effectiveInitialSupplier && initialSupplierId && String(effectiveInitialSupplier.id) === String(initialSupplierId) ? String(initialSupplierId) : "");
   const [entry, setEntry] = useState(() => savedDraft?.entry ?? EMPTY_ENTRY);
@@ -248,6 +269,7 @@ function PurchaseEntryForm({
   const dueDateRef = useRef(null);
   const codeRef = useRef(null);
   const qtyRef = useRef(null);
+  const minStockRef = useRef(null);
   const listPriceRef = useRef(null);
   const costRef = useRef(null);
   const nameRef = useRef(null);
@@ -325,7 +347,7 @@ function PurchaseEntryForm({
     if (!found) return;
     appliedInitialSupplierRef.current = String(initialSupplierId);
     setSupplierId(String(found.id));
-    setDueDate(defaultDueDate(found.creditDays ?? 30, invoiceDate));
+    setDueDate(defaultDueDate(found.creditDays, invoiceDate));
     setDueDateManual(false);
     if (runtime && !isTouchMobile()) {
       requestAnimationFrame(() => {
@@ -374,6 +396,7 @@ function PurchaseEntryForm({
           reference: updated.reference ?? "",
           name: updated.name,
           category: updated.category,
+          minStock: formatMinStockDraft(updated.minStock),
           ...(prev.costManual ? {} : {
             listPrice: purchaseListFromCost(updated.costExact ?? String(updated.cost), formula),
             listPriceAuto: true,
@@ -391,6 +414,7 @@ function PurchaseEntryForm({
             reference: updated.reference ?? "",
             name: updated.name,
             category: updated.category,
+            minStock: formatMinStockDraft(updated.minStock),
           };
         }),
       );
@@ -414,7 +438,7 @@ function PurchaseEntryForm({
       ? formulas.find(f => String(f.id) === String(s.formulaId))
       : undefined;
     setSupplierId(String(s.id));
-    setDueDate(defaultDueDate(s?.creditDays ?? 30, invoiceDate));
+    setDueDate(defaultDueDate(s?.creditDays, invoiceDate));
     setDueDateManual(false);
     setEntry((e) => {
       if (e.listPriceAuto && match) {
@@ -469,7 +493,7 @@ function PurchaseEntryForm({
   const onInvoiceDateChange = (nextDate) => {
     setInvoiceDate(nextDate);
     if (!dueDateManual || (nextDate && dueDate && dueDate < nextDate)) {
-      setDueDate(defaultDueDate(supplier?.creditDays ?? 30, nextDate));
+      setDueDate(defaultDueDate(supplier?.creditDays, nextDate));
       setDueDateManual(false);
     }
   };
@@ -559,6 +583,7 @@ function PurchaseEntryForm({
           name: product.name.trim(),
           category: product.category || "Motor",
           quantity: purchaseDecimal(cleanPurchaseDecimal(decimalUnits(qtyUnits, 2))),
+          minStock: formatMinStockDraft(product.minStock),
           listPrice: autoList ? purchaseDecimal(autoList) : "",
           listPriceAuto: true,
           cost: normalizedCost,
@@ -580,6 +605,7 @@ function PurchaseEntryForm({
       ...catalogFields(product),
       name: product.name,
       category: product.category || e.category,
+      minStock: formatMinStockDraft(product.minStock),
       listPrice: purchaseListFromCost(currentCost, formula),
       listPriceAuto: true,
       cost: cleanPurchaseDecimal(currentCost),
@@ -617,6 +643,9 @@ function PurchaseEntryForm({
     try {
       if (line.listPrice !== undefined && String(line.listPrice).trim() !== "") {
         costUnits(resolvePurchaseMoneyInput(line.listPrice), "el precio de lista");
+      }
+      if (line.minStock !== undefined && String(line.minStock).trim() !== "") {
+        quantityUnits(purchaseDecimal(String(line.minStock).trim()), "el mínimo");
       }
       const resolvedCost = resolvePurchaseMoneyInput(line.cost);
       const resolvedQty = resolvePurchaseQuantityInput(line.quantity);
@@ -926,6 +955,7 @@ function PurchaseEntryForm({
       reference: found ? (found.reference ?? "") : match ? "" : e.reference,
       name: found ? found.name : match ? "" : e.name,
       category: found ? found.category : e.category,
+      minStock: found ? formatMinStockDraft(found.minStock) : match ? "" : e.minStock,
       listPrice: found ? purchaseListFromCost(foundCost, formula) : match ? "" : e.listPrice,
       listPriceAuto: found ? true : match ? false : e.listPriceAuto,
       cost: found ? cleanPurchaseDecimal(foundCost) : match ? "" : e.cost,
@@ -1024,6 +1054,7 @@ function PurchaseEntryForm({
       key: newKey, ...catalogFields(match), code: runtime ? entry.code : entry.code.trim().toUpperCase(),
       reference: entry.reference.trim(),
       name: entry.name.trim(), category: entry.category, quantity: resolvedQty,
+      minStock: String(entry.minStock ?? "").trim(),
       listPrice: resolvedList,
       listPriceAuto: entry.listPriceAuto,
       cost: resolvedCost,
@@ -1117,7 +1148,7 @@ function PurchaseEntryForm({
     setInvoice("");
     setInvoiceDate(today);
     setCondition("credito");
-    setDueDate(defaultDueDate((keepSupplier ? supplier?.creditDays : null) ?? 30, today));
+    setDueDate(defaultDueDate(keepSupplier ? supplier?.creditDays : null, today));
     setDueDateManual(false);
     setActiveHoldId(null);
     setActiveHoldVersion(null);
@@ -1349,6 +1380,7 @@ function PurchaseEntryForm({
         name: item.name || liveProd?.name || "",
         category: item.category || liveProd?.category || "Motor",
         quantity: qtyText,
+        minStock: formatMinStockDraft(liveProd?.minStock),
         listPrice: item.listPrice ?? "",
         listPriceAuto: Boolean(item.listPriceAuto),
         cost: item.cost ?? "",
@@ -1362,7 +1394,7 @@ function PurchaseEntryForm({
     setInvoice(entryHold.invoice || "");
     setInvoiceDate(nextInvoiceDate);
     setCondition(nextCondition);
-    setDueDate(entryHold.dueDate || defaultDueDate(nextSupplier?.creditDays ?? 30, nextInvoiceDate));
+    setDueDate(entryHold.dueDate || defaultDueDate(nextSupplier?.creditDays, nextInvoiceDate));
     setDueDateManual(Boolean(entryHold.dueDate));
     setPaperTotal(entryHold.paperTotal || "");
     setInvoiceAdjustment(entryHold.invoiceAdjustment || "");
@@ -1473,9 +1505,11 @@ function PurchaseEntryForm({
       lines: pricedLines.map(l => {
         const cleanQty = resolvePurchaseQuantityInput(l.quantity);
         const cleanCost = resolvePurchaseMoneyInput(l.cost);
+        const cleanMin = l.minStock !== undefined && l.minStock !== null ? String(l.minStock).trim() : "";
         return {
           productId: l.productId, productVersion: l.benignSyncing && l.existing ? l.existing.version : l.productVersion, code: l.code, reference: l.reference ?? "", name: l.name, category: l.category,
           quantity: runtime ? cleanQty : Number(cleanQty),
+          ...(cleanMin !== "" ? { minStock: runtime ? purchaseDecimal(cleanMin) : Number(purchaseDecimal(cleanMin)) } : {}),
           cost: runtime ? cleanCost : Number(cleanCost),
           prices: runtime
             ? { p1: l.prices.p1, p2: l.prices.p2, p3: l.prices.p2 }
@@ -1578,7 +1612,7 @@ function PurchaseEntryForm({
     setInvoice("");
     setInvoiceDate(today);
     setCondition("credito");
-    setDueDate(defaultDueDate(30, today));
+    setDueDate(defaultDueDate(null, today));
     setDueDateManual(false);
     setEntry(EMPTY_ENTRY);
     setLines([]);
@@ -2085,6 +2119,31 @@ function PurchaseEntryForm({
                 className={cn(inputClass, "tabular-nums")}
               />
             </Field>
+            <Field label="Mínimo" className="purchase-entry-min">
+              <Input
+                ref={minStockRef}
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                aria-label="Existencia mínima"
+                value={entry.minStock ?? ""}
+                onChange={(e) =>
+                  setEntry({
+                    ...entry,
+                    minStock: e.target.value,
+                  })
+                }
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    listPriceRef.current?.focus();
+                    listPriceRef.current?.select();
+                  }
+                }}
+                placeholder="0"
+                className={cn(inputClass, "tabular-nums")}
+              />
+            </Field>
             <Field label="P/Lista" className="purchase-entry-list">
               <Input
                 ref={listPriceRef}
@@ -2380,6 +2439,9 @@ function PurchaseEntryForm({
                   <th className="px-1.5 py-2.5 text-center font-medium">
                     {"Cantidad"}
                   </th>
+                  <th className="px-1.5 py-2.5 text-center font-medium">
+                    {"Mínimo"}
+                  </th>
                   <th className="px-1.5 py-2.5 text-right font-medium">
                     {"P/Lista"}
                   </th>
@@ -2416,7 +2478,7 @@ function PurchaseEntryForm({
               <tbody>
                 {visibleLines.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="px-4 py-6 text-center text-xs text-muted-foreground">
+                    <td colSpan={9} className="px-4 py-6 text-center text-xs text-muted-foreground">
                       {"Ningún artículo en esta compra coincide con el filtro."}
                     </td>
                   </tr>
@@ -2525,6 +2587,7 @@ function PurchaseEntryForm({
                             <div className="flex flex-wrap gap-1.5 pt-0.5">
                               <Button variant="outline" size="sm" onClick={() => {
                                 updateLine(l.key, { ...catalogFields(existing), code: existing.code, reference: existing.reference ?? "", name: existing.name, category: existing.category,
+                                  minStock: formatMinStockDraft(existing.minStock),
                                   listPrice: purchaseListFromCost(existing.costExact ?? String(existing.cost), formula), listPriceAuto: true,
                                   cost: cleanPurchaseDecimal(existing.costExact ?? String(existing.cost)), costManual: false, overrides: {} });
                                 setError(null);
@@ -2570,6 +2633,36 @@ function PurchaseEntryForm({
                             }
                           }}
                           className="purchase-col-qty mx-auto h-8 rounded-lg px-2 text-center tabular-nums"
+                        />
+                      </td>
+                      <td className="px-1.5 py-2.5">
+                        <Input
+                          type="text"
+                          inputMode="decimal"
+                          autoComplete="off"
+                          aria-label="Mínimo de la línea"
+                          data-row-key={l.key}
+                          data-row-field="min"
+                          placeholder="0"
+                          value={l.minStock ?? ""}
+                          onChange={(e) =>
+                            updateLine(l.key, {
+                              minStock: e.target.value,
+                            })
+                          }
+                          onKeyDown={(e) => {
+                            if (e.key === "ArrowDown") {
+                              e.preventDefault();
+                              moveRowFocus(l.key, 1, "min");
+                            } else if (e.key === "ArrowUp") {
+                              e.preventDefault();
+                              moveRowFocus(l.key, -1, "min");
+                            } else if (e.key === "Enter") {
+                              e.preventDefault();
+                              focusRowCell(l.key, "list");
+                            }
+                          }}
+                          className="purchase-col-min mx-auto h-8 rounded-lg px-2 text-center tabular-nums"
                         />
                       </td>
                       <td className="px-1.5 py-2.5">
@@ -3069,7 +3162,7 @@ function PurchaseEntryForm({
             setLines((prev) =>
               prev.map((l) =>
                 l.productId === product.id && l.productVersion === product.version
-                  ? { ...l, productVersion: nextVersion }
+                  ? { ...l, productVersion: nextVersion, minStock: formatMinStockDraft(suggestedMin) }
                   : l,
               ),
             );

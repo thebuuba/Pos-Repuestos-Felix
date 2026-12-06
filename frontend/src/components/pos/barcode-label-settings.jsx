@@ -25,7 +25,7 @@ const SAMPLE_ITEM = {
   copies: 1,
 };
 
-export function BarcodeLabelSettings({ businessName = "Repuestos Félix" }) {
+export function BarcodeLabelSettings({ businessName = "Repuestos Félix", className = "" }) {
   const [config, setConfig] = useState(() => readBarcodeLabelSettings());
   const [dimDraft, setDimDraft] = useState(() => ({
     widthMm: String(config.widthMm),
@@ -124,7 +124,7 @@ export function BarcodeLabelSettings({ businessName = "Repuestos Félix" }) {
       title="Etiquetas de códigos de barras (este equipo)"
       description="Configura el formato de etiqueta (rollo térmico o hoja Carta) y qué datos imprimir al etiquetar artículos desde Inventario o Compras."
       icon={Barcode}
-      className="mt-6"
+      className={className}
     >
       <div className="grid min-w-0 gap-6 lg:grid-cols-[minmax(0,1fr)_310px]">
         <div className="space-y-4">

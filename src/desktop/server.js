@@ -295,14 +295,17 @@ export function desktopServer(engine, remote, assetsDirectory, desktopHost = nul
         if (request.method === 'GET') {
           requireAccess();
           const config = readDrawerConfig();
+          const bridge = typeof desktopHost?.bridgeStatus === 'function'
+            ? desktopHost.bridgeStatus()
+            : { active: false, port: 19421 };
           if (!desktopHost?.listPrinters) {
-            return send(200, { available: Boolean(desktopHost?.openDrawer), printers: [], defaultPrinter: null, config });
+            return send(200, { available: Boolean(desktopHost?.openDrawer), printers: [], defaultPrinter: null, config, bridge });
           }
           try {
             const info = await desktopHost.listPrinters();
-            return send(200, { available: true, printers: info.printers || [], defaultPrinter: info.defaultPrinter || null, config });
+            return send(200, { available: true, printers: info.printers || [], defaultPrinter: info.defaultPrinter || null, config, bridge });
           } catch {
-            return send(200, { available: Boolean(desktopHost?.openDrawer), printers: [], defaultPrinter: null, config });
+            return send(200, { available: Boolean(desktopHost?.openDrawer), printers: [], defaultPrinter: null, config, bridge });
           }
         }
         if (request.method === 'PUT') {

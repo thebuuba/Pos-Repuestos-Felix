@@ -1780,9 +1780,14 @@ label {
   margin-left: auto;
 }
 .purchase-entry-qty {
-  flex: 0 1 92px;
-  width: 92px;
-  min-width: 80px;
+  flex: 0 1 88px;
+  width: 88px;
+  min-width: 76px;
+}
+.purchase-entry-min {
+  flex: 0 1 84px;
+  width: 84px;
+  min-width: 72px;
 }
 .purchase-entry-list {
   flex: 0 1 132px;
@@ -1911,8 +1916,12 @@ label {
   width: 100%;
 }
 .purchase-col-qty {
-  width: 74px;
-  min-width: 68px;
+  width: 70px;
+  min-width: 64px;
+}
+.purchase-col-min {
+  width: 64px;
+  min-width: 58px;
 }
 .purchase-col-money {
   width: 108px;
@@ -1934,8 +1943,12 @@ label {
     max-width: 175px;
   }
   .purchase-col-qty {
-    width: 58px;
-    min-width: 54px;
+    width: 56px;
+    min-width: 52px;
+  }
+  .purchase-col-min {
+    width: 52px;
+    min-width: 48px;
   }
   .purchase-col-money {
     width: 82px;
@@ -2896,6 +2909,33 @@ tbody > tr[data-arrow-focus="true"]:focus {
 @media (min-width: 1367px) {
   .dashboard-activity-grid {
     grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  }
+}
+
+/* Organización de Configuración -> Facturación: separa reglas globales y hardware de este equipo */
+.billing-section-anchor {
+  scroll-margin-top: 5.5rem;
+}
+.billing-global-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 1.5rem;
+}
+@media (min-width: 1280px) {
+  .billing-global-grid {
+    grid-template-columns: minmax(0, 1.32fr) minmax(0, 1fr);
+  }
+}
+.web-printer-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 1.5rem;
+}
+@media (min-width: 1024px) {
+  .web-printer-grid {
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
   }
 }
 
