@@ -109,7 +109,18 @@ export class DesktopEngine {
   }
   async snapshot(options = {}) {
     if (!this.pool) throw failure('Conecta este equipo e inicia sesión una vez para descargar los datos del negocio.', 503);
-    return { ...await readSnapshot(this.pool, label, false, undefined, options), desktop: this.status() };
+    const snap = await readSnapshot(this.pool, label, false, undefined, options);
+    const cachedOptionalBills = this.ledger.get('openingOptionalBills');
+    if (
+      snap?.state?.configuracion &&
+      Array.isArray(cachedOptionalBills) &&
+      (!snap.state.configuracion.billetesAperturaOpcionales?.length) &&
+      cachedOptionalBills.length > 0 &&
+      !this.ledger.database.prepare("SELECT 1 FROM local_bitacora_actividad WHERE accion='config_billetes_apertura' LIMIT 1").get()
+    ) {
+      snap.state.configuracion.billetesAperturaOpcionales = cachedOptionalBills;
+    }
+    return { ...snap, desktop: this.status() };
   }
   async productMovements(productId, role = 'dueno') {
     if (!this.pool) throw failure('Conecta este equipo e inicia sesión una vez para descargar los datos del negocio.', 503);
@@ -169,6 +180,7 @@ export class DesktopEngine {
     this.ledger.set('bootstrapEtag', download.etag || null);
     this.ledger.set('needsRefresh', false);
     this.ledger.set('catalogo', download.catalogo);
+    this.ledger.set('openingOptionalBills', download.snapshot?.state?.configuracion?.billetesAperturaOpcionales ?? []);
     this.ledger.set('lastSync', new Date().toISOString());
   }
   async write(method, path, body, operationId, actor, options = {}) {
@@ -225,6 +237,9 @@ export class DesktopEngine {
           }
           this.ledger.add(record, fingerprint);
           this.ledger.set('revision', response.revision);
+          if (method === 'PUT' && path === '/api/configuracion' && Array.isArray(response.result?.billetesAperturaOpcionales)) {
+            this.ledger.set('openingOptionalBills', response.result.billetesAperturaOpcionales);
+          }
         });
       } catch (error) {
         // Discard any in-memory commit that was not committed by SQLite.

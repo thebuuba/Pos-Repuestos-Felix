@@ -33,23 +33,26 @@ import { canUsePhysicalDrawer, openPhysicalCashDrawer } from "../data/cash-drawe
 import { Inbox } from "lucide-react";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 const CLOSURES_PAGE_SIZE = 25;
-const OPENING_DENOMINATIONS = [
-  { value: 5, label: "RD$ 5", defaultQty: 40 },
-  { value: 10, label: "RD$ 10", defaultQty: 40 },
-  { value: 25, label: "RD$ 25", defaultQty: 40 },
-  { value: 50, label: "RD$ 50", defaultQty: 40 },
-  { value: 100, label: "RD$ 100", defaultQty: 40 },
-  { value: 500, label: "RD$ 500", defaultQty: 6 },
+const ALL_OPENING_DENOMINATIONS = [
+  { value: 5, label: "RD$ 5", defaultQty: 40, optional: false },
+  { value: 10, label: "RD$ 10", defaultQty: 40, optional: false },
+  { value: 25, label: "RD$ 25", defaultQty: 40, optional: false },
+  { value: 50, label: "RD$ 50", defaultQty: 40, optional: false },
+  { value: 100, label: "RD$ 100", defaultQty: 40, optional: false },
+  { value: 200, label: "RD$ 200", defaultQty: 0, optional: true },
+  { value: 500, label: "RD$ 500", defaultQty: 6, optional: false },
+  { value: 1000, label: "RD$ 1,000", defaultQty: 0, optional: true },
+  { value: 2000, label: "RD$ 2,000", defaultQty: 0, optional: true },
 ];
 function defaultDenomCounts() {
-  return Object.fromEntries(OPENING_DENOMINATIONS.map((d) => [d.value, String(d.defaultQty)]));
+  return Object.fromEntries(ALL_OPENING_DENOMINATIONS.map((d) => [d.value, String(d.defaultQty)]));
 }
 function zeroDenomCounts() {
-  return Object.fromEntries(OPENING_DENOMINATIONS.map((d) => [d.value, "0"]));
+  return Object.fromEntries(ALL_OPENING_DENOMINATIONS.map((d) => [d.value, "0"]));
 }
-function sumDenomCounts(counts) {
+function sumDenomCounts(counts, list = ALL_OPENING_DENOMINATIONS) {
   let total = 0;
-  for (const d of OPENING_DENOMINATIONS) {
+  for (const d of list) {
     const qty = Number(counts?.[d.value]);
     if (Number.isFinite(qty) && qty > 0) total += d.value * Math.floor(qty);
   }
@@ -85,6 +88,7 @@ var MOVE_UI = {
 function CashRegisterPage() {
   const {
     runtime,
+    settings,
     cashSession = {open:false,openedAt:"",cashier:""},
     cashSummary: s = {},
     cashMovements = [],
@@ -95,6 +99,13 @@ function CashRegisterPage() {
     fetchCashClosureDetail,
   } = usePosStore();
   const navigate = useNavigate();
+  const optionalBillsKey = Array.isArray(settings?.openingOptionalBills)
+    ? settings.openingOptionalBills.join(",")
+    : "";
+  const visibleOpeningDenominations = useMemo(() => {
+    const enabled = new Set(Array.isArray(settings?.openingOptionalBills) ? settings.openingOptionalBills : []);
+    return ALL_OPENING_DENOMINATIONS.filter((d) => !d.optional || enabled.has(d.value));
+  }, [optionalBillsKey]);
   const [denomCounts, setDenomCounts] = useState(() => defaultDenomCounts());
   const [opening, setOpening] = useState(runtime ? String(DEFAULT_OPENING_TOTAL) : "5000");
   const openingInputRef = useRef(null);
@@ -102,7 +113,7 @@ function CashRegisterPage() {
     const clean = rawValue.replace(/[^\d]/g, "").slice(0, 5);
     const next = { ...denomCounts, [denomValue]: clean };
     setDenomCounts(next);
-    setOpening(String(sumDenomCounts(next)));
+    setOpening(String(sumDenomCounts(next, visibleOpeningDenominations)));
   };
   const applyDefaultDenoms = () => {
     const next = defaultDenomCounts();
@@ -158,9 +169,9 @@ function CashRegisterPage() {
       if (retry) result = await failure.retry();
       else if (kind === "open") {
         let openingBreakdown;
-        if (runtime && sumDenomCounts(denomCounts) === Number(args.amount)) {
+        if (runtime && sumDenomCounts(denomCounts, visibleOpeningDenominations) === Number(args.amount)) {
           openingBreakdown = {};
-          for (const d of OPENING_DENOMINATIONS) {
+          for (const d of visibleOpeningDenominations) {
             const qty = Math.floor(Number(denomCounts[d.value]) || 0);
             if (qty > 0) openingBreakdown[String(d.value)] = qty;
           }
@@ -275,7 +286,7 @@ function CashRegisterPage() {
         {failure?.retry && <Button variant="outline" disabled={!!sending || runtime?.busy} onClick={retry}>Reintentar apertura</Button>}
       </div>}
       {!cashSession.open ? (
-        <div className={cn("mx-auto rounded-2xl border border-border bg-card p-6 text-center", runtime ? "max-w-lg" : "max-w-md")}>
+        <div className={cn("cash-open-card mx-auto rounded-2xl border border-border bg-card p-6 text-center", runtime ? (visibleOpeningDenominations.length > 6 ? "max-w-xl" : "max-w-lg") : "max-w-md")}>
           <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-accent text-primary">
             <LockOpen className="h-6 w-6" />
           </div>
@@ -338,17 +349,17 @@ function CashRegisterPage() {
                 </div>
               </div>
               <div className="cash-open-denom-grid" data-arrow-list="inputs">
-                {OPENING_DENOMINATIONS.map((denom) => {
+                {visibleOpeningDenominations.map((denom) => {
                   const qtyStr = denomCounts[denom.value] ?? "0";
                   const qtyNum = Number(qtyStr) || 0;
                   const sub = denom.value * qtyNum;
                   return (
                     <label key={denom.value} className="cash-open-denom-card" data-arrow-row>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-foreground tabular-nums">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="whitespace-nowrap text-xs font-semibold text-foreground tabular-nums">
                           {denom.label}
                         </span>
-                        <span className="text-[11px] text-muted-foreground tabular-nums">
+                        <span className="whitespace-nowrap text-[11px] text-muted-foreground tabular-nums">
                           {`RD$ ${sub.toLocaleString("en-US")}`}
                         </span>
                       </div>

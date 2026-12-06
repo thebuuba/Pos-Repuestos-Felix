@@ -2486,7 +2486,7 @@ label {
   accent-color: hsl(var(--primary));
 }
 
-/* Abrir caja: cuadrícula de 6 denominaciones precargadas */
+/* Abrir caja: cuadrícula 3×3 de monedas y billetes (base RD$ 10,600) */
 .cash-open-denom-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2523,6 +2523,43 @@ label {
 }
 .cash-open-denom-input:focus {
   border-color: hsl(var(--ring));
+}
+@media (min-width: 1024px) and (max-height: 700px) {
+  .cash-open-card {
+    padding: 0.9rem 1.25rem;
+  }
+  .cash-open-card > div:first-child {
+    height: 2.5rem;
+    width: 2.5rem;
+  }
+  .cash-open-card > h2 {
+    margin-top: 0.45rem;
+  }
+  .cash-open-card > .relative {
+    margin-top: 0.65rem;
+  }
+  .cash-open-card > .relative input {
+    height: 2.75rem;
+    font-size: 1.25rem;
+  }
+  .cash-open-card > .mt-4 {
+    margin-top: 0.65rem;
+  }
+  .cash-open-denom-grid {
+    gap: 6px;
+  }
+  .cash-open-denom-card {
+    padding: 5px 8px;
+    gap: 3px;
+  }
+  .cash-open-denom-input {
+    height: 30px;
+    font-size: 14px;
+  }
+  .cash-open-card > button[class*="mt-6"] {
+    margin-top: 0.75rem;
+    height: 2.5rem;
+  }
 }
 @media (max-width: 1023px) {
   .cash-open-denom-input {

@@ -11,6 +11,7 @@ import {
   cashTurnTotals,
   lockCash,
   parseCashBreakdownFromDetalle,
+  parseOptionalOpeningBillsFromDetalle,
   validateCashRestore,
 } from './cash-operations.js';
 import { isOwner, MAX_CASHIER_DISCOUNT_BPS } from './roles.js';
@@ -66,7 +67,7 @@ const normalizeCashRows = (data) => ({
   ventas: data.ventas,
 });
 
-function presentConfig(config) {
+function presentConfig(config, billetesAperturaOpcionales = []) {
   return {
     empresa: config.empresa,
     itbisRate: Number(config.tasa_itbis),
@@ -78,6 +79,7 @@ function presentConfig(config) {
       pieTicket: config.pie_ticket, permitirStockNegativo: config.permitir_stock_negativo,
       metaDiaria: config.meta_diaria === null ? null : Number(config.meta_diaria),
       pinEdicionActivo: Boolean(config.pin_edicion_hash),
+      billetesAperturaOpcionales: Array.isArray(billetesAperturaOpcionales) ? billetesAperturaOpcionales : [],
     },
   };
 }
@@ -200,6 +202,9 @@ export async function snapshot(client, databaseLabel, { compact = false } = {}) 
   const auditSelect = withAudit
     ? `COALESCE((SELECT json_agg(b ORDER BY b.creado_en DESC, b.id DESC) FROM (SELECT id,usuario_id,usuario_nombre,usuario_rol,modulo,accion,severidad,entidad,entidad_id,resumen,detalle,creado_en FROM public.bitacora_actividad ORDER BY creado_en DESC, id DESC LIMIT 40) b), '[]'::json)`
     : `'[]'::json`;
+  const openingBillsSelect = withAudit
+    ? `(SELECT detalle FROM public.bitacora_actividad WHERE accion='config_billetes_apertura' ORDER BY id DESC LIMIT 1)`
+    : `NULL`;
   const heldPurchaseCte = withHeldPurchases
     ? `,
     held_purchase_lines AS (
@@ -415,7 +420,8 @@ export async function snapshot(client, databaseLabel, { compact = false } = {}) 
         'items', COALESCE(hl.items, '[]'::json)
       ) ORDER BY ve.id) FROM public.ventas_espera ve LEFT JOIN held_sale_lines hl ON hl.espera_id=ve.id WHERE ve.activo), '[]'::json),
       'compras_espera', ${heldPurchaseSelect},
-      'bitacora', ${auditSelect}
+      'bitacora', ${auditSelect},
+      'billetes_apertura_detalle', ${openingBillsSelect}
     ) AS payload
     FROM pos_privado.sistema s WHERE s.id = 1
   `)).rows[0]?.payload;
@@ -429,7 +435,7 @@ export async function snapshot(client, databaseLabel, { compact = false } = {}) 
     state: {
       caja: cashPresentation(normalizeCashRows(row)),
       catalogo: row.catalogo,
-      ...presentConfig(row.configuracion),
+      ...presentConfig(row.configuracion, parseOptionalOpeningBillsFromDetalle(row.billetes_apertura_detalle) ?? []),
       secuenciasNcf: presentNcf(row.secuencias_ncf),
       formulas: row.formulas,
       productos: row.productos,
@@ -771,8 +777,16 @@ async function buildDelta(client, method, path, body, result, databaseLabel, bas
     else changes.comprasEsperaUpsert = await fetchHeldPurchasesSlice(client, [result.id]);
   } else if (method === 'PUT' && path === '/api/configuracion') {
     const withPin = await hasPinColumn(client);
+    const withAudit = await hasAuditTable(client);
     const cfg = (await client.query(`SELECT id,empresa,rnc,tel,correo,direccion,tasa_itbis::text AS tasa_itbis,redondeo,nivel_precio_predeterminado,formato_impresion,pie_ticket,permitir_stock_negativo,meta_diaria::text AS meta_diaria,version${withPin ? ',pin_edicion_hash' : ''} FROM public.configuracion ORDER BY id LIMIT 1`)).rows[0];
-    Object.assign(changes, presentConfig(cfg));
+    let optionalBills = [];
+    if (Array.isArray(result?.billetesAperturaOpcionales)) {
+      optionalBills = result.billetesAperturaOpcionales;
+    } else if (withAudit) {
+      const optRow = (await client.query(`SELECT detalle FROM public.bitacora_actividad WHERE accion='config_billetes_apertura' ORDER BY id DESC LIMIT 1`)).rows[0];
+      optionalBills = parseOptionalOpeningBillsFromDetalle(optRow?.detalle) ?? [];
+    }
+    Object.assign(changes, presentConfig(cfg, optionalBills));
   } else if (method === 'PUT' && path === '/api/ncf') {
     changes.secuenciasNcf = presentNcf((await client.query('SELECT id,tipo,prefijo,inicio,fin,actual,vencimiento::text AS vencimiento,activa,version FROM public.secuencias_ncf ORDER BY id')).rows);
   } else if (method === 'POST' && (path === '/api/taller' || /^\/api\/taller\/\d+\/(despachar|devolver|cancelar|facturar)$/.test(path))) {

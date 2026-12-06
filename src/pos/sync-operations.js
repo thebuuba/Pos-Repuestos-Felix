@@ -62,6 +62,9 @@ export function operationEffect(method, path, body, result, backup) {
   if (table === 'configuracion' && Object.hasOwn(row, 'pin_edicion_hash')) {
     effect.pinEdicionActivo = Boolean(row.pin_edicion_hash);
   }
+  if (table === 'configuracion' && Array.isArray(result?.billetesAperturaOpcionales)) {
+    effect.billetesAperturaOpcionales = result.billetesAperturaOpcionales;
+  }
   if (resource === 'ventas' || resource === 'compras') {
     const sale = resource === 'ventas';
     effect.items = backup.tables[sale ? 'venta_detalles' : 'compra_detalles']

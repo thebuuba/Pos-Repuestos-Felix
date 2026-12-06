@@ -173,8 +173,46 @@ test('E2E navegador 13" y móvil: abrir caja, movimientos, cerrar contando bille
   const pageErrors = [];
   page.on('pageerror', (e) => pageErrors.push(e.message));
 
+  const verifyDir = path.join(process.cwd(), 'dist', 'verification', 'cash-detail-v1264');
+  await mkdir(verifyDir, { recursive: true });
+
+  // 1. Por defecto en Abrir caja: solo las 6 denominaciones base (sin 200, 1,000 ni 2,000)
   await page.goto(origin + '/caja');
-  // Abrir caja con base RD$ 10,600 (6x500, 40x100, 40x50, 40x25, 40x10, 40x5)
+  await page.getByLabel('Cantidad de RD$ 500', { exact: true }).waitFor();
+  assert.equal(await page.locator('.cash-open-denom-input').count(), 6);
+  assert.equal(await page.getByLabel('Cantidad de RD$ 1,000').count(), 0);
+  assert.equal(await page.getByLabel('Cantidad de RD$ 2,000').count(), 0);
+
+  // 2. Activar RD$ 1,000 y RD$ 2,000 en Configuración -> Facturación -> Billetes al abrir caja
+  await page.goto(origin + '/configuracion?tab=facturacion');
+  await page.getByText('Billetes al abrir caja', { exact: true }).waitFor();
+  const sw1000 = page.getByRole('switch', { name: 'Billete de RD$ 1,000' });
+  const sw2000 = page.getByRole('switch', { name: 'Billete de RD$ 2,000' });
+  await sw1000.scrollIntoViewIfNeeded();
+  await sw1000.click();
+  await page.getByText('+1 activo', { exact: true }).waitFor();
+  await sw2000.click();
+  await page.getByText('+2 activos', { exact: true }).waitFor();
+  await page.waitForTimeout(150);
+  await page.screenshot({ path: path.join(verifyDir, 'config-billetes-apertura-1366.png'), animations: 'disabled' });
+
+  // 3. Volver a Caja: ahora aparecen RD$ 1,000 y RD$ 2,000 en 0 (base intacta en 10,600)
+  await page.goto(origin + '/caja');
+  await page.getByLabel('Cantidad de RD$ 1,000', { exact: true }).waitFor();
+  await page.getByLabel('Cantidad de RD$ 2,000', { exact: true }).waitFor();
+  assert.equal(await page.locator('.cash-open-denom-input').count(), 8);
+  assert.equal(await page.getByLabel('Fondo inicial', { exact: true }).inputValue(), '10600');
+  await page.screenshot({ path: path.join(verifyDir, 'abrir-caja-opcionales-1366.png'), animations: 'disabled' });
+  await page.setViewportSize({ width: 1093, height: 640 });
+  await page.waitForTimeout(100);
+  await page.screenshot({ path: path.join(verifyDir, 'abrir-caja-opcionales-1093x640.png'), animations: 'disabled' });
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.waitForTimeout(100);
+
+  // Abrir caja agregando 1 papeleta de 1,000 y 1 de 2,000 (10,600 + 3,000 = 13,600)
+  await page.getByLabel('Cantidad de RD$ 1,000', { exact: true }).fill('1');
+  await page.getByLabel('Cantidad de RD$ 2,000', { exact: true }).fill('1');
+  assert.equal(await page.getByLabel('Fondo inicial', { exact: true }).inputValue(), '13600');
   await page.getByRole('button', { name: 'Abrir caja' }).click();
   await page.getByText('Caja abierta', { exact: true }).waitFor();
 
@@ -195,16 +233,16 @@ test('E2E navegador 13" y móvil: abrir caja, movimientos, cerrar contando bille
   await dlg.getByRole('button', { name: /Registrar/i }).click();
   await dlg.waitFor({ state: 'hidden' });
 
-  // Cerrar caja contando billetes y monedas: Esperado = 10,600 + 1,000 - 400 = 11,200
-  // Conteo: 2000×4 (8000) + 1000×2 (2000) + 500×2 (1000) + 100×1 (100) + 25×4 (100) = 11,200 exactos
+  // Cerrar caja contando billetes y monedas: Esperado = 13,600 + 1,000 - 400 = 14,200
+  // Conteo: 2000×5 (10000) + 1000×3 (3000) + 500×2 (1000) + 100×1 (100) + 25×4 (100) = 14,200 exactos
   await page.getByRole('button', { name: 'Cerrar caja' }).click();
   const countDlg = page.getByRole('dialog');
-  await countDlg.getByLabel('Cantidad de 2000', { exact: true }).fill('4');
-  await countDlg.getByLabel('Cantidad de 1000', { exact: true }).fill('2');
+  await countDlg.getByLabel('Cantidad de 2000', { exact: true }).fill('5');
+  await countDlg.getByLabel('Cantidad de 1000', { exact: true }).fill('3');
   await countDlg.getByLabel('Cantidad de 500', { exact: true }).fill('2');
   await countDlg.getByLabel('Cantidad de 100', { exact: true }).fill('1');
   await countDlg.getByLabel('Cantidad de 25', { exact: true }).fill('4');
-  await countDlg.getByRole('button', { name: /Cerrar caja con RD\$\s*11,200/ }).click();
+  await countDlg.getByRole('button', { name: /Cerrar caja con RD\$\s*14,200/ }).click();
   await countDlg.waitFor({ state: 'hidden' });
 
   // Hacer clic en el cierre en "Cierres anteriores" -> abre el detalle completo
@@ -215,20 +253,19 @@ test('E2E navegador 13" y móvil: abrir caja, movimientos, cerrar contando bille
   const detailDlg = page.getByRole('dialog');
   await detailDlg.getByRole('heading', { name: 'Detalle del cierre de caja' }).waitFor();
   await detailDlg.getByText('Billetes y monedas', { exact: true }).waitFor();
-  await detailDlg.getByText('× 4').first().waitFor();
+  await detailDlg.getByText('× 5').first().waitFor();
   await detailDlg.getByText('Cambio sencillo banco').waitFor();
   await detailDlg.getByText('Pago combustible delivery').waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), 0);
 
-  const verifyDir = path.join(process.cwd(), 'dist', 'verification', 'cash-detail-v1264');
-  await mkdir(verifyDir, { recursive: true });
   await page.waitForTimeout(150);
   await page.screenshot({ path: path.join(verifyDir, 'cierre-detalle-1366-light.png'), animations: 'disabled' });
 
-  // Cambiar a pestaña "Al inicio" y verificar tabla completa de billetes y monedas iniciales
+  // Cambiar a pestaña "Al inicio" y verificar tabla completa incluyendo los billetes de 1,000 y 2,000
   await detailDlg.getByRole('button', { name: 'Al inicio', exact: true }).click();
-  await detailDlg.getByText('× 6').waitFor();
-  await detailDlg.getByText('Total al inicio · 206 piezas').waitFor();
+  await detailDlg.getByText('RD$ 2,000').first().waitFor();
+  await detailDlg.getByText('RD$ 1,000').first().waitFor();
+  await detailDlg.getByText('Total al inicio · 208 piezas').waitFor();
   await page.screenshot({ path: path.join(verifyDir, 'cierre-detalle-inicio-1366-light.png'), animations: 'disabled' });
   await detailDlg.getByRole('button', { name: 'Al cierre', exact: true }).click();
 

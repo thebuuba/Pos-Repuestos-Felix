@@ -1,7 +1,41 @@
 import { cents, decimalUnits, money, wholePesos, roundPesoCents, id, text, fail } from './operation-fields.js';
 
 export const CASH_DENOMINATIONS = [2000, 1000, 500, 200, 100, 50, 25, 10, 5, 1];
+export const OPTIONAL_OPENING_DENOMINATIONS = [200, 1000, 2000];
 const ALLOWED_DENOM_KEYS = new Set(CASH_DENOMINATIONS.map(String));
+const ALLOWED_OPTIONAL_OPENING = new Set(OPTIONAL_OPENING_DENOMINATIONS);
+
+export function normalizeOptionalOpeningBills(raw) {
+  if (!Array.isArray(raw)) fail('Revisa los billetes opcionales de apertura.');
+  const selected = new Set();
+  for (const item of raw) {
+    const value = Number(item);
+    if (!Number.isSafeInteger(value) || !ALLOWED_OPTIONAL_OPENING.has(value)) {
+      fail('Billete opcional de apertura no admitido.');
+    }
+    selected.add(value);
+  }
+  return OPTIONAL_OPENING_DENOMINATIONS.filter(d => selected.has(d));
+}
+
+export function formatOptionalOpeningBillsDetalle(bills) {
+  const clean = normalizeOptionalOpeningBills(bills);
+  return clean.length ? `Billetes apertura: ${clean.join(', ')}` : 'Billetes apertura: ninguno';
+}
+
+export function parseOptionalOpeningBillsFromDetalle(detalle) {
+  if (typeof detalle !== 'string' || !detalle) return null;
+  const marker = /Billetes apertura:\s*([^\n·]+)/i.exec(detalle);
+  if (!marker) return null;
+  const raw = marker[1].trim();
+  if (/^ninguno$/i.test(raw)) return [];
+  const selected = new Set();
+  for (const part of raw.split(',')) {
+    const value = Number.parseInt(part.trim(), 10);
+    if (Number.isSafeInteger(value) && ALLOWED_OPTIONAL_OPENING.has(value)) selected.add(value);
+  }
+  return OPTIONAL_OPENING_DENOMINATIONS.filter(d => selected.has(d));
+}
 
 export function normalizeCashBreakdown(raw, expectedTotalCents = null) {
   if (raw === undefined || raw === null) return null;

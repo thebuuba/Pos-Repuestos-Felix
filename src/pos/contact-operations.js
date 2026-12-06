@@ -2,6 +2,7 @@ import { normalizeFormula } from '../domain/pricing.js';
 import { OperationError, cents, fail, id, integer, money, text } from './operation-fields.js';
 import { isOwner } from './roles.js';
 import { hasPinColumn, hashEditPin, verifyEditPin } from './audit-pin.js';
+import { normalizeOptionalOpeningBills } from './cash-operations.js';
 
 const optionalText = value => text(value, 'el texto', false);
 const nullable = validate => value => value === null ? null : validate(value);
@@ -44,12 +45,18 @@ function allowedKeys(body, mutable, existing) {
   if (Object.keys(body).some(key => !allowed.has(key))) fail('El formulario contiene campos no admitidos.');
 }
 export async function settingsOperation(client, body, actor = null) {
-  allowedKeys(body, [...Object.keys(settings), 'pinEdicion', 'pinEdicionActual'], true);
+  allowedKeys(body, [...Object.keys(settings), 'pinEdicion', 'pinEdicionActual', 'billetesAperturaOpcionales'], true);
   const changes = Object.entries(settings).filter(([field]) => Object.hasOwn(body, field));
   const hasPinChange = Object.hasOwn(body, 'pinEdicion');
-  if (!changes.length && !hasPinChange) fail('Indica los datos de configuración que deseas guardar.');
+  const hasOptionalBills = Object.hasOwn(body, 'billetesAperturaOpcionales');
+  if (!changes.length && !hasPinChange && !hasOptionalBills) fail('Indica los datos de configuración que deseas guardar.');
   const values = changes.map(([field]) => settingValue(field, body[field]));
   const columns = changes.map(([, [column]]) => column);
+  let optionalBills = null;
+  if (hasOptionalBills) {
+    if (!isOwner(actor?.role)) fail('Solo el dueño puede configurar los billetes opcionales al abrir caja.', 403);
+    optionalBills = normalizeOptionalOpeningBills(body.billetesAperturaOpcionales);
+  }
   let pinAction = null;
   if (hasPinChange) {
     if (!isOwner(actor?.role)) fail('Solo el dueño puede configurar o cambiar el PIN de autorización.', 403);
@@ -90,10 +97,15 @@ export async function settingsOperation(client, body, actor = null) {
     }
   }
   const assignments = columns.map((column, index) => column + '=$' + (index + 2));
-  const result = await client.query(`UPDATE configuracion SET ${assignments.join(',')},version=version+1,actualizado_en=now()
+  const setClause = assignments.length ? `${assignments.join(',')},version=version+1,actualizado_en=now()` : 'version=version+1,actualizado_en=now()';
+  const result = await client.query(`UPDATE configuracion SET ${setClause}
     WHERE id=1 AND version=$1 RETURNING id`, [id(body.version, 'la versión'), ...values]);
   if (!result.rowCount) fail('La configuración cambió. Actualiza antes de guardar.', 409);
-  return { id: 1, ...(pinAction ? { pinAction } : {}) };
+  return {
+    id: 1,
+    ...(pinAction ? { pinAction } : {}),
+    ...(hasOptionalBills ? { billetesAperturaOpcionales: optionalBills } : {}),
+  };
 }
 
 const common = { nombre: ['nombre', value => text(value, 'el nombre')], rnc: ['rnc', optionalText],

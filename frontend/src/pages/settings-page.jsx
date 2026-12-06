@@ -12,6 +12,7 @@ import { UsersSettings } from "../components/pos/users-settings.jsx";
 import { TrashSettings } from "../components/pos/trash-settings.jsx";
 import { CashDrawerSettings } from "../components/pos/cash-drawer-settings.jsx";
 import { EditPinSettings } from "../components/pos/edit-pin-settings.jsx";
+import { OpeningBillsSettings } from "../components/pos/opening-bills-settings.jsx";
 import { BarcodeLabelSettings } from "../components/pos/barcode-label-settings.jsx";
 import { ThermalTicketSettings } from "../components/pos/thermal-ticket-settings.jsx";
 import { isDesktopHardware } from "../data/cash-drawer.js";
@@ -875,7 +876,10 @@ function SettingsPage() {
                       {controls("facturacion")}
                     </SectionCard>
                     {runtime && isOwner && (
-                      <EditPinSettings settings={settings} runtime={runtime} onUpdateSettings={updateSettings} />
+                      <div className="space-y-6">
+                        <EditPinSettings settings={settings} runtime={runtime} onUpdateSettings={updateSettings} />
+                        <OpeningBillsSettings settings={settings} runtime={runtime} onUpdateSettings={updateSettings} />
+                      </div>
                     )}
                   </div>
                 </section>

@@ -66,11 +66,15 @@ function validFormula(row) {
     throw error;
   }
 }
+const optionalOpeningBills = value => Array.isArray(value)
+  && value.every(v => [200, 1000, 2000].includes(v))
+  && new Set(value).size === value.length;
 const settingsFields = { empresa: name, rnc: text, tel: text, correo: text, direccion: text, itbisPorcentaje: percentage,
   redondeo: oneOf(0, 1, 5, 10, 25), nivelPrecioPredeterminado: oneOf(null, 'p1', 'p2', 'p3'),
   formatoImpresion: oneOf(null, 'Térmica 80 mm', 'Térmica 58 mm', 'Carta (8.5 x 11)'), pieTicket: text,
   permitirStockNegativo: oneOf(false), metaDiaria: nullable(amount),
-  pinEdicion: nullable(pinCode), pinEdicionActual: pinCode };
+  pinEdicion: nullable(pinCode), pinEdicionActual: pinCode,
+  billetesAperturaOpcionales: optionalOpeningBills };
 const settingsRequiredFields = { empresa: name, rnc: text, tel: text, correo: text, direccion: text, itbisPorcentaje: percentage,
   redondeo: oneOf(0, 1, 5, 10, 25), nivelPrecioPredeterminado: oneOf(null, 'p1', 'p2', 'p3'),
   formatoImpresion: oneOf(null, 'Térmica 80 mm', 'Térmica 58 mm', 'Carta (8.5 x 11)'), pieTicket: text,

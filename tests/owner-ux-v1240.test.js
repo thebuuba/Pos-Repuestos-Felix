@@ -65,7 +65,7 @@ test('E2E v1.2.40: Abrir caja con 6 denominaciones precargadas (RD$ 10,600), Tab
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
 
-  // 1. Abrir caja: 6 denominaciones exactas precargadas (40x5, 40x10, 40x25, 40x50, 40x100, 6x500 = 10,600)
+  // 1. Abrir caja: 6 denominaciones exactas precargadas (40x5, 40x10, 40x25, 40x50, 40x100, 6x500 = 10,600); 200/1000/2000 desactivadas por defecto
   await page.goto(origin + '/caja');
   const openingInput = page.getByLabel('Fondo inicial', { exact: true });
   await openingInput.waitFor();
@@ -79,6 +79,7 @@ test('E2E v1.2.40: Abrir caja con 6 denominaciones precargadas (RD$ 10,600), Tab
   assert.equal(await page.getByLabel('Cantidad de RD$ 500', { exact: true }).inputValue(), '6');
   assert.equal(await page.getByLabel('Cantidad de RD$ 200').count(), 0);
   assert.equal(await page.getByLabel('Cantidad de RD$ 1,000').count(), 0);
+  assert.equal(await page.getByLabel('Cantidad de RD$ 2,000').count(), 0);
 
   // Editar 500 de 6 -> 4 reduce 1,000 (10,600 -> 9,600)
   await page.getByLabel('Cantidad de RD$ 500', { exact: true }).fill('4');

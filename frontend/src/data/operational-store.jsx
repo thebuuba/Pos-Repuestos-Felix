@@ -159,7 +159,7 @@ function recordOperation(resource, dto, toPayload) {
   return { databaseId: dto.databaseId, path, method: !toPayload ? 'DELETE' : existing ? 'PUT' : 'POST', payload };
 }
 function settingsOperation(dto) {
-  if (Object.keys(dto).some(key => !['databaseId','version','business','pinEdicion','pinEdicionActual'].includes(key) && !Object.hasOwn(billingFields, key)) ||
+  if (Object.keys(dto).some(key => !['databaseId','version','business','pinEdicion','pinEdicionActual','billetesAperturaOpcionales'].includes(key) && !Object.hasOwn(billingFields, key)) ||
       (Object.hasOwn(dto, 'business') && (!dto.business || typeof dto.business !== 'object' || Array.isArray(dto.business) ||
         Object.keys(dto.business).some(key => !Object.hasOwn(businessFields, key))))) {
     throw new Error('Los campos de configuración no son válidos.');
@@ -171,6 +171,7 @@ function settingsOperation(dto) {
       ...writeFields(dto, billingFields),
       ...(Object.hasOwn(dto, 'pinEdicion') ? { pinEdicion: dto.pinEdicion } : {}),
       ...(dto.pinEdicionActual ? { pinEdicionActual: dto.pinEdicionActual } : {}),
+      ...(Object.hasOwn(dto, 'billetesAperturaOpcionales') ? { billetesAperturaOpcionales: dto.billetesAperturaOpcionales } : {}),
     } };
 }
 
@@ -501,6 +502,7 @@ export function OperationalStoreProvider({ client, children }) {
       databaseId, version: config?.version ?? null, business: readFields(config, businessFields),
       ...readFields(config, billingFields), allowNegativeStock: false,
       pinEditActive: Boolean(config?.pinEdicionActivo),
+      openingOptionalBills: Array.isArray(config?.billetesAperturaOpcionales) ? config.billetesAperturaOpcionales : [],
       ncf: (rawState?.secuenciasNcf ?? []).map(n => ({ id: n.id, type: n.tipo, prefix: n.prefijo,
         start: n.inicio, end: n.fin, current: n.actual, expiresAt: n.vencimiento, active: n.activa, version: n.version })),
     };
