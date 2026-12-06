@@ -260,7 +260,10 @@ export function SaleDraftProvider({ children }) {
           itemCount = quoteItems.reduce((sum, i) => sum + (Number(i.quantity) || 0), 0);
         }
       }
-      return { ...entry, total, itemCount };
+      const itemTokens = quoteItems
+        .map((q) => [q.product.code, q.product.reference, q.product.name].filter(Boolean).join(" "))
+        .join(" ");
+      return { ...entry, total, itemCount, itemTokens };
     });
   }, [serverHeldSales, catalog, settings.itbisRate]);
   heldSalesRef.current = heldSales;

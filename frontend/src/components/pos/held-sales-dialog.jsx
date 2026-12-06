@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { Check, CirclePause, Clock, Pencil, Play, Trash2, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Check, CirclePause, Clock, Pencil, Play, Search, Trash2, X } from "lucide-react";
 import { formatMoney } from "../../lib/format.js";
 import { formatDateTime, formatTime } from "../../lib/accounts.js";
 import { businessDay } from "../../lib/sales-analytics.js";
@@ -13,6 +13,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../ui/dialog.jsx";
+
+function normalizeSearchText(value) {
+  return String(value ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
 
 export function HeldSalesDialog({
   open,
@@ -31,26 +39,55 @@ export function HeldSalesDialog({
   onRemove,
 }) {
   const [holdName, setHoldName] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
   const [editingId, setEditingId] = useState(null);
   const [draftName, setDraftName] = useState("");
   const inputRef = useRef(null);
+  const searchRef = useRef(null);
+  const listRef = useRef(null);
   const skipReturnFocusRef = useRef(false);
 
   useEffect(() => {
     if (!open) {
       setEditingId(null);
       setDraftName("");
+      setSearchQuery("");
       return;
     }
     skipReturnFocusRef.current = false;
     setHoldName(activeHoldLabel || "");
+    setSearchQuery("");
     if (hasCurrentItems) {
       requestAnimationFrame(() => {
         inputRef.current?.focus();
         inputRef.current?.select();
       });
+    } else if (heldSales.length > 0) {
+      requestAnimationFrame(() => {
+        searchRef.current?.focus();
+      });
     }
   }, [open, activeHoldLabel, hasCurrentItems]);
+
+  const filteredHeldSales = useMemo(() => {
+    const clean = normalizeSearchText(searchQuery);
+    if (!clean) return heldSales;
+    const tokens = clean.split(/\s+/).filter(Boolean);
+    return heldSales.filter((entry) => {
+      const displayName = entry.label || entry.customerName || "Cliente Contado";
+      const metaHaystack = normalizeSearchText([
+        displayName,
+        entry.label,
+        entry.customerName,
+        entry.createdBy,
+        entry.total != null ? String(entry.total) : "",
+      ].filter(Boolean).join(" "));
+      if (tokens.every((tok) => metaHaystack.includes(tok))) return true;
+      const itemsHaystack = normalizeSearchText(entry.itemTokens);
+      if (itemsHaystack && tokens.every((tok) => itemsHaystack.includes(tok))) return true;
+      return false;
+    });
+  }, [heldSales, searchQuery]);
 
   async function handleSaveHold(e) {
     e.preventDefault();
@@ -92,15 +129,15 @@ export function HeldSalesDialog({
         className="held-sales-dialog gap-3 rounded-2xl p-4 sm:p-5"
         style={{ width: "calc(100vw - 2rem)", maxHeight: "calc(100dvh - 1.5rem)" }}
       >
-        <DialogHeader className="space-y-1 pr-8 text-left">
+        <DialogHeader className="space-y-0 pr-8 text-left">
           <div className="flex min-w-0 items-center gap-2.5">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-accent text-primary">
               <CirclePause className="h-4 w-4" />
             </div>
             <div className="min-w-0">
               <DialogTitle className="text-base font-semibold leading-tight">Ventas en espera</DialogTitle>
-              <DialogDescription className="text-xs">
-                Compartidas en todos los equipos. Se conservan hasta facturarlas o retirarlas.
+              <DialogDescription className="sr-only">
+                Lista de ventas en espera.
               </DialogDescription>
             </div>
           </div>
@@ -143,13 +180,62 @@ export function HeldSalesDialog({
           </form>
         )}
 
-        <div className="min-w-0 space-y-1.5">
+        <div className="min-w-0 space-y-2">
           {heldSales.length > 0 && (
-            <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-              <span>En pausa</span>
-              <span className="shrink-0 tabular-nums">
-                {heldSales.length} {heldSales.length === 1 ? "venta" : "ventas"}
-              </span>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                <span>En pausa</span>
+                <span className="shrink-0 tabular-nums">
+                  {searchQuery.trim()
+                    ? `${filteredHeldSales.length} de ${heldSales.length} ${heldSales.length === 1 ? "venta" : "ventas"}`
+                    : `${heldSales.length} ${heldSales.length === 1 ? "venta" : "ventas"}`}
+                </span>
+              </div>
+              <div className="relative">
+                <Search
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
+                />
+                <Input
+                  ref={searchRef}
+                  type="text"
+                  disabled={busy}
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape" && searchQuery) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setSearchQuery("");
+                    } else if (e.key === "ArrowDown") {
+                      const firstAction = listRef.current?.querySelector("[data-row-primary-action]");
+                      if (firstAction instanceof HTMLElement) {
+                        e.preventDefault();
+                        firstAction.focus();
+                      }
+                    } else if (e.key === "Enter" && filteredHeldSales.length === 1) {
+                      e.preventDefault();
+                      handleResume(filteredHeldSales[0].id);
+                    }
+                  }}
+                  placeholder="Buscar por nombre, cliente o artículo…"
+                  aria-label="Buscar venta en espera"
+                  className="h-9 rounded-xl bg-card pl-8 pr-8 text-sm"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    aria-label="Limpiar búsqueda de ventas en espera"
+                    onClick={() => {
+                      setSearchQuery("");
+                      searchRef.current?.focus();
+                    }}
+                    className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
@@ -157,9 +243,13 @@ export function HeldSalesDialog({
             <p className="rounded-xl border border-dashed border-border py-5 text-center text-sm text-muted-foreground">
               No hay ventas en espera.
             </p>
+          ) : filteredHeldSales.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-border py-4 text-center text-sm text-muted-foreground">
+              {`Sin coincidencias para “${searchQuery.trim()}”.`}
+            </p>
           ) : (
-            <ul className="held-sales-list space-y-1.5 overflow-y-auto pr-0.5" data-arrow-list>
-              {heldSales.map((entry) => {
+            <ul ref={listRef} className="held-sales-list space-y-1.5 overflow-y-auto pr-0.5" data-arrow-list>
+              {filteredHeldSales.map((entry) => {
                 const displayName = entry.label || entry.customerName || "Cliente Contado";
                 const showCustomerSub =
                   entry.label &&

@@ -140,10 +140,17 @@ test('E2E v1.2.50: Cliente→Crédito automático, Ventas en espera compacta/arr
   await page.getByRole('option', { name: /Cliente Contado/ }).click();
   await page.getByLabel('Monto recibido', { exact: true }).waitFor();
 
-  // 4. Ventas en espera: cuadro más arriba y filas delgadas (5 filas visibles cómodamente)
+  // 4. Ventas en espera: sin texto explicativo largo, buscador con lupa, cuadro más arriba y filas delgadas (5 filas visibles cómodamente)
   await page.getByRole('button', { name: /En espera/ }).click();
   const heldDlg = page.locator('.held-sales-dialog');
   await heldDlg.waitFor();
+  assert.equal(
+    await heldDlg.getByText(/Compartidas en todos los equipos/).count(),
+    0,
+    'No debe mostrarse el texto explicativo retirado en Ventas en espera',
+  );
+  const heldSearch = heldDlg.getByRole('textbox', { name: 'Buscar venta en espera' });
+  await heldSearch.waitFor();
   const heldMetrics = await page.evaluate(() => {
     const dlg = document.querySelector('.held-sales-dialog').getBoundingClientRect();
     const rows = [...document.querySelectorAll('.held-sale-row')];
@@ -153,7 +160,15 @@ test('E2E v1.2.50: Cliente→Crédito automático, Ventas en espera compacta/arr
   assert.ok(heldMetrics.top <= 80, `Diálogo En espera debe quedar arriba (top=${heldMetrics.top}px)`);
   assert.equal(heldMetrics.rowCount, 5);
   assert.ok(heldMetrics.maxRowH <= 56, `Filas En espera deben ser flacas (h=${heldMetrics.maxRowH}px)`);
-  await page.screenshot({ path: path.join(shotsDir, 'en-espera-compact-1280x720.png') });
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: path.join(shotsDir, 'en-espera-compact-1280x720.png'), animations: 'disabled' });
+  await heldSearch.fill('Espera 3');
+  assert.equal(await heldDlg.locator('.held-sale-row').count(), 1);
+  await heldDlg.getByText('1 de 5 ventas').waitFor();
+  await heldSearch.fill('NO-EXISTE');
+  await heldDlg.getByText(/Sin coincidencias/).waitFor();
+  await heldDlg.getByRole('button', { name: 'Limpiar búsqueda de ventas en espera' }).click();
+  assert.equal(await heldDlg.locator('.held-sale-row').count(), 5);
   await page.keyboard.press('Escape');
   await heldDlg.waitFor({ state: 'hidden' });
 
