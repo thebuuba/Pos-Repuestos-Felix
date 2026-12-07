@@ -920,7 +920,7 @@ export function createPosClient() {
   // reload. The journal is shared; another tab's pending sale is not this draft.
   let saleOperationId = null;
   try { saleOperationId = sessionStorage.getItem('repuestos-felix-venta-pendiente'); } catch { /* Optional receipt ownership. */ }
-  let state = { snapshot: null, viewerRole: null, pending: null, inFlightOperationId: null, archiveCount: 0, busy: false, recovering: false, recoveryIssue: null, resolution: null, saleOperationId, readErrorRetryable: false, connection: 'checking', error: null, lastSync: null, authenticationRequired: false };
+  let state = { snapshot: null, viewerRole: null, pending: null, inFlightOperationId: null, archiveCount: 0, busy: false, recovering: false, recoveryIssue: null, pendingBlockedAt: 0, resolution: null, saleOperationId, readErrorRetryable: false, connection: 'checking', error: null, lastSync: null, authenticationRequired: false };
   const listeners = new Set();
   const retired = new Set();
   const changes = new BroadcastChannel('repuestos-felix-operaciones');
@@ -1006,7 +1006,7 @@ export function createPosClient() {
   async function readPending() {
     const [pending, archiveCount] = await journalStatus();
     const nextPending = samePending(pending, state.pending) ? state.pending : pending;
-    set({ pending: nextPending, archiveCount });
+    set({ pending: nextPending, archiveCount, ...(nextPending ? {} : { pendingBlockedAt: 0 }) });
     return nextPending;
   }
   function lockSession() {
@@ -1296,15 +1296,23 @@ export function createPosClient() {
       checkGeneration(databaseId);
       checkPayload(method, resource, payload);
       const body = JSON.stringify({ ...payload, databaseId });
-      const packet = await updatePending(current => {
-        checkGeneration(databaseId);
-        if (!current) return { id: crypto.randomUUID(), method, path, body, databaseId, databaseLabel: state.snapshot.databaseLabel,
-          createdAt: new Date().toISOString(), baseRevision: state.snapshot.revision, status: 'prepared' };
-        // Equal sale contents can belong to two customers. Only an explicit
-        // recovery may reuse the pending invoice's idempotency key.
-        if (resource !== 'ventas' && current.method === method && current.path === path && current.databaseId === databaseId && current.body === body) return current;
-        throw new Error('Resuelve la solicitud pendiente antes de guardar otra operación.');
-      }, true);
+      let packet;
+      try {
+        packet = await updatePending(current => {
+          checkGeneration(databaseId);
+          if (!current) return { id: crypto.randomUUID(), method, path, body, databaseId, databaseLabel: state.snapshot.databaseLabel,
+            createdAt: new Date().toISOString(), baseRevision: state.snapshot.revision, status: 'prepared' };
+          // Equal sale contents can belong to two customers. Only an explicit
+          // recovery may reuse the pending invoice's idempotency key.
+          if (resource !== 'ventas' && current.method === method && current.path === path && current.databaseId === databaseId && current.body === body) return current;
+          throw new Error('Resuelve la solicitud pendiente antes de guardar otra operación.');
+        }, true);
+      } catch (cause) {
+        if (cause?.message === 'Resuelve la solicitud pendiente antes de guardar otra operación.') {
+          set({ pendingBlockedAt: (state.pendingBlockedAt || 0) + 1 });
+        }
+        throw cause;
+      }
       if (resource === 'ventas') {
         set({ saleOperationId: packet.id });
         try { sessionStorage.setItem('repuestos-felix-venta-pendiente', packet.id); } catch { /* The journal remains durable. */ }

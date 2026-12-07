@@ -1,5 +1,7 @@
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Component, Fragment, Suspense, useEffect, useRef, useState } from 'react';
+import { AlertTriangle } from 'lucide-react';
+import { toast as ue } from 'sonner';
 import { loadingLabel } from './loading-labels.js';
 import { Toaster } from './components/ui/sonner.jsx';
 import { Button } from './components/ui/button.jsx';
@@ -127,7 +129,7 @@ function ReviewPending({ runtime, review, close, restoreFocus }) {
   }
   const busyNow = sending || retrying;
   return <Dialog open onOpenChange={open => { if (!open && !inFlight.current) close(); }}>
-    <DialogContent closeDisabled={busyNow} aria-busy={busyNow} onCloseAutoFocus={restoreFocus}
+    <DialogContent data-pending-dialog="true" closeDisabled={busyNow} aria-busy={busyNow} onCloseAutoFocus={restoreFocus}
       className="max-w-lg overflow-y-auto rounded-2xl" style={{ width: 'calc(100vw - 2rem)', maxHeight: 'calc(100dvh - 2rem)' }}>
       <DialogHeader><DialogTitle>Revisar solicitud pendiente</DialogTitle>
         <DialogDescription>{sameDatabase
@@ -168,7 +170,7 @@ function ArchivedRequests({ runtime, close, restoreFocus }) {
     return () => { current = false; };
   }, [runtime.readArchives]);
   return <Dialog open onOpenChange={open => { if (!open) close(); }}>
-    <DialogContent onCloseAutoFocus={restoreFocus} className="max-w-lg overflow-y-auto rounded-2xl"
+    <DialogContent data-pending-dialog="true" onCloseAutoFocus={restoreFocus} className="max-w-lg overflow-y-auto rounded-2xl"
       style={{ width: 'calc(100vw - 2rem)', maxHeight: 'calc(100dvh - 2rem)' }}>
       <DialogHeader><DialogTitle>Solicitudes archivadas</DialogTitle>
         <DialogDescription>Estos registros se conservan en este navegador y nunca se reenvían automáticamente. Descarga una copia antes de borrar los datos de la app.</DialogDescription></DialogHeader>
@@ -185,49 +187,205 @@ function ArchivedRequests({ runtime, close, restoreFocus }) {
   </Dialog>;
 }
 
+function hasForeignDialogOpen() {
+  if (typeof document === 'undefined') return false;
+  const dialogs = document.querySelectorAll('[role="dialog"], [role="alertdialog"]');
+  for (const el of dialogs) {
+    if (!el.hasAttribute('data-pending-dialog')) return true;
+  }
+  return false;
+}
+
 function ServiceNotice({ runtime }) {
   const draft = useSaleDraft();
   const { pathname } = useLocation();
   const [review, setReview] = useState(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [minimizedId, setMinimizedId] = useState(null);
+  const [forceModal, setForceModal] = useState(false);
+  const [otherModalOpen, setOtherModalOpen] = useState(() => hasForeignDialogOpen());
   const reviewTrigger = useRef(null), historyTrigger = useRef(null);
   const restoreFocus = (event, trigger = reviewTrigger) => {
     const target = trigger.current ?? historyTrigger.current;
     if (target) { event.preventDefault(); target.focus(); }
   };
-  if (!runtime || (!runtime.pending && !runtime.error && !runtime.archiveCount && !review && !historyOpen && runtime.connection !== 'unavailable')) return null;
-  const changed = runtime.pending && runtime.databaseId && runtime.pending.databaseId !== runtime.databaseId;
+
+  const pendingId = runtime?.pending?.id ?? null;
+  const changed = Boolean(runtime?.pending && runtime.databaseId && runtime.pending.databaseId !== runtime.databaseId);
   // A write actively being sent in this tab is not an interrupted pending request.
-  const activeSending = Boolean(runtime.pending && !changed && runtime.inFlightOperationId === runtime.pending.id);
+  const activeSending = Boolean(runtime?.pending && !changed && runtime.inFlightOperationId === runtime.pending.id);
   // The sale already shows its exact retry here. Other routes retain the global
   // recovery action, and a changed database always keeps its explicit warning.
   const saleHandlesFailure = !changed && pathname === '/ventas' && draft?.failure?.retry &&
-    (!runtime.pending || draft.failure.operationId === runtime.pending.id);
-  const stuckIssue = Boolean(runtime.pending && !changed && !activeSending && runtime.recoveryIssue?.operationId === runtime.pending.id);
+    (!runtime?.pending || draft.failure.operationId === runtime.pending.id);
+  const stuckIssue = Boolean(runtime?.pending && !changed && !activeSending && runtime.recoveryIssue?.operationId === runtime.pending.id);
   const suppressPending = activeSending || saleHandlesFailure;
-  const showSameDbReview = Boolean(runtime.pending && !changed && !activeSending && (!saleHandlesFailure || stuckIssue));
+  const showSameDbReview = Boolean(runtime?.pending && !changed && !activeSending && (!saleHandlesFailure || stuckIssue));
+  const eligibleForModal = Boolean(runtime?.pending && !suppressPending && !runtime.recovering && !review && !historyOpen);
+
+  useEffect(() => {
+    if (!pendingId) {
+      setMinimizedId(null);
+      setForceModal(false);
+      return;
+    }
+    if (minimizedId && minimizedId !== pendingId) {
+      setMinimizedId(null);
+      setForceModal(false);
+    }
+  }, [pendingId, minimizedId]);
+
+  useEffect(() => {
+    if (!pendingId || suppressPending) {
+      setOtherModalOpen(false);
+      return undefined;
+    }
+    const sync = () => setOtherModalOpen(hasForeignDialogOpen());
+    sync();
+    if (typeof MutationObserver === 'undefined' || !document.body) return undefined;
+    const observer = new MutationObserver(sync);
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['role', 'data-state'] });
+    return () => observer.disconnect();
+  }, [pendingId, suppressPending]);
+
+  useEffect(() => {
+    const blockedCount = runtime?.pendingBlockedAt ?? 0;
+    if (!blockedCount || !runtime?.pending) return;
+    setMinimizedId(null);
+    if (hasForeignDialogOpen()) {
+      ue.warning('Hay una solicitud pendiente', {
+        id: 'felix-pending-blocked',
+        description: `Pendiente: ${packetLabel(runtime.pending)}. Resuélvela o descártala para poder guardar.`,
+        duration: 8000,
+        action: {
+          label: 'Resolver ahora',
+          onClick: () => {
+            setMinimizedId(null);
+            setForceModal(true);
+          },
+        },
+      });
+    } else {
+      setForceModal(true);
+    }
+  }, [runtime?.pendingBlockedAt]);
+
+  if (!runtime || (!runtime.pending && !runtime.error && !runtime.archiveCount && !review && !historyOpen && runtime.connection !== 'unavailable')) return null;
   if (suppressPending && !showSameDbReview && !runtime.error && !runtime.archiveCount && !review && !historyOpen && runtime.connection !== 'unavailable') return null;
+
+  const pendingModalOpen = eligibleForModal && (forceModal || (minimizedId !== pendingId && !otherModalOpen));
   const action = runtime.pending && !changed ? runtime.retryPending : runtime.reload;
+  const openReviewModal = () => {
+    setForceModal(false);
+    setReview({ packet: runtime.pending, databaseId: runtime.databaseId, sameDatabase: !changed });
+  };
+  const openHistoryModal = () => {
+    if (pendingId) setMinimizedId(pendingId);
+    setForceModal(false);
+    setHistoryOpen(true);
+  };
+  const minimizePendingModal = () => {
+    if (pendingId) setMinimizedId(pendingId);
+    setForceModal(false);
+  };
+
+  // Avoid duplicating the exact heading/buttons in the top banner while the centered modal is open.
+  const showBanner = !pendingModalOpen && (
+    (runtime.pending && !suppressPending) ||
+    showSameDbReview ||
+    (runtime.error && !saleHandlesFailure) ||
+    Boolean(runtime.archiveCount) ||
+    runtime.connection === 'unavailable'
+  );
+
   return (
-    <div role="status" className="mb-4 space-y-2 rounded-xl border border-border bg-card p-4 text-sm">
-      {runtime.pending && !suppressPending && <p className="font-semibold">{changed ? 'La solicitud pendiente pertenece a otra base. Requiere revisión.' : runtime.recovering ? 'Comprobando la solicitud pendiente…' : 'Solicitud pendiente de confirmación'}</p>}
-      {runtime.pending && !suppressPending && !changed && <p className="text-xs text-muted-foreground">{`Pendiente: ${packetLabel(runtime.pending)} (${dateLabel(runtime.pending.createdAt)})`}</p>}
-      {runtime.error && !saleHandlesFailure && <p>{runtime.error}</p>}
-      {runtime.connection === 'unavailable' && !saleHandlesFailure && <p>Sin conexión al servicio. {runtime.mode === 'online' && 'La web y la PWA requieren conexión para confirmar operaciones.'}</p>}
-      {runtime.connection === 'unavailable' && runtime.lastSync && !saleHandlesFailure && <p>Datos desactualizados. Última sincronización el {dateLabel(runtime.lastSync)}.</p>}
-      <div className="flex flex-wrap gap-2">
-        {changed ? <Button ref={reviewTrigger} style={{ minHeight: 44 }} variant="outline" disabled={runtime.busy || runtime.recovering}
-          onClick={() => setReview({ packet: runtime.pending, databaseId: runtime.databaseId, sameDatabase: false })}>Revisar solicitud</Button> :
-          !suppressPending && (runtime.pending || runtime.error || runtime.connection === 'unavailable') && <Button className={runtime.pending ? undefined : 'desktop-data-refresh'} variant="outline" disabled={runtime.busy || runtime.recovering} onClick={() => action().catch(() => {})}>
-            {runtime.pending ? 'Reintentar solicitud' : 'Actualizar datos'}
-          </Button>}
-        {showSameDbReview && <Button ref={reviewTrigger} style={{ minHeight: 44 }} variant="outline" disabled={runtime.busy || runtime.recovering}
-          onClick={() => setReview({ packet: runtime.pending, databaseId: runtime.databaseId, sameDatabase: true })}>Revisar o descartar</Button>}
-        {!!runtime.archiveCount && <Button ref={historyTrigger} style={{ minHeight: 44 }} variant="outline" onClick={() => setHistoryOpen(true)}>Solicitudes archivadas ({runtime.archiveCount})</Button>}
-      </div>
-      {review && <ReviewPending key={review.packet.id + review.databaseId + (review.sameDatabase ? ':same' : ':diff')} runtime={runtime} review={review} close={() => setReview(null)} restoreFocus={restoreFocus} />}
+    <>
+      {showBanner && (
+        <div role="status" className="mb-4 space-y-2 rounded-xl border border-amber-500/40 bg-card p-4 text-sm shadow-sm">
+          {runtime.pending && !suppressPending && <p className="font-semibold">{changed ? 'La solicitud pendiente pertenece a otra base. Requiere revisión.' : runtime.recovering ? 'Comprobando la solicitud pendiente…' : 'Solicitud pendiente de confirmación'}</p>}
+          {runtime.pending && !suppressPending && !changed && <p className="text-xs text-muted-foreground">{`Pendiente: ${packetLabel(runtime.pending)} (${dateLabel(runtime.pending.createdAt)})`}</p>}
+          {runtime.error && !saleHandlesFailure && <p>{runtime.error}</p>}
+          {runtime.connection === 'unavailable' && !saleHandlesFailure && <p>Sin conexión al servicio. {runtime.mode === 'online' && 'La web y la PWA requieren conexión para confirmar operaciones.'}</p>}
+          {runtime.connection === 'unavailable' && runtime.lastSync && !saleHandlesFailure && <p>Datos desactualizados. Última sincronización el {dateLabel(runtime.lastSync)}.</p>}
+          <div className="flex flex-wrap gap-2">
+            {changed ? <Button ref={reviewTrigger} style={{ minHeight: 44 }} variant="outline" disabled={runtime.busy || runtime.recovering}
+              onClick={openReviewModal}>Revisar solicitud</Button> :
+              !suppressPending && (runtime.pending || runtime.error || runtime.connection === 'unavailable') && <Button className={runtime.pending ? undefined : 'desktop-data-refresh'} variant="outline" disabled={runtime.busy || runtime.recovering} onClick={() => action().catch(() => {})}>
+                {runtime.pending ? 'Reintentar solicitud' : 'Actualizar datos'}
+              </Button>}
+            {showSameDbReview && <Button ref={reviewTrigger} style={{ minHeight: 44 }} variant="outline" disabled={runtime.busy || runtime.recovering}
+              onClick={openReviewModal}>Revisar o descartar</Button>}
+            {!!runtime.archiveCount && <Button ref={historyTrigger} style={{ minHeight: 44 }} variant="outline" onClick={openHistoryModal}>Solicitudes archivadas ({runtime.archiveCount})</Button>}
+          </div>
+        </div>
+      )}
+      {pendingModalOpen && (
+        <Dialog open onOpenChange={open => { if (!open && !runtime.busy && !runtime.recovering) minimizePendingModal(); }}>
+          <DialogContent
+            data-pending-dialog="true"
+            closeDisabled={runtime.busy || runtime.recovering}
+            aria-busy={runtime.busy || runtime.recovering}
+            className="max-w-lg overflow-y-auto rounded-2xl"
+            style={{ width: 'calc(100vw - 2rem)', maxHeight: 'calc(100dvh - 2rem)' }}
+          >
+            <DialogHeader>
+              <div className="flex items-start gap-3 text-left">
+                <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400">
+                  <AlertTriangle className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <div className="min-w-0 space-y-1">
+                  <DialogTitle>{changed ? 'La solicitud pendiente pertenece a otra base. Requiere revisión.' : 'Solicitud pendiente de confirmación'}</DialogTitle>
+                  <DialogDescription>
+                    {changed
+                      ? 'Los datos del negocio cambiaron. Revisa esta solicitud antes de guardar nuevas operaciones.'
+                      : 'Hay una operación sin confirmar en este equipo. Resuélvela o descártala para continuar guardando.'}
+                  </DialogDescription>
+                </div>
+              </div>
+            </DialogHeader>
+            <div className="rounded-xl border border-border bg-muted/40 p-3">
+              <PacketDetails packet={runtime.pending} />
+            </div>
+            {runtime.error && (
+              <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                {runtime.error}
+              </p>
+            )}
+            {runtime.connection === 'unavailable' && (
+              <p className="text-sm text-muted-foreground">
+                Sin conexión al servicio. {runtime.mode === 'online' && 'La web y la PWA requieren conexión para confirmar operaciones.'}
+              </p>
+            )}
+            <div className="flex flex-wrap gap-2">
+              {changed ? (
+                <Button style={{ minHeight: 44 }} disabled={runtime.busy || runtime.recovering} onClick={openReviewModal}>
+                  Revisar solicitud
+                </Button>
+              ) : (
+                <>
+                  <Button style={{ minHeight: 44 }} disabled={runtime.busy || runtime.recovering} onClick={() => action().catch(() => {})}>
+                    {runtime.busy ? 'Comprobando…' : 'Reintentar solicitud'}
+                  </Button>
+                  <Button style={{ minHeight: 44 }} variant="outline" disabled={runtime.busy || runtime.recovering} onClick={openReviewModal}>
+                    Revisar o descartar
+                  </Button>
+                </>
+              )}
+              {!!runtime.archiveCount && (
+                <Button style={{ minHeight: 44 }} variant="outline" onClick={openHistoryModal}>
+                  Solicitudes archivadas ({runtime.archiveCount})
+                </Button>
+              )}
+              <Button style={{ minHeight: 44 }} variant="ghost" disabled={runtime.busy || runtime.recovering} onClick={minimizePendingModal}>
+                Minimizar
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
+      {review && <ReviewPending key={review.packet.id + review.databaseId + (review.sameDatabase ? ':same' : ':diff')} runtime={runtime} review={review} close={() => { setReview(null); setForceModal(false); }} restoreFocus={restoreFocus} />}
       {historyOpen && <ArchivedRequests runtime={runtime} close={() => setHistoryOpen(false)} restoreFocus={event => restoreFocus(event, historyTrigger)} />}
-    </div>
+    </>
   );
 }
 

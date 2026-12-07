@@ -240,13 +240,38 @@ test('stuck unproven 403 on same database can be reviewed and archived from UI t
   await sheet.getByRole('button', { name: 'Guardar artículo' }).click();
   await sheet.getByRole('alert').getByText(/no tiene permiso/i).waitFor();
   await page.keyboard.press('Escape');
-  await sheet.waitFor({ state: 'hidden' });
+  // Closing the product sheet immediately surfaces the centered pending request modal!
+  await page.getByRole('heading', { name: 'Nuevo artículo', exact: true }).waitFor({ state: 'hidden' });
+  await page.getByRole('dialog').getByText('Solicitud pendiente de confirmación', { exact: true }).waitFor();
 
-  // Reloading keeps the stuck pending packet; user sees both Reintentar and Revisar o descartar.
+  // Reloading keeps the stuck pending packet; it opens directly as a visible modal.
   await page.reload();
-  await page.getByText('Solicitud pendiente de confirmación', { exact: true }).waitFor();
-  await page.getByRole('button', { name: 'Reintentar solicitud', exact: true }).waitFor();
-  const reviewBtn = page.getByRole('button', { name: 'Revisar o descartar', exact: true });
+  const pendingModal = page.getByRole('dialog');
+  await pendingModal.getByText('Solicitud pendiente de confirmación', { exact: true }).waitFor();
+  await pendingModal.getByText('Artículo trabado 403', { exact: true }).waitFor();
+  await pendingModal.getByRole('button', { name: 'Reintentar solicitud', exact: true }).waitFor();
+  assert.equal(await pendingModal.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+
+  // Minimizing collapses to the top banner; trying to save from an open form triggers a quick-unblock toast.
+  await pendingModal.getByRole('button', { name: 'Minimizar', exact: true }).click();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  await page.getByRole('button', { name: 'Nuevo artículo' }).click();
+  const blockedSheet = page.getByRole('dialog');
+  await blockedSheet.getByLabel('Código', { exact: true }).fill('BLOQUEADO-TEMP');
+  await blockedSheet.getByLabel('Nombre', { exact: true }).fill('Bloqueado mientras hay pendiente');
+  await blockedSheet.getByLabel('Costo base RD$', { exact: true }).fill('10');
+  await blockedSheet.getByLabel('Precio 1 · Detalle', { exact: true }).fill('20');
+  await blockedSheet.getByLabel('Existencia', { exact: true }).fill('1');
+  await blockedSheet.getByRole('button', { name: 'Guardar artículo' }).click();
+  await blockedSheet.getByRole('alert').getByText(/Resuelve la solicitud pendiente/i).waitFor();
+  await page.getByRole('button', { name: 'Resolver ahora', exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await page.getByRole('heading', { name: 'Nuevo artículo', exact: true }).waitFor({ state: 'hidden' });
+
+  // Closing the form immediately restores the centered pending modal.
+  const reopenedModal = page.getByRole('dialog');
+  await reopenedModal.getByText('Solicitud pendiente de confirmación', { exact: true }).waitFor();
+  const reviewBtn = reopenedModal.getByRole('button', { name: 'Revisar o descartar', exact: true });
   await reviewBtn.click();
 
   const dialog = page.getByRole('dialog');
