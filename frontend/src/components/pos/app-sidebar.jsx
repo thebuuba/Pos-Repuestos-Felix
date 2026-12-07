@@ -18,19 +18,20 @@ function isActive(item, pathname) {
 }
 const OWNER_ONLY_PATHS = new Set(["/compras", "/suplidores", "/reportes", "/cuentas-por-pagar"]);
 // Polymet's menu list, shared by the desktop sidebar and the phone «Más» panel.
-function SidebarNav({ onNavigate, className, groupsClassName, touch = false, collapsed = false, cards = false, excludePaths, ...props }) {
+function SidebarNav({ onNavigate, onPreloadRoute, className, groupsClassName, touch = false, collapsed = false, cards = false, excludePaths, ...props }) {
   const { pathname } = useLocation();
   const { receivables, payables, products, reminders = [], runtime } =
     usePosStore();
-  const isOwner = !runtime || runtime.isOwner;
+  const isOperational = Boolean(runtime);
+  const isOwner = !isOperational || runtime.isOwner;
   const groups = useMemo(() => NAV_GROUPS.map((group) => ({
     ...group,
     items: group.items.filter((item) =>
-      (!item.operationalOnly || Boolean(runtime)) &&
+      (!item.operationalOnly || isOperational) &&
       (isOwner || !OWNER_ONLY_PATHS.has(item.path)) &&
       !excludePaths?.has(item.path),
-    ).map((item) => (runtime && item.path === "/" ? { ...item, path: "/panel" } : item)),
-  })).filter((group) => group.items.length > 0), [isOwner, runtime, excludePaths]);
+    ).map((item) => (isOperational && item.path === "/" ? { ...item, path: "/panel" } : item)),
+  })).filter((group) => group.items.length > 0), [isOwner, isOperational, excludePaths]);
   const badges = useMemo(() => {
     let lowStock = 0;
     for (let i = 0; i < products.length; i++) {
@@ -67,6 +68,8 @@ function SidebarNav({ onNavigate, className, groupsClassName, touch = false, col
                         <TooltipTrigger asChild={true}>
                           <Link
                             to={item.path}
+                            onMouseEnter={() => onPreloadRoute?.(item.path)}
+                            onFocus={() => onPreloadRoute?.(item.path)}
                             onClick={onNavigate}
                             aria-current={active ? "page" : undefined}
                             className={cn(
@@ -132,6 +135,8 @@ function SidebarNav({ onNavigate, className, groupsClassName, touch = false, col
                     <li key={item.path} className="min-w-0">
                       <Link
                         to={item.path}
+                        onPointerDown={() => onPreloadRoute?.(item.path)}
+                        onFocus={() => onPreloadRoute?.(item.path)}
                         onClick={onNavigate}
                         aria-current={active ? "page" : undefined}
                         className={cn(
@@ -200,6 +205,8 @@ function SidebarNav({ onNavigate, className, groupsClassName, touch = false, col
                     )}
                     <Link
                       to={item.path}
+                      onMouseEnter={() => onPreloadRoute?.(item.path)}
+                      onFocus={() => onPreloadRoute?.(item.path)}
                       onClick={onNavigate}
                       aria-current={active ? "page" : undefined}
                       className={cn(
@@ -247,7 +254,7 @@ function SidebarNav({ onNavigate, className, groupsClassName, touch = false, col
     </nav>
   );
 }
-function AppSidebar({ onNavigate, collapsed = false, onToggle, toggleRef, className }) {
+function AppSidebar({ onNavigate, onPreloadRoute, collapsed = false, onToggle, toggleRef, className }) {
   const { runtime } = usePosStore();
   const brandTarget = runtime ? "/ventas" : "/";
   const brandAriaLabel = runtime ? "Repuestos Félix · Ventas" : "Repuestos Félix · Panel";
@@ -292,6 +299,7 @@ function AppSidebar({ onNavigate, collapsed = false, onToggle, toggleRef, classN
           <SidebarNav
             collapsed={true}
             onNavigate={onNavigate}
+            onPreloadRoute={onPreloadRoute}
             className="pos-sidebar-mini-nav flex-1 overflow-y-auto"
           />
         </>
@@ -326,6 +334,7 @@ function AppSidebar({ onNavigate, collapsed = false, onToggle, toggleRef, classN
           </div>
           <SidebarNav
             onNavigate={onNavigate}
+            onPreloadRoute={onPreloadRoute}
             className="flex-1 overflow-y-auto px-3 pb-4 pt-3"
           />
         </>

@@ -2,16 +2,27 @@ import { evaluatePurchaseDivision, purchaseCostFromList, purchaseListFromCost } 
 
 const CACHE_PREFIX = 'felix-compra-plista:';
 const MAX_ENTRIES = 1200;
+const memoryCache = new Map();
 
 function readStore(databaseId) {
   if (!databaseId || typeof localStorage === 'undefined') return { byId: {}, byCode: {} };
   try {
-    const raw = JSON.parse(localStorage.getItem(CACHE_PREFIX + databaseId) || 'null');
+    const serialized = localStorage.getItem(CACHE_PREFIX + databaseId) || '';
+    const cached = memoryCache.get(databaseId);
+    if (cached && cached.serialized === serialized) return cached.store;
+    if (!serialized) {
+      const empty = { byId: {}, byCode: {} };
+      memoryCache.set(databaseId, { serialized: '', store: empty });
+      return empty;
+    }
+    const raw = JSON.parse(serialized);
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { byId: {}, byCode: {} };
-    return {
+    const store = {
       byId: raw.byId && typeof raw.byId === 'object' && !Array.isArray(raw.byId) ? raw.byId : {},
       byCode: raw.byCode && typeof raw.byCode === 'object' && !Array.isArray(raw.byCode) ? raw.byCode : {},
     };
+    memoryCache.set(databaseId, { serialized, store });
+    return store;
   } catch {
     return { byId: {}, byCode: {} };
   }
@@ -29,13 +40,13 @@ function pruneMap(map) {
 function writeStore(databaseId, store) {
   if (!databaseId || typeof localStorage === 'undefined') return;
   try {
-    localStorage.setItem(
-      CACHE_PREFIX + databaseId,
-      JSON.stringify({
-        byId: pruneMap(store.byId),
-        byCode: pruneMap(store.byCode),
-      }),
-    );
+    const cleanStore = {
+      byId: pruneMap(store.byId),
+      byCode: pruneMap(store.byCode),
+    };
+    const serialized = JSON.stringify(cleanStore);
+    localStorage.setItem(CACHE_PREFIX + databaseId, serialized);
+    memoryCache.set(databaseId, { serialized, store: cleanStore });
   } catch {
     /* Optional local storage. */
   }

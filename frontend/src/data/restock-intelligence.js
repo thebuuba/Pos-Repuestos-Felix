@@ -9,6 +9,8 @@ const TARGET_REORDER_DAYS = 14;
 const VELOCITY_MIN_UNITS = 3;
 const VELOCITY_WARN_DAYS = 7;
 const VELOCITY_CRIT_DAYS = 2;
+const esCollator = new Intl.Collator('es', { sensitivity: 'base' });
+const ISO_DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 function isoDateOffset(todayDate, deltaDays) {
   const shifted = new Date(todayDate.getTime() + deltaDays * DAY_MS);
@@ -18,29 +20,27 @@ function isoDateOffset(todayDate, deltaDays) {
   return `${y}-${m}-${d}`;
 }
 
-function businessDayOf(value) {
+function businessDayOf(value, cutoffFloorIso = null) {
   if (!value) return null;
-  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  if (typeof value === 'string') {
+    if (ISO_DATE_ONLY_RE.test(value)) return value;
+    // Fast skip for older ISO timestamps (> 31 days ago) without Date/Intl allocations.
+    if (cutoffFloorIso && value.length >= 10 && value.charCodeAt(4) === 45 && value.charCodeAt(7) === 45) {
+      if (value.slice(0, 10) < cutoffFloorIso) return null;
+    }
+  }
   const parsed = new Date(value);
   return Number.isFinite(parsed.getTime()) ? businessTodayIso(parsed) : null;
 }
 
-/**
- * Computes per-product sales velocity and intelligent restock recommendations
- * over the last 30 business days. Pure & deterministic (Web, PWA, Windows offline).
- */
-export function buildRestockIntelligence({ products = [], sales = [], now = new Date() } = {}) {
-  const todayIso = businessTodayIso(now);
-  const todayDate = documentaryDate(todayIso);
-  const cutoffIso = isoDateOffset(todayDate, -WINDOW_DAYS);
-
+function collectSalesVelocity(sales, todayIso, cutoffIso, cutoffFloorIso) {
   const sold30ByProduct = new Map();
   const activeDaysByProduct = new Map();
 
   for (let i = 0; i < sales.length; i++) {
     const sale = sales[i];
     if (!sale || sale.status === 'anulada') continue;
-    const saleDay = businessDayOf(sale.date);
+    const saleDay = businessDayOf(sale.date, cutoffFloorIso);
     if (!saleDay || saleDay < cutoffIso || saleDay > todayIso) continue;
     const lines = sale.lines ?? [];
     for (let j = 0; j < lines.length; j++) {
@@ -59,6 +59,74 @@ export function buildRestockIntelligence({ products = [], sales = [], now = new 
       days.add(saleDay);
     }
   }
+  return { sold30ByProduct, activeDaysByProduct };
+}
+
+/**
+ * Ultra-fast count-only summary for KPI tiles: avoids string formatting,
+ * per-product insight allocations, and sorting until the recommendations dialog opens.
+ */
+export function summarizeRestockCounts({ products = [], sales = [], now = new Date() } = {}) {
+  const todayIso = businessTodayIso(now);
+  const todayDate = documentaryDate(todayIso);
+  const cutoffIso = isoDateOffset(todayDate, -WINDOW_DAYS);
+  const cutoffFloorIso = isoDateOffset(todayDate, -(WINDOW_DAYS + 1));
+  const { sold30ByProduct, activeDaysByProduct } = collectSalesVelocity(sales, todayIso, cutoffIso, cutoffFloorIso);
+
+  let total = 0;
+  let urgent = 0;
+
+  for (let i = 0; i < products.length; i++) {
+    const p = products[i];
+    if (!p || p.notifyMinStock === false) continue;
+    const stock = Number(p.stock) || 0;
+    const manualMin = Number(p.minStock) || 0;
+    const sold30Raw = sold30ByProduct.get(p.id) ?? 0;
+    const sold30 = sold30Raw > 0 ? Math.round(sold30Raw * 100) / 100 : 0;
+    const activeDays = sold30 > 0 ? (activeDaysByProduct.get(p.id)?.size ?? 0) : 0;
+
+    if (stock <= 0 && sold30 > 0) {
+      total++;
+      urgent++;
+      continue;
+    }
+    const dailyRate = sold30 / WINDOW_DAYS;
+    const daysLeft = dailyRate > 0 ? stock / dailyRate : Infinity;
+    if (sold30 >= VELOCITY_MIN_UNITS && daysLeft <= VELOCITY_WARN_DAYS) {
+      total++;
+      urgent++;
+      continue;
+    }
+    if (manualMin > 0 && stock <= manualMin) {
+      total++;
+      if (stock <= 0) urgent++;
+      continue;
+    }
+    if (sold30 >= VELOCITY_MIN_UNITS || activeDays >= 2) {
+      const suggestedMin = Math.max(2, Math.ceil(dailyRate * SAFETY_COVERAGE_DAYS));
+      if (stock <= suggestedMin) {
+        total++;
+        continue;
+      }
+    }
+    if (stock <= 0 && sold30 === 0 && manualMin > 0) {
+      total++;
+    }
+  }
+  return { total, urgent };
+}
+
+/**
+ * Computes per-product sales velocity and intelligent restock recommendations
+ * over the last 30 business days. Pure & deterministic (Web, PWA, Windows offline).
+ */
+export function buildRestockIntelligence({ products = [], sales = [], now = new Date() } = {}) {
+  const todayIso = businessTodayIso(now);
+  const todayDate = documentaryDate(todayIso);
+  const cutoffIso = isoDateOffset(todayDate, -WINDOW_DAYS);
+  const cutoffFloorIso = isoDateOffset(todayDate, -(WINDOW_DAYS + 1));
+
+  const { sold30ByProduct, activeDaysByProduct } = collectSalesVelocity(sales, todayIso, cutoffIso, cutoffFloorIso);
 
   const byProductId = new Map();
   const recommendations = [];
@@ -160,7 +228,7 @@ export function buildRestockIntelligence({ products = [], sales = [], now = new 
     a.daysLeft - b.daysLeft ||
     b.sold30 - a.sold30 ||
     a.stock - b.stock ||
-    a.product.name.localeCompare(b.product.name, 'es'),
+    esCollator.compare(a.product.name, b.product.name),
   );
 
   return {

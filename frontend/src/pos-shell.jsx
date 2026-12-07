@@ -281,11 +281,34 @@ function ModuleContent({ children }) {
 }
 
 import { applyThermalTicketVars } from "./lib/thermal-ticket-settings.js";
-export function PosShell({ pages, homePath }) {
+export function PosShell({ pages, homePath, preloadRoute = null }) {
   const { runtime } = usePosStore();
   useEffect(() => {
     applyThermalTicketVars();
   }, []);
+  const readyForPreload = Boolean(runtime?.snapshot);
+  const ownerPreload = Boolean(runtime?.isOwner);
+  useEffect(() => {
+    if (!preloadRoute || !readyForPreload) return undefined;
+    const targets = ownerPreload
+      ? ['/compras', '/inventario', '/caja']
+      : ['/inventario', '/caja'];
+    let idleId = null;
+    const timer = window.setTimeout(() => {
+      const warm = () => targets.forEach((routePath) => preloadRoute(routePath));
+      if (typeof window.requestIdleCallback === 'function') {
+        idleId = window.requestIdleCallback(warm, { timeout: 3000 });
+      } else {
+        warm();
+      }
+    }, 1500);
+    return () => {
+      window.clearTimeout(timer);
+      if (idleId !== null && typeof window.cancelIdleCallback === 'function') {
+        window.cancelIdleCallback(idleId);
+      }
+    };
+  }, [preloadRoute, readyForPreload, ownerPreload]);
   const Draft = runtime ? SaleDraftProvider : Fragment;
   if (runtime?.authenticationRequired) return (
     <main className="mx-auto max-w-sm space-y-4 p-6">
@@ -295,7 +318,7 @@ export function PosShell({ pages, homePath }) {
   );
   return (
     <PwaProvider enabled={!!runtime}><BrowserRouter>
-      {runtime && !runtime.snapshot ? <InitialLoad runtime={runtime} /> : <Draft><PosLayout>
+      {runtime && !runtime.snapshot ? <InitialLoad runtime={runtime} /> : <Draft><PosLayout preloadRoute={preloadRoute}>
         <DesktopUpdateNotice />
         <PwaNotice />
         <ServiceNotice runtime={runtime} />

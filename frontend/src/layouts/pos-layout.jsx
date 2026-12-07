@@ -31,7 +31,7 @@ const matchesCompactDesktop = () =>
     ? window.matchMedia(COMPACT_DESKTOP_MQ).matches
     : false;
 const isQuickActive = (item, pathname) => pathname === item.path || pathname.startsWith(item.path + "/");
-function PosLayout({ children }) {
+function PosLayout({ children, preloadRoute = null }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [globalCatalogOpen, setGlobalCatalogOpen] = useState(false);
@@ -74,11 +74,15 @@ function PosLayout({ children }) {
     return () => document.removeEventListener("keydown", onEscape);
   }, [useCompactDrawer, drawerOpen]);
   useEffect(() => {
-    if (previousPath.current === pathname) return;
+    if (previousPath.current === pathname) return undefined;
     previousPath.current = pathname;
     setMenuOpen(false);
     setDrawerOpen(false);
-    reload?.({ background: true }).catch(() => {});
+    if (!reload) return undefined;
+    const timer = window.setTimeout(() => {
+      reload({ background: true }).catch(() => {});
+    }, 150);
+    return () => window.clearTimeout(timer);
   }, [pathname, reload]);
   // Atajos globales de escritorio (solo en modo operativo; nunca interfieren con AltGr ni lector USB).
   useEffect(() => {
@@ -290,6 +294,7 @@ function PosLayout({ children }) {
         <AppSidebar
           collapsed={sidebarCollapsed}
           onNavigate={useCompactDrawer ? () => setDrawerOpen(false) : undefined}
+          onPreloadRoute={preloadRoute}
           onToggle={runtime ? toggleSidebar : undefined}
           toggleRef={sidebarTriggerRef}
         />
@@ -310,6 +315,7 @@ function PosLayout({ children }) {
             <p id="pos-mobile-menu-description" className="mt-1 text-sm text-muted-foreground">Todos los módulos de Repuestos Félix.</p>
           </div>
           <SidebarNav touch cards excludePaths={QUICK_LINK_PATHS} aria-label="Todos los módulos" className="mt-5"
+            onPreloadRoute={preloadRoute}
             onNavigate={() => { closeMenu(); window.scrollTo(0, 0); }} />
         </div>
       </section>}
@@ -319,6 +325,8 @@ function PosLayout({ children }) {
           const Icon = item.icon;
           return <Link key={item.path} to={item.path} className="mobile-bottom-nav-item"
             aria-current={active ? "page" : undefined} data-active={active}
+            onPointerDown={() => preloadRoute?.(item.path)}
+            onFocus={() => preloadRoute?.(item.path)}
             onClick={() => { closeMenu(); window.scrollTo(0, 0); }}>
             <Icon aria-hidden="true" />
             <span>{item.path === "/ventas" ? "Ventas" : item.label}</span>

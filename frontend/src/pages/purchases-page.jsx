@@ -19,7 +19,7 @@ import { ProductFormSheet } from "../components/pos/product-form-sheet.jsx";
 import { PinUnlockBadge, isInlineStockPinCandidate, usePinAuthorization } from "../components/pos/pin-auth-dialog.jsx";
 import { cents, decimalUnits } from "../../../src/pos/operation-fields.js";
 import { needsRestock } from "../components/pos/inventory-table.jsx";
-import { buildRestockIntelligence } from "../data/restock-intelligence.js";
+import { buildRestockIntelligence, summarizeRestockCounts } from "../data/restock-intelligence.js";
 import { rememberProductListPrice } from "../data/purchase-list-price-cache.js";
 
 function PurchasesPage() {
@@ -48,10 +48,11 @@ function PurchasesPage() {
     saveProduct,
     runtime,
   } = usePosStore();
+  const isOperational = Boolean(runtime);
   const pinProtected = Boolean(runtime && runtime.isOwner && settings.pinEditActive);
   const { runWithPin, pinDialog } = usePinAuthorization(pinProtected);
-  const existingCodes = useMemo(() => new Set(products.map((p) => p.code)), [products]);
   const openEditProduct = saveProduct && (!runtime || runtime.isOwner) ? (product, onUpdated, initialOverrides = null) => {
+    const existingCodes = new Set(products.map((p) => p.code));
     setEditDraft({
       product: product ?? null,
       id: product?.id ?? crypto.randomUUID(),
@@ -154,19 +155,23 @@ function PurchasesPage() {
     return { monthCount: count, monthTotal: decimalUnits(sum, 2) };
   }, [purchases]);
   const owed = useMemo(() => payables?.reduce((s, p) => s + balanceOf(p), 0) ?? 0, [payables]);
+  const restockCounts = useMemo(
+    () => (isOperational ? summarizeRestockCounts({ products, sales }) : null),
+    [isOperational, products, sales],
+  );
   const restockInsights = useMemo(
-    () => (runtime ? buildRestockIntelligence({ products, sales }) : null),
-    [runtime, products, sales],
+    () => (isOperational && (restockOpen || editSheetOpen) ? buildRestockIntelligence({ products, sales }) : null),
+    [isOperational, restockOpen, editSheetOpen, products, sales],
   );
   const restockCount = useMemo(() => {
-    if (restockInsights) return restockInsights.counts.total;
+    if (restockCounts) return restockCounts.total;
     let n = 0;
     for (let i = 0; i < products.length; i++) {
       const p = products[i];
-      if (runtime ? needsRestock(p) : p.stock <= p.minStock) n++;
+      if (isOperational ? needsRestock(p) : p.stock <= p.minStock) n++;
     }
     return n;
-  }, [restockInsights, products, runtime]);
+  }, [restockCounts, products, isOperational]);
   const handleApplySuggestedMin = runtime && saveProduct ? async (product, suggestedMin) => {
     const payload = {
       databaseId: product.databaseId ?? runtime.databaseId,
@@ -193,12 +198,17 @@ function PurchasesPage() {
       execute: (authPin) => saveProduct(authPin ? { ...payload, authPin } : payload),
     });
   } : null;
-  const productsByCode = useMemo(
-    () => new Map(products.map((p) => [String(p.code || "").toLowerCase(), p])),
-    [products],
-  );
   const toBarcodeEntry = (line) => {
-    const matched = productsByCode.get(String(line.code || "").toLowerCase());
+    const key = String(line.code || "").toLowerCase();
+    let matched = null;
+    if (key) {
+      for (let i = 0; i < products.length; i++) {
+        if (String(products[i].code || "").toLowerCase() === key) {
+          matched = products[i];
+          break;
+        }
+      }
+    }
     return {
       code: line.code,
       name: line.name,
@@ -233,7 +243,7 @@ function PurchasesPage() {
           label="Suplidores activos"
           value={suppliers.length}
         />
-        {restockInsights ? (
+        {restockCounts ? (
           <button
             type="button"
             onClick={() => setRestockOpen(true)}
@@ -245,8 +255,8 @@ function PurchasesPage() {
               label="Por reponer"
               value={restockCount}
               hint={
-                restockInsights.counts.urgent > 0
-                  ? `${restockInsights.counts.urgent} urgentes por rotación · ver sugeridos`
+                restockCounts.urgent > 0
+                  ? `${restockCounts.urgent} urgentes por rotación · ver sugeridos`
                   : "Bajo mínimo o sugeridos · clic para ver"
               }
             />
@@ -272,6 +282,7 @@ function PurchasesPage() {
         deleteHeldPurchase={deleteHeldPurchase}
         initialSupplierId={initialSupplierId}
         initialSearch={initialSearch}
+        restockCounts={restockCounts}
         restockInsights={restockInsights}
         restockOpen={restockOpen}
         onRestockOpenChange={setRestockOpen}
@@ -314,17 +325,19 @@ function PurchasesPage() {
           });
         } : undefined}
       />
-      <BarcodeLabelsDialog
-        open={barcodeItems !== null}
-        onOpenChange={(open) => !open && setBarcodeItems(null)}
-        initialItems={barcodeItems ?? []}
-        products={products}
-        businessName={settings.business?.name || "Repuestos Félix"}
-        title="Etiquetas de compra (códigos de barras)"
-      />
-      {saveProduct && (
+      {barcodeItems !== null && (
+        <BarcodeLabelsDialog
+          open={true}
+          onOpenChange={(open) => !open && setBarcodeItems(null)}
+          initialItems={barcodeItems}
+          products={products}
+          businessName={settings.business?.name || "Repuestos Félix"}
+          title="Etiquetas de compra (códigos de barras)"
+        />
+      )}
+      {saveProduct && editSheetOpen && (
         <ProductFormSheet
-          open={editSheetOpen}
+          open={true}
           onOpenChange={(open) => {
             setEditSheetOpen(open);
             if (!open) setEditCallback(null);

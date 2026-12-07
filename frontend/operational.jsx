@@ -23,13 +23,22 @@ const modules = {
   '/cuentas-por-pagar': () => import('./src/pages/payables-page.jsx').then(m => ({ default: m.PayablesPage })),
   '/recordatorios': () => import('./src/pages/reminders-page.jsx').then(m => ({ default: m.RemindersPage })),
 };
+const preloadedModules = new Set();
+function preloadRoute(path) {
+  const loader = modules[path];
+  if (!loader || preloadedModules.has(path)) return;
+  preloadedModules.add(path);
+  loader().catch(() => {
+    preloadedModules.delete(path);
+  });
+}
 const pages = Object.fromEntries(Object.entries(modules).map(([path, load]) => [path, lazy(load)]));
 pages['/ventas'] = OperationalPointOfSalePage;
 // Fetch the current module and initial state in parallel with React's first render.
-modules[location.pathname]?.().catch(() => {});
+preloadRoute(location.pathname);
 client.reload({ recover: true, resumeRecovery: true }).catch(() => {});
 createRoot(document.getElementById('root')).render(
   <OperationalStoreProvider client={client}>
-    <PosShell pages={pages} homePath="/ventas" />
+    <PosShell pages={pages} homePath="/ventas" preloadRoute={preloadRoute} />
   </OperationalStoreProvider>
 );

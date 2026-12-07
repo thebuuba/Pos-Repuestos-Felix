@@ -5,13 +5,31 @@ import { EmptyState } from "./section-card.jsx";
 import { formatDate } from "../../lib/accounts.js";
 import { cn } from "../../lib/utils.js";
 import { formatMoney } from "../../lib/format.js";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Button } from "../ui/button.jsx";
 import { PurchaseInvoiceDialog } from "./purchase-invoice-dialog.jsx";
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 25;
+const DESKTOP_MQ = "(min-width: 1024px)";
+function useIsDesktopHistory() {
+  const [desktop, setDesktop] = useState(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia(DESKTOP_MQ).matches
+      : true,
+  );
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return undefined;
+    const mq = window.matchMedia(DESKTOP_MQ);
+    const sync = () => setDesktop(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+  return desktop;
+}
 function PurchasesHistoryTable({ purchases, suppliers, business, canVoid = false, onVoidPurchase, onPrintBarcodes }) {
   const [selectedId, setSelectedId] = useState(null);
   const [page, setPage] = useState(1);
+  const isDesktop = useIsDesktopHistory();
   const suppliersById = useMemo(() => new Map(suppliers.map((s) => [s.id, s])), [suppliers]);
   const supplierName = (id) => suppliersById.get(id)?.name ?? "—";
   const selectedPurchase = useMemo(
@@ -35,7 +53,8 @@ function PurchasesHistoryTable({ purchases, suppliers, business, canVoid = false
         <EmptyState icon={ReceiptText} title="Aún no hay compras" />
       ) : (
         <>
-          <div className="grid gap-3 border-t border-border p-4 lg:hidden">
+          {!isDesktop ? (
+          <div className="grid gap-3 border-t border-border p-4">
             {visible.map((p) => {
               const isVoided = p.status === "anulada";
               return (
@@ -96,7 +115,8 @@ function PurchasesHistoryTable({ purchases, suppliers, business, canVoid = false
               );
             })}
           </div>
-          <div className="hidden overflow-x-auto lg:block">
+          ) : (
+          <div className="overflow-x-auto">
             <table className="w-full min-w-[720px] text-sm">
             <thead>
               <tr className="border-y border-border bg-muted/50 text-left text-xs text-muted-foreground">
@@ -175,6 +195,7 @@ function PurchasesHistoryTable({ purchases, suppliers, business, canVoid = false
             </tbody>
           </table>
           </div>
+          )}
           {totalPages > 1 && (
             <div className="flex items-center justify-between border-t border-border px-5 py-3 text-xs text-muted-foreground">
               <span>{`${purchases.length} compras · Página ${safePage} de ${totalPages}`}</span>
@@ -190,16 +211,18 @@ function PurchasesHistoryTable({ purchases, suppliers, business, canVoid = false
           )}
         </>
       )}
-      <PurchaseInvoiceDialog
-        purchase={selectedPurchase}
-        supplier={selectedPurchase ? suppliersById.get(selectedPurchase.supplierId) : null}
-        business={business}
-        open={Boolean(selectedPurchase)}
-        onOpenChange={(open) => { if (!open) setSelectedId(null); }}
-        canVoid={canVoid}
-        onVoid={onVoidPurchase}
-        onPrintBarcodes={onPrintBarcodes ? (p, line) => { setSelectedId(null); onPrintBarcodes(p, line); } : undefined}
-      />
+      {selectedPurchase && (
+        <PurchaseInvoiceDialog
+          purchase={selectedPurchase}
+          supplier={suppliersById.get(selectedPurchase.supplierId) ?? null}
+          business={business}
+          open={true}
+          onOpenChange={(open) => { if (!open) setSelectedId(null); }}
+          canVoid={canVoid}
+          onVoid={onVoidPurchase}
+          onPrintBarcodes={onPrintBarcodes ? (p, line) => { setSelectedId(null); onPrintBarcodes(p, line); } : undefined}
+        />
+      )}
     </SectionCard>
   );
 }

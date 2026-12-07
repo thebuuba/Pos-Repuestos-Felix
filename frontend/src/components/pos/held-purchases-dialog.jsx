@@ -97,6 +97,8 @@ export function HeldPurchasesDialog({
     if (ok) onOpenChange(false);
   }
 
+  if (!open) return null;
+
   const defaultPlaceholder = [supplierName, invoice].filter(Boolean).join(" · ") || "Ej. Auto Repuestos · FAC-4589 (opcional)";
 
   return (

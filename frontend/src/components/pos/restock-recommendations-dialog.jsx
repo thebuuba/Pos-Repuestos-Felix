@@ -42,6 +42,7 @@ export function RestockRecommendationsDialog({
 
   const items = insights?.recommendations ?? [];
   const filtered = useMemo(() => {
+    if (!open) return [];
     const q = normalize(query.trim());
     return items.filter((item) => {
       if (tab === "urgent" && item.urgency !== "critical" && item.urgency !== "high") return false;
@@ -55,7 +56,9 @@ export function RestockRecommendationsDialog({
         normalize(p.reference).includes(q)
       );
     });
-  }, [items, tab, query]);
+  }, [open, items, tab, query]);
+
+  if (!open) return null;
 
   const handleAdd = (item) => {
     if (!onAddToPurchase) return;

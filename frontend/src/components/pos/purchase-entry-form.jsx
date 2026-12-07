@@ -234,6 +234,7 @@ function PurchaseEntryForm({
   deleteHeldPurchase = null,
   initialSupplierId = "",
   initialSearch = "",
+  restockCounts = null,
   restockInsights = null,
   restockOpen = false,
   onRestockOpenChange = null,
@@ -332,15 +333,16 @@ function PurchaseEntryForm({
   const formula = supplier?.formulaId != null
     ? formulas.find(f => String(f.id) === String(supplier.formulaId))
     : undefined;
+  const isOperational = Boolean(runtime);
   const { productsByCode, productsByLowerCode, productsById, altCodeMap } = useMemo(() => {
     const byCode = new Map();
-    const byLower = new Map();
+    const byLower = isOperational ? null : new Map();
     const byId = new Map();
     const byAlt = new Map();
     for (let i = 0; i < products.length; i++) {
       const p = products[i];
       byCode.set(p.code, p);
-      byLower.set(p.code.toLowerCase(), p);
+      if (byLower) byLower.set(p.code.toLowerCase(), p);
       byId.set(p.id, p);
       if (p.altCodes?.length) {
         for (let j = 0; j < p.altCodes.length; j++) {
@@ -349,8 +351,8 @@ function PurchaseEntryForm({
       }
     }
     return { productsByCode: byCode, productsByLowerCode: byLower, productsById: byId, altCodeMap: byAlt };
-  }, [products]);
-  const findProduct = (code) => runtime ? productsByCode.get(code) : productsByLowerCode.get(code.trim().toLowerCase());
+  }, [products, isOperational]);
+  const findProduct = (code) => isOperational ? productsByCode.get(code) : productsByLowerCode.get(code.trim().toLowerCase());
   const altCodeOwner = useMemo(() => {
     const q = entry.code.trim().toLowerCase();
     if (!q) return null;
@@ -2242,7 +2244,7 @@ function PurchaseEntryForm({
                 {"F2"}
               </kbd>
             </Button>
-            {restockInsights && (
+            {(restockCounts || restockInsights) && (
               <Button
                 type="button"
                 variant="outline"
@@ -2253,9 +2255,9 @@ function PurchaseEntryForm({
               >
                 <Sparkles className="h-4 w-4 text-primary" />
                 <span>{"Sugeridos"}</span>
-                {restockInsights.counts.total > 0 && (
+                {(restockCounts?.total ?? restockInsights?.counts?.total ?? 0) > 0 && (
                   <span className="rounded-full bg-accent px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-primary">
-                    {restockInsights.counts.total}
+                    {restockCounts?.total ?? restockInsights?.counts?.total}
                   </span>
                 )}
               </Button>
@@ -3408,9 +3410,9 @@ function PurchaseEntryForm({
         onQuickAdd={quickAddFromCatalog}
         onSelect={pickProduct}
       />
-      {restockInsights && (
+      {isRestockDialogOpen && restockInsights && (
         <RestockRecommendationsDialog
-          open={isRestockDialogOpen}
+          open={true}
           onOpenChange={(next) => {
             setRestockDialogOpen(next);
             if (!next && !isTouchMobile()) {
@@ -3437,9 +3439,9 @@ function PurchaseEntryForm({
         } : null}
         />
       )}
-      {saveHeldPurchase && (
+      {saveHeldPurchase && heldDialogOpen && (
         <HeldPurchasesDialog
-          open={heldDialogOpen}
+          open={true}
           onOpenChange={(next) => {
             setHeldDialogOpen(next);
             if (!next && !isTouchMobile()) {
