@@ -80,7 +80,11 @@ export function RemindersPage() {
   const now = useMemo(() => new Date(tick), [tick]);
   const customersById = useMemo(() => new Map(customers.map((c) => [c.id, c])), [customers]);
   const suppliersById = useMemo(() => new Map(suppliers.map((s) => [s.id, s])), [suppliers]);
-  const productsById = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
+  const productsById = useMemo(() => {
+    const map = new Map();
+    for (let i = 0; i < products.length; i++) map.set(products[i].id, products[i]);
+    return map;
+  }, [products]);
 
   const counts = useMemo(() => {
     let pending = 0;
@@ -398,23 +402,25 @@ export function RemindersPage() {
         )}
       </section>
 
-      <ReminderFormSheet
-        open={formOpen}
-        onOpenChange={setFormOpen}
-        editing={editing}
-        creationDatabaseId={creationDatabaseId}
-        customers={customers}
-        suppliers={suppliers}
-        products={products}
-        isOwner={isOwner}
-        runtime={runtime}
-        onSave={async (dto) => {
-          await saveReminder(dto);
-          ue.success(editing ? 'Recordatorio actualizado' : 'Recordatorio creado', {
-            description: dto.title,
-          });
-        }}
-      />
+      {formOpen && (
+        <ReminderFormSheet
+          open={true}
+          onOpenChange={setFormOpen}
+          editing={editing}
+          creationDatabaseId={creationDatabaseId}
+          customers={customers}
+          suppliers={suppliers}
+          products={products}
+          isOwner={isOwner}
+          runtime={runtime}
+          onSave={async (dto) => {
+            await saveReminder(dto);
+            ue.success(editing ? 'Recordatorio actualizado' : 'Recordatorio creado', {
+              description: dto.title,
+            });
+          }}
+        />
+      )}
 
       <ConfirmDialog
         open={Boolean(toDelete)}

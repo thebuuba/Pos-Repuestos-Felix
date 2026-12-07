@@ -25,9 +25,12 @@ import { formatAlertTime, formatBusinessDateTime } from "../../lib/dates.js";
 import { usePosStore } from "../../data/pos-context.jsx";
 import { useDesktopSyncSnapshot } from "../../desktop-status.jsx";
 import {
-  buildSmartNotifications,
+  buildAccountsRemindersNotifications,
+  buildInventorySalesNotifications,
+  buildOperationalNotifications,
   formatRestockOrderText,
   NOTIFICATION_CATEGORIES,
+  sortSmartNotifications,
 } from "../../data/smart-notifications.js";
 import {
   detectLiveArrivals,
@@ -113,6 +116,9 @@ export function NotificationsCenter({ onNavigate }) {
   const hasRuntime = Boolean(runtime);
   const pending = runtime?.pending ?? null;
   const inFlightOperationId = runtime?.inFlightOperationId ?? null;
+  const stuckPendingId = pending?.id && inFlightOperationId !== pending.id ? pending.id : null;
+  const desktopConnection = desktopStatus?.connection ?? null;
+  const desktopPending = desktopStatus ? Number(desktopStatus.pending) || 0 : 0;
   const hasServiceError = Boolean(runtime?.error);
 
   const storageKey = useMemo(
@@ -176,44 +182,51 @@ export function NotificationsCenter({ onNavigate }) {
 
   const now = useMemo(() => new Date(tick), [tick]);
 
-  const rawAlerts = useMemo(
+  const operationalAlerts = useMemo(
     () =>
-      buildSmartNotifications({
+      buildOperationalNotifications({
+        now,
+        hasRuntime,
+        cashSession,
+        pendingId: stuckPendingId,
+        desktopConnection,
+        desktopPending,
+      }),
+    [now, hasRuntime, cashSession, stuckPendingId, desktopConnection, desktopPending],
+  );
+
+  const inventorySalesAlerts = useMemo(
+    () =>
+      buildInventorySalesNotifications({
         now,
         hasRuntime,
         isOwner,
         products,
         sales,
+        ncf: settings?.ncf,
+        dailyGoal: settings?.dailyGoal,
+      }),
+    [now, hasRuntime, isOwner, products, sales, settings?.ncf, settings?.dailyGoal],
+  );
+
+  const accountsRemindersAlerts = useMemo(
+    () =>
+      buildAccountsRemindersNotifications({
+        now,
+        isOwner,
         customers,
         suppliers,
         receivables,
         payables,
         workshopAccounts,
         reminders,
-        cashSession,
-        settings,
-        pending,
-        inFlightOperationId,
-        desktopStatus,
       }),
-    [
-      now,
-      hasRuntime,
-      isOwner,
-      products,
-      sales,
-      customers,
-      suppliers,
-      receivables,
-      payables,
-      workshopAccounts,
-      reminders,
-      cashSession,
-      settings,
-      pending,
-      inFlightOperationId,
-      desktopStatus,
-    ],
+    [now, isOwner, customers, suppliers, receivables, payables, workshopAccounts, reminders],
+  );
+
+  const rawAlerts = useMemo(
+    () => sortSmartNotifications([...operationalAlerts, ...inventorySalesAlerts, ...accountsRemindersAlerts]),
+    [operationalAlerts, inventorySalesAlerts, accountsRemindersAlerts],
   );
 
   const { active, snoozed, unreadCount, unreadCriticalCount } = useMemo(

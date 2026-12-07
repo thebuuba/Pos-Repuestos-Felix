@@ -431,14 +431,17 @@ function CatalogBrowserBody({
       const fastScan = keyboardScanRef.current.push(e);
       if (mode === "sale" && fastScan !== null) {
         e.preventDefault();
-        const raw = e.currentTarget.value;
-        const scan = productForBarcode(products, raw);
-        if (scan?.status === "match" && scan.product.stock > 0) {
-          handleQuickAddRow(scan.product, "1", null);
-        } else if (scan?.status === "match") {
-          triggerFlash(`Sin existencias: ${scan.product.name}`);
-        } else {
-          triggerFlash(`Código no encontrado: ${raw.trim()}`);
+        const raw = e.currentTarget.value.trim();
+        if (!raw) return;
+        try {
+          const found = productForBarcode(products, raw);
+          if (found && found.stock > 0) {
+            handleQuickAddRow(found, "1", null);
+          } else if (found) {
+            triggerFlash(`Sin existencias: ${found.name}`);
+          }
+        } catch (err) {
+          triggerFlash(err?.message || `Código no encontrado: ${raw}`);
         }
         return;
       }

@@ -43,6 +43,24 @@ function ThermalTicketSettings({ printFormat = "Térmica 80 mm", business, foote
   const headMm = is58 ? 48 : 72;
   const widthKey = is58 ? "width58Mm" : "width80Mm";
   const activeWidthMm = cfg[widthKey];
+  const widthMin = is58 ? 38 : 56;
+  const widthMax = is58 ? 54 : 78;
+
+  const [drafts, setDrafts] = useState(() => ({
+    width: String(cfg[widthKey]),
+    fontSizePx: String(cfg.fontSizePx),
+    padLeftMm: String(cfg.padLeftMm),
+    padRightMm: String(cfg.padRightMm),
+  }));
+
+  useEffect(() => {
+    setDrafts({
+      width: String(cfg[widthKey]),
+      fontSizePx: String(cfg.fontSizePx),
+      padLeftMm: String(cfg.padLeftMm),
+      padRightMm: String(cfg.padRightMm),
+    });
+  }, [widthKey]);
 
   useEffect(() => {
     saveThermalTicketSettings(cfg);
@@ -50,6 +68,27 @@ function ThermalTicketSettings({ printFormat = "Térmica 80 mm", business, foote
 
   const update = (patch) => {
     setCfg((prev) => saveThermalTicketSettings({ ...prev, ...patch }));
+  };
+
+  const handleDraftChange = (draftField, cfgKey, rawValue, min, max) => {
+    setDrafts((prev) => ({ ...prev, [draftField]: rawValue }));
+    const trimmed = String(rawValue ?? "").trim();
+    if (trimmed === "" || trimmed === "." || trimmed === "-") return;
+    const num = Number(trimmed);
+    if (Number.isFinite(num) && num >= min && num <= max) {
+      update({ [cfgKey]: num });
+    }
+  };
+
+  const commitDraft = (draftField, cfgKey) => {
+    const rawValue = drafts[draftField];
+    const next = saveThermalTicketSettings({ ...cfg, [cfgKey]: rawValue });
+    setCfg(next);
+    setDrafts((prev) => ({ ...prev, [draftField]: String(next[cfgKey]) }));
+  };
+
+  const handleDraftKeyDown = (draftField, cfgKey) => (e) => {
+    if (e.key === "Enter") commitDraft(draftField, cfgKey);
   };
 
   const cmTicks = useMemo(() => {
@@ -80,6 +119,12 @@ function ThermalTicketSettings({ printFormat = "Térmica 80 mm", business, foote
             onClick={() => {
               const reset = resetThermalTicketSettings();
               setCfg(reset);
+              setDrafts({
+                width: String(reset[widthKey]),
+                fontSizePx: String(reset.fontSizePx),
+                padLeftMm: String(reset.padLeftMm),
+                padRightMm: String(reset.padRightMm),
+              });
               ue("Ajuste térmico restablecido");
             }}
           >
@@ -108,11 +153,13 @@ function ThermalTicketSettings({ printFormat = "Térmica 80 mm", business, foote
               <Input
                 type="number"
                 step="0.5"
-                min={is58 ? 38 : 56}
-                max={is58 ? 54 : 78}
+                min={widthMin}
+                max={widthMax}
                 aria-label="Ancho imprimible del ticket en milímetros"
-                value={activeWidthMm}
-                onChange={(e) => update({ [widthKey]: e.target.value })}
+                value={drafts.width}
+                onChange={(e) => handleDraftChange("width", widthKey, e.target.value, widthMin, widthMax)}
+                onBlur={() => commitDraft("width", widthKey)}
+                onKeyDown={handleDraftKeyDown("width", widthKey)}
                 className={inputClass}
               />
             </Field>
@@ -123,8 +170,10 @@ function ThermalTicketSettings({ printFormat = "Térmica 80 mm", business, foote
                 min={9}
                 max={14}
                 aria-label="Tamaño de letra del ticket en píxeles"
-                value={cfg.fontSizePx}
-                onChange={(e) => update({ fontSizePx: e.target.value })}
+                value={drafts.fontSizePx}
+                onChange={(e) => handleDraftChange("fontSizePx", "fontSizePx", e.target.value, 9, 14)}
+                onBlur={() => commitDraft("fontSizePx", "fontSizePx")}
+                onKeyDown={handleDraftKeyDown("fontSizePx", "fontSizePx")}
                 className={inputClass}
               />
             </Field>
@@ -135,8 +184,10 @@ function ThermalTicketSettings({ printFormat = "Térmica 80 mm", business, foote
                 min={0}
                 max={8}
                 aria-label="Margen izquierdo del ticket en milímetros"
-                value={cfg.padLeftMm}
-                onChange={(e) => update({ padLeftMm: e.target.value })}
+                value={drafts.padLeftMm}
+                onChange={(e) => handleDraftChange("padLeftMm", "padLeftMm", e.target.value, 0, 8)}
+                onBlur={() => commitDraft("padLeftMm", "padLeftMm")}
+                onKeyDown={handleDraftKeyDown("padLeftMm", "padLeftMm")}
                 className={inputClass}
               />
             </Field>
@@ -147,8 +198,10 @@ function ThermalTicketSettings({ printFormat = "Térmica 80 mm", business, foote
                 min={0}
                 max={8}
                 aria-label="Margen derecho del ticket en milímetros"
-                value={cfg.padRightMm}
-                onChange={(e) => update({ padRightMm: e.target.value })}
+                value={drafts.padRightMm}
+                onChange={(e) => handleDraftChange("padRightMm", "padRightMm", e.target.value, 0, 8)}
+                onBlur={() => commitDraft("padRightMm", "padRightMm")}
+                onKeyDown={handleDraftKeyDown("padRightMm", "padRightMm")}
                 className={inputClass}
               />
             </Field>

@@ -253,15 +253,42 @@ export function usePinAuthorization(pinEditActive) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const pendingRef = useRef(null);
+  const retryByKeyRef = useRef(new WeakMap());
   pendingRef.current = pending;
 
-  const runWithPin = useCallback(async ({ title, description, fallbackDescription, tryDirectFirst = false, execute }) => {
+  const invokeWithRetryTracking = useCallback(async (execute, pin, retryKey) => {
+    try {
+      const result = await execute(pin);
+      if (retryKey && typeof retryKey === "object") retryByKeyRef.current.delete(retryKey);
+      return result;
+    } catch (err) {
+      if (retryKey && typeof retryKey === "object") {
+        if (err?.definitive) retryByKeyRef.current.delete(retryKey);
+        else if (err?.uncertain && typeof err.retry === "function") retryByKeyRef.current.set(retryKey, err.retry);
+      }
+      throw err;
+    }
+  }, []);
+
+  const runWithPin = useCallback(async ({ title, description, fallbackDescription, tryDirectFirst = false, retryKey = null, execute }) => {
+    const savedRetry = retryKey && typeof retryKey === "object" ? retryByKeyRef.current.get(retryKey) : null;
+    if (savedRetry) {
+      try {
+        const result = await savedRetry();
+        retryByKeyRef.current.delete(retryKey);
+        return result;
+      } catch (err) {
+        if (err?.definitive) retryByKeyRef.current.delete(retryKey);
+        else if (err?.uncertain && typeof err.retry === "function") retryByKeyRef.current.set(retryKey, err.retry);
+        throw err;
+      }
+    }
     if (!pinEditActive) {
-      return execute(undefined);
+      return invokeWithRetryTracking(execute, undefined, retryKey);
     }
     if (tryDirectFirst) {
       try {
-        return await execute(undefined);
+        return await invokeWithRetryTracking(execute, undefined, retryKey);
       } catch (err) {
         if (err?.code !== "PIN_REQUIRED" && err?.code !== "PIN_INVALID") {
           throw err;
@@ -272,6 +299,7 @@ export function usePinAuthorization(pinEditActive) {
           setPending({
             title,
             description: fallbackDescription || description,
+            retryKey,
             execute,
             resolve,
             reject,
@@ -282,7 +310,7 @@ export function usePinAuthorization(pinEditActive) {
     const cached = getCachedEditPin();
     if (cached) {
       try {
-        return await execute(cached);
+        return await invokeWithRetryTracking(execute, cached, retryKey);
       } catch (err) {
         if (err?.code !== "PIN_INVALID" && err?.code !== "PIN_REQUIRED") {
           throw err;
@@ -293,9 +321,9 @@ export function usePinAuthorization(pinEditActive) {
     return new Promise((resolve, reject) => {
       setError(null);
       setBusy(false);
-      setPending({ title, description, execute, resolve, reject });
+      setPending({ title, description, retryKey, execute, resolve, reject });
     });
-  }, [pinEditActive]);
+  }, [pinEditActive, invokeWithRetryTracking]);
 
   const handleCancel = useCallback((nextOpen) => {
     if (nextOpen) return;
@@ -316,7 +344,7 @@ export function usePinAuthorization(pinEditActive) {
     setBusy(true);
     setError(null);
     try {
-      const result = await current.execute(pin);
+      const result = await invokeWithRetryTracking(current.execute, pin, current.retryKey);
       if (remember) {
         const mins = setDefaultPinRememberMinutes(durationMinutes);
         rememberEditPin(pin, mins);
@@ -334,7 +362,7 @@ export function usePinAuthorization(pinEditActive) {
       setPending(null);
       current.reject(err);
     }
-  }, []);
+  }, [invokeWithRetryTracking]);
 
   const dialog = (
     <PinAuthDialog

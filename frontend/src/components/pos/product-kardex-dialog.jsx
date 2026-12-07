@@ -44,6 +44,11 @@ const MOVEMENT_META = {
     icon: SlidersHorizontal,
     tone: "bg-amber-500/10 text-amber-700 dark:text-amber-400",
   },
+  anulacion: {
+    label: "Anulación / devolución",
+    icon: RotateCcw,
+    tone: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
+  },
   anulacion_venta: {
     label: "Anulación de venta",
     icon: RotateCcw,
@@ -53,6 +58,16 @@ const MOVEMENT_META = {
     label: "Anulación de compra",
     icon: RotateCcw,
     tone: "bg-accent text-primary",
+  },
+  despacho: {
+    label: "Taller · despacho",
+    icon: Wrench,
+    tone: "bg-accent text-primary",
+  },
+  devolucion_despacho: {
+    label: "Taller · devolución",
+    icon: Wrench,
+    tone: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
   },
   taller_despacho: {
     label: "Taller · despacho",

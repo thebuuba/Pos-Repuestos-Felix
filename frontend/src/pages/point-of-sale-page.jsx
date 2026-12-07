@@ -421,6 +421,7 @@ export function OperationalPointOfSalePage() {
     }
   }, [params, setParams]);
 
+  const reloadRuntime = runtime.reload;
   const openHeldSales = useCallback(() => {
     setHeldOpen(true);
     if (typeof window !== "undefined" && window.__FELIX_DESKTOP__) {
@@ -432,12 +433,12 @@ export function OperationalPointOfSalePage() {
       })
         .catch(() => {})
         .finally(() => {
-          runtime.reload({ background: true }).catch(() => {});
+          reloadRuntime({ background: true }).catch(() => {});
         });
     } else {
-      runtime.reload({ background: true }).catch(() => {});
+      reloadRuntime({ background: true }).catch(() => {});
     }
-  }, [runtime]);
+  }, [reloadRuntime]);
 
   const recoveryIssue = runtime.recoveryIssue?.operationId === failure?.operationId ? runtime.recoveryIssue : null;
   const todayIso = businessTodayIso();

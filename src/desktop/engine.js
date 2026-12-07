@@ -3,7 +3,13 @@ import { memoryPool } from './memory-pool.js';
 import { migrateDatabase } from '../db/migrations.js';
 import { canonical, readAuditLog, readCashClosureDetail, readProductMovements, readSnapshot, readTrash, snapshotVersion, writeOperation } from '../pos/store.js';
 import { CURRENT_BACKUP_VERSION, tables, rows as exportRows } from '../pos/relational-backup.js';
-import { cashHeadFromBackup, isCashSyncOperation, operationEffect } from '../pos/sync-operations.js';
+import {
+  cashHeadFromBackup,
+  extractCashBreakdownsFromBackup,
+  extractOpeningOptionalBillsFromBackup,
+  isCashSyncOperation,
+  operationEffect,
+} from '../pos/sync-operations.js';
 import { stateTag } from '../pos/state-tag.js';
 
 const label = 'Este equipo · almacenamiento local';
@@ -128,7 +134,24 @@ export class DesktopEngine {
   }
   async cashClosureDetail(closureId, role = 'dueno') {
     if (!this.pool) throw failure('Conecta este equipo e inicia sesión una vez para descargar los datos del negocio.', 503);
-    return readCashClosureDetail(this.pool, closureId, { role });
+    const detail = await readCashClosureDetail(this.pool, closureId, { role });
+    const turnId = String(detail.closure?.id ?? closureId);
+    const cached = this.ledger.get('cashBreakdowns')?.[turnId];
+    if (cached && typeof cached === 'object') {
+      if (detail.openingBreakdown === null && Array.isArray(cached.openingBreakdown)) {
+        detail.openingBreakdown = cached.openingBreakdown;
+      }
+      if (detail.closingBreakdown === null && Array.isArray(cached.closingBreakdown)) {
+        detail.closingBreakdown = cached.closingBreakdown;
+      }
+      if (cached.closedBy && detail.closure?.closedAt) {
+        const hasLocalClose = this.ledger.database
+          .prepare("SELECT 1 FROM local_bitacora_actividad WHERE entidad='caja' AND entidad_id=? AND accion='cerrar_caja' LIMIT 1")
+          .get(Number(turnId));
+        if (!hasLocalClose) detail.closure.closedBy = cached.closedBy;
+      }
+    }
+    return detail;
   }
   async trash() {
     if (!this.pool) throw failure('Conecta este equipo e inicia sesión una vez para descargar los datos del negocio.', 503);
@@ -180,7 +203,16 @@ export class DesktopEngine {
     this.ledger.set('bootstrapEtag', download.etag || null);
     this.ledger.set('needsRefresh', false);
     this.ledger.set('catalogo', download.catalogo);
-    this.ledger.set('openingOptionalBills', download.snapshot?.state?.configuracion?.billetesAperturaOpcionales ?? []);
+    const openingOptionalBills = Array.isArray(download.openingOptionalBills)
+      ? download.openingOptionalBills
+      : Array.isArray(download.snapshot?.state?.configuracion?.billetesAperturaOpcionales)
+        ? download.snapshot.state.configuracion.billetesAperturaOpcionales
+        : extractOpeningOptionalBillsFromBackup(download.backup);
+    this.ledger.set('openingOptionalBills', openingOptionalBills);
+    const cashBreakdowns = download.cashBreakdowns && typeof download.cashBreakdowns === 'object'
+      ? download.cashBreakdowns
+      : extractCashBreakdownsFromBackup(download.backup);
+    this.ledger.set('cashBreakdowns', cashBreakdowns);
     this.ledger.set('lastSync', new Date().toISOString());
   }
   async write(method, path, body, operationId, actor, options = {}) {

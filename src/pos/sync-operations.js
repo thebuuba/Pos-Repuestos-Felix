@@ -8,6 +8,11 @@ import {
   rows,
 } from './relational-backup.js';
 import { fail, id, text } from './operation-fields.js';
+import {
+  breakdownToRows,
+  parseCashBreakdownFromDetalle,
+  parseOptionalOpeningBillsFromDetalle,
+} from './cash-operations.js';
 import { bootstrapTag } from './state-tag.js';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -128,6 +133,62 @@ export function negotiateBackupVersion(requested) {
   return Math.min(parsed, CURRENT_BACKUP_VERSION);
 }
 
+export function extractOpeningOptionalBillsFromBackup(backup) {
+  const rows = backup?.tables?.bitacora_actividad;
+  if (!Array.isArray(rows) || !rows.length) return [];
+  let latest = null;
+  let latestId = -1;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (!row || row.accion !== 'config_billetes_apertura') continue;
+    const rowId = Number(row.id) || 0;
+    if (rowId >= latestId) {
+      latestId = rowId;
+      latest = row;
+    }
+  }
+  return latest ? (parseOptionalOpeningBillsFromDetalle(latest.detalle) ?? []) : [];
+}
+
+export function extractCashBreakdownsFromBackup(backup) {
+  const rows = backup?.tables?.bitacora_actividad;
+  if (!Array.isArray(rows) || !rows.length) return {};
+  const perTurn = new Map();
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (!row || row.entidad !== 'caja' || row.entidad_id == null) continue;
+    if (row.accion !== 'abrir_caja' && row.accion !== 'cerrar_caja') continue;
+    const key = String(row.entidad_id);
+    const rowId = Number(row.id) || 0;
+    let entry = perTurn.get(key);
+    if (!entry) {
+      entry = { openId: -1, closeId: -1, openingBreakdown: null, closingBreakdown: null, closedBy: null };
+      perTurn.set(key, entry);
+    }
+    if (row.accion === 'abrir_caja' && rowId >= entry.openId) {
+      entry.openId = rowId;
+      const map = parseCashBreakdownFromDetalle(row.detalle);
+      entry.openingBreakdown = map !== null ? breakdownToRows(map) : null;
+    } else if (row.accion === 'cerrar_caja' && rowId >= entry.closeId) {
+      entry.closeId = rowId;
+      const map = parseCashBreakdownFromDetalle(row.detalle);
+      entry.closingBreakdown = map !== null ? breakdownToRows(map) : null;
+      entry.closedBy = row.usuario_nombre || null;
+    }
+  }
+  const result = {};
+  for (const [key, entry] of perTurn.entries()) {
+    if (entry.openingBreakdown !== null || entry.closingBreakdown !== null || entry.closedBy) {
+      result[key] = {
+        openingBreakdown: entry.openingBreakdown,
+        closingBreakdown: entry.closingBreakdown,
+        closedBy: entry.closedBy,
+      };
+    }
+  }
+  return result;
+}
+
 async function bootstrap(client, databaseLabel, observed, backupVersion = CURRENT_BACKUP_VERSION, { minimal = false } = {}) {
   const resolvedVersion = negotiateBackupVersion(backupVersion);
   const current = observed ?? (minimal ? await snapshotVersion(client, databaseLabel) : await snapshot(client, databaseLabel));
@@ -135,7 +196,19 @@ async function bootstrap(client, databaseLabel, observed, backupVersion = CURREN
     ? (await client.query('SELECT pos_privado.netpos_opciones() AS catalogo')).rows[0].catalogo
     : current.state.catalogo;
   const backup = await exportBackup(client, resolvedVersion);
-  return { snapshot: current, backup, catalogo, cashHead: cashHeadFromBackup(backup), etag: bootstrapTag({ ...current, backupVersion: resolvedVersion }) };
+  const openingOptionalBills = Array.isArray(current?.state?.configuracion?.billetesAperturaOpcionales)
+    ? current.state.configuracion.billetesAperturaOpcionales
+    : extractOpeningOptionalBillsFromBackup(backup);
+  const cashBreakdowns = extractCashBreakdownsFromBackup(backup);
+  return {
+    snapshot: current,
+    backup,
+    catalogo,
+    openingOptionalBills,
+    cashBreakdowns,
+    cashHead: cashHeadFromBackup(backup),
+    etag: bootstrapTag({ ...current, backupVersion: resolvedVersion }),
+  };
 }
 export async function readSyncBootstrap(pool, databaseLabel, isNotModified, { backupVersion = CURRENT_BACKUP_VERSION, minimal = false } = {}) {
   const resolvedVersion = negotiateBackupVersion(backupVersion);

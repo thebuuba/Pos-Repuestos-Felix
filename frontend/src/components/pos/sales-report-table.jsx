@@ -11,10 +11,11 @@ import { Ban, Package, Printer, RotateCcw } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../ui/dialog.jsx";
 import { Field, inputClass } from "./form-field.jsx";
 import { toast as ue } from "sonner";
-import { useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { paymentLabel } from "../../lib/sales-analytics.js";
-import { buildSalesProductLookup, matchSaleByQuery, summarizeMatchedSaleLines } from "../../lib/sales-search.js";
+import { buildSalesProductLookup, matchSaleByQuery, parseSaleQuery, summarizeMatchedSaleLines } from "../../lib/sales-search.js";
+import { useIsDesktop } from "../../lib/use-media-query.js";
 var STATUS_UI = {
   pagada: "border-emerald-600/40 text-emerald-700 dark:text-emerald-400",
   pendiente: "border-foreground/50 text-foreground",
@@ -48,39 +49,50 @@ function SalesReportTable({ sales, allSales, products = [], onVoid, onReturn, on
   const [voiding, setVoiding] = useState(false);
   const [voidError, setVoidError] = useState(null);
   const [voidRetry, setVoidRetry] = useState(null);
-  const q = query.trim();
-  const productLookup = useMemo(() => buildSalesProductLookup(products), [products]);
+  const isDesktop = useIsDesktop();
+  const deferredQuery = useDeferredValue(query);
+  const q = deferredQuery.trim();
+  const parsedQuery = useMemo(() => parseSaleQuery(q), [q]);
+  const productLookup = useMemo(() => (q ? buildSalesProductLookup(products) : null), [products, Boolean(q)]);
   const hasAllScope = Boolean(q && Array.isArray(allSales));
+  const periodSaleIds = useMemo(() => {
+    const set = new Set();
+    for (let i = 0; i < sales.length; i += 1) set.add(sales[i].id);
+    return set;
+  }, [sales]);
   const allMatches = useMemo(() => {
     if (!q) return null;
     const base = Array.isArray(allSales) ? allSales : sales;
     const out = [];
     for (let i = 0; i < base.length; i += 1) {
       const s = base[i];
-      const m = matchSaleByQuery(s, q, productLookup);
+      const m = matchSaleByQuery(s, parsedQuery, productLookup);
       if (m.matched) out.push({ sale: s, matchedLines: m.matchedLines });
     }
     return out;
-  }, [q, allSales, sales, productLookup]);
+  }, [q, parsedQuery, allSales, sales, productLookup]);
   const periodMatches = useMemo(() => {
     if (!q) return sales.map((s) => ({ sale: s, matchedLines: [] }));
+    if (allMatches) {
+      return allMatches.filter((entry) => periodSaleIds.has(entry.sale.id));
+    }
     const out = [];
     for (let i = 0; i < sales.length; i += 1) {
       const s = sales[i];
-      const m = matchSaleByQuery(s, q, productLookup);
+      const m = matchSaleByQuery(s, parsedQuery, productLookup);
       if (m.matched) out.push({ sale: s, matchedLines: m.matchedLines });
     }
     return out;
-  }, [q, sales, productLookup]);
+  }, [q, parsedQuery, sales, allMatches, periodSaleIds, productLookup]);
   const filteredEntries = q
     ? (hasAllScope && searchScope === "todo" ? allMatches : periodMatches)
     : periodMatches;
-  const filtered = filteredEntries.map((e) => e.sale);
+  const filteredCount = filteredEntries.length;
   const matchedSummary = useMemo(
     () => (q ? summarizeMatchedSaleLines(filteredEntries) : null),
     [q, filteredEntries],
   );
-  const rows = filteredEntries.slice(0, limit);
+  const rows = useMemo(() => filteredEntries.slice(0, limit), [filteredEntries, limit]);
   return (
     <section className="overflow-hidden rounded-2xl border border-border bg-card">
       <div className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
@@ -157,9 +169,8 @@ function SalesReportTable({ sales, allSales, products = [], onVoid, onReturn, on
       )}
       {rows.length === 0 ? (
         <EmptyState icon={ReceiptText} title="Sin facturas" />
-      ) : (
-        <>
-          <div className="grid gap-3 border-t border-border p-4 lg:hidden">
+      ) : !isDesktop ? (
+          <div className="grid gap-3 border-t border-border p-4">
             {rows.map(({ sale: s, matchedLines }) => {
               const matchedLabel = formatMatchedLineSummary(matchedLines);
               return (
@@ -271,7 +282,8 @@ function SalesReportTable({ sales, allSales, products = [], onVoid, onReturn, on
               );
             })}
           </div>
-          <div className="hidden overflow-x-auto lg:block">
+      ) : (
+          <div className="overflow-x-auto">
             <table className="w-full min-w-[860px] text-sm">
             <thead>
               <tr className="border-y border-border bg-muted/50 text-left text-xs text-muted-foreground">
@@ -408,16 +420,15 @@ function SalesReportTable({ sales, allSales, products = [], onVoid, onReturn, on
             </tbody>
           </table>
           </div>
-        </>
       )}
       <div className="flex items-center justify-between border-t border-border px-5 py-3 text-xs text-muted-foreground">
         <span>
           {"Mostrando "}
           {rows.length}
           {" de "}
-          {filtered.length}
+          {filteredCount}
         </span>
-        {filtered.length > limit && (
+        {filteredCount > limit && (
           <Button
             variant="ghost"
             size="sm"

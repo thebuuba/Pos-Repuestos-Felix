@@ -148,10 +148,14 @@ export function SaleDraftProvider({ children }) {
   const inFlight = useRef(false);
   const resolved = useRef(null);
   const customer = customers.find((row) => row.id === customerId);
-  const catalog = useMemo(
-    () => new Map(products.map((p) => [p.id, p])),
-    [products],
-  );
+  const catalog = useMemo(() => {
+    const map = new Map();
+    for (let i = 0; i < products.length; i++) {
+      const p = products[i];
+      map.set(p.id, p);
+    }
+    return map;
+  }, [products]);
 
   // Sincroniza automáticamente líneas cuya única diferencia es stock/versión (otra PC vendió o entró compra)
   // sin interrumpir la venta; si cambió precio, ITBIS o fue eliminado, lo marca explícitamente para confirmación en 1 clic.
@@ -696,7 +700,10 @@ export function SaleDraftProvider({ children }) {
         priceLevel: item.priceLevel,
         quantity: item.quantity,
       }));
-      const currentLiveHold = activeHoldId ? heldSales.find((h) => h.id === activeHoldId) : null;
+      const currentLiveHold = activeHoldId ? heldSalesRef.current.find((h) => h.id === activeHoldId) : null;
+      const latestHoldVersion = currentLiveHold
+        ? Math.max(currentLiveHold.version, activeHoldVersionRef.current ?? 0)
+        : null;
       const stashDiscMode = discountMode === "target" ? "amount" : discountMode;
       const cleanDisc = discountMode === "target"
         ? (totals.discount > 0 ? cleanDiscountForHold(totals.discount.toFixed(2)) : "")
@@ -718,7 +725,7 @@ export function SaleDraftProvider({ children }) {
           await saveHeldSale({
             databaseId: runtime.databaseId,
             id: currentLiveHold ? currentLiveHold.id : crypto.randomUUID(),
-            ...(currentLiveHold ? { version: currentLiveHold.version } : {}),
+            ...(currentLiveHold ? { version: latestHoldVersion } : {}),
             label: stashedLabel,
             customerId: customerId ?? null,
             comprobante,

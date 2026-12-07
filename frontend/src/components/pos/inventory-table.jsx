@@ -15,6 +15,10 @@ import { memo, useDeferredValue, useMemo, useRef, useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { filterAndSortCatalog } from "../../data/product-search.js";
 import { formatRestockOrderText } from "../../data/smart-notifications.js";
+import { useIsDesktop } from "../../lib/use-media-query.js";
+
+const locationCollator = new Intl.Collator("es", { sensitivity: "base" });
+const OWNER_ONLY_SORT_PREFIXES = new Set(["cost", "margin"]);
 
 async function copyListToClipboard(text) {
   if (navigator.clipboard?.writeText) {
@@ -104,6 +108,7 @@ var STATE_UI = {
 };
 const InventoryTable = memo(function InventoryTable({ products, categories, connected, showCosts = true, recentOut = null, onEdit, onAdjustStock, onPrintBarcode, onDelete, onHistory }) {
   const showActions = Boolean(onEdit || onAdjustStock || onPrintBarcode || onDelete || onHistory);
+  const isDesktop = useIsDesktop();
   const [params, setParams] = useSearchParams();
   const { key } = useLocation();
   const inlineStockChangeRef = useRef(false);
@@ -112,8 +117,14 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
   const restock = selectedStock === "reposicion";
   const recentOutActive = selectedStock === "out-recientes";
   const stock = recentOutActive || restock || STOCK_FILTERS.some(([value]) => value === selectedStock) ? selectedStock : "all";
-  const [filters, setFilters] = useState({ query: urlQuery, scope: "all", category: "", location: "", sortBy: "name", sortDir: "asc", page: 0, stock, navKey: key, urlQuery });
-  const { query, scope = "all", sortBy = "name", sortDir = "asc" } = filters;
+  const [filters, setFilters] = useState({ query: urlQuery, scope: "all", category: "", location: "", sortBy: recentOutActive ? "default" : "name", sortDir: "asc", page: 0, stock, navKey: key, urlQuery });
+  const { query, scope = "all", sortDir = "asc" } = filters;
+  const rawSortBy = filters.sortBy || "name";
+  const sortBy = !showCosts && OWNER_ONLY_SORT_PREFIXES.has(rawSortBy) ? "name" : rawSortBy;
+  const visibleSortOptions = useMemo(
+    () => (showCosts ? INV_SORT_OPTIONS : INV_SORT_OPTIONS.filter((opt) => !OWNER_ONLY_SORT_PREFIXES.has(opt.value.split(":")[0]))),
+    [showCosts],
+  );
   const deferredQuery = useDeferredValue(query);
   const recentOutItems = useMemo(() => recentOut?.items ?? [], [recentOut]);
   const recentOutById = recentOut?.byId ?? null;
@@ -124,7 +135,7 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
       const clean = typeof p.location === "string" ? p.location.trim() : "";
       if (clean) used.add(clean);
     }
-    return [...used].sort((a, b) => a.localeCompare(b, "es"));
+    return [...used].sort((a, b) => locationCollator.compare(a, b));
   }, [products]);
   const category = categories.includes(filters.category) ? filters.category : "";
   const location = locations.includes(filters.location) ? filters.location : "";
@@ -161,7 +172,7 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
     const wasInline = inlineStockChangeRef.current;
     inlineStockChangeRef.current = false;
     if (urlQuery !== filters.urlQuery || !wasInline) {
-      setFilters({ query: urlQuery, scope: "all", category: "", location: "", sortBy: "name", sortDir: "asc", page: 0, stock, navKey: key, urlQuery });
+      setFilters({ query: urlQuery, scope: "all", category: "", location: "", sortBy: recentOutActive ? "default" : "name", sortDir: "asc", page: 0, stock, navKey: key, urlQuery });
     } else {
       setFilters({ ...filters, category, location, page: 0, stock, navKey: key, urlQuery });
     }
@@ -266,7 +277,7 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {INV_SORT_OPTIONS.map((opt) => (
+                {visibleSortOptions.map((opt) => (
                   <SelectItem value={opt.value} key={opt.value}>
                     {opt.label}
                   </SelectItem>
@@ -399,9 +410,8 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
             {"Ajusta la búsqueda o los filtros."}
           </p>
         </div>
-      ) : (
-        <>
-          <div className="grid gap-3 border-t border-border p-4 lg:hidden">
+      ) : !isDesktop ? (
+          <div className="grid gap-3 border-t border-border p-4">
             {rows.slice(start, end).map((p) => {
               const state = stockState(p);
               const ui = STATE_UI[state];
@@ -562,7 +572,8 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
               );
             })}
           </div>
-          <div className="hidden overflow-x-auto lg:block">
+      ) : (
+          <div className="overflow-x-auto">
             <table className="inv-desktop-table w-full text-sm">
             <thead>
               <tr className="border-y border-border bg-muted/50 text-left text-xs text-muted-foreground">
@@ -814,7 +825,6 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
             </tbody>
           </table>
           </div>
-        </>
       )}
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-5 py-3 text-xs text-muted-foreground">
         <div className="flex flex-wrap items-center gap-3">

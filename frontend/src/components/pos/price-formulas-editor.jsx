@@ -23,17 +23,20 @@ function PriceFormulasEditor({ formulas, rounding, usage, onSave, onDelete, runt
   const [error, setError] = useState(null);
   const [uncertain, setUncertain] = useState(false);
   const inFlight = useRef(false);
+  const retryActionRef = useRef(null);
   const visible = draft && !formulas.some(f => f.id === draft.id) ? [...formulas, draft] : formulas;
   const update = (f, patch) => {
     const next = { ...f, ...patch };
     if (runtime) {
       setError(null);
+      retryActionRef.current = null;
       setDraft(next);
     } else onSave(next);
   };
   const add = () => {
     if (runtime) {
       setError(null);
+      retryActionRef.current = null;
       setDraft({ id: crypto.randomUUID(), databaseId: runtime.databaseId, name: "",
         costFactor: 1.12, margins: { p1: 15, p2: 13, p3: 0 } });
     } else onSave({ id: newId("f"), name: "Nueva fórmula", costFactor: 1.12, margins: { p1: 15, p2: 13, p3: 0 } });
@@ -44,18 +47,31 @@ function PriceFormulasEditor({ formulas, rounding, usage, onSave, onDelete, runt
     setBusy(true);
     setError(null);
     try {
-      const normalizedDraft = {
-        ...draft,
-        margins: { ...draft.margins, p3: 0 },
-      };
-      normalizeFormula(normalizedDraft);
-      await onSave(normalizedDraft);
+      if (retryActionRef.current) {
+        await retryActionRef.current();
+      } else {
+        const normalizedDraft = {
+          ...draft,
+          margins: { ...draft.margins, p3: 0 },
+        };
+        normalizeFormula(normalizedDraft);
+        await onSave(normalizedDraft);
+      }
+      retryActionRef.current = null;
       setDraft(null);
       setUncertain(false);
       ue.success("Fórmula guardada");
     } catch (cause) {
       setError(cause.message);
-      setUncertain(Boolean(cause.uncertain));
+      if (cause?.uncertain && typeof cause.retry === "function") {
+        retryActionRef.current = cause.retry;
+        setUncertain(true);
+      } else if (cause?.definitive) {
+        retryActionRef.current = null;
+        setUncertain(false);
+      } else {
+        setUncertain(Boolean(cause.uncertain));
+      }
     } finally {
       inFlight.current = false;
       setBusy(false);

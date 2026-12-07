@@ -26,9 +26,10 @@ function methodLabel(method) {
 }
 
 function sortedPaymentsWithBalances(doc) {
-  const total = Number(doc?.amount ?? 0);
+  const returnedCredit = Number(doc?.returnedCredit ?? 0) || 0;
+  const total = Math.max(0, Math.round((Number(doc?.amount ?? 0) - returnedCredit) * 100) / 100);
   const chronological = [...(doc?.payments ?? [])].sort(
-    (a, b) => String(a.date ?? "").localeCompare(String(b.date ?? "")) || (a.id ?? 0) - (b.id ?? 0),
+    (a, b) => (a.date > b.date ? 1 : a.date < b.date ? -1 : (a.id ?? 0) - (b.id ?? 0)),
   );
   let paidSoFar = 0;
   return chronological.map((payment, index) => {
@@ -44,7 +45,12 @@ function sortedPaymentsWithBalances(doc) {
   });
 }
 
-export function AccountPaymentsDialog({
+export function AccountPaymentsDialog(props) {
+  if (!props.open) return null;
+  return <AccountPaymentsDialogBody {...props} />;
+}
+
+function AccountPaymentsDialogBody({
   doc,
   partyName,
   partyLabel,
@@ -170,7 +176,12 @@ export function AccountPaymentsDialog({
   );
 }
 
-export function PaymentReceiptDialog({
+export function PaymentReceiptDialog(props) {
+  if (!props.open) return null;
+  return <PaymentReceiptDialogBody {...props} />;
+}
+
+function PaymentReceiptDialogBody({
   receipt,
   business,
   printFormat = "Térmica 80 mm",

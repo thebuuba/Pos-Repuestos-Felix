@@ -85,6 +85,7 @@ export function RestockRecommendationsDialog({
         description: `${item.product.name}: mínimo ahora en ${formatNumber(item.suggestedMin)} uds.`,
       });
     } catch (err) {
+      if (err?.cancelled) return;
       ue.error(err?.message || "No se pudo actualizar el mínimo del producto.");
     } finally {
       setSavingMinId(null);

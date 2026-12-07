@@ -15,8 +15,9 @@ function ReceivablesPage() {
   const [params] = useSearchParams();
   const initial = params.get("cliente") ?? undefined;
   const initialBucket = params.get("filtro") === "vencidas" ? "overdue" : "all";
+  const isOperational = Boolean(runtime);
   const openingSummary = useMemo(() => {
-    if (!runtime) return { count: 0, total: 0 };
+    if (!isOperational) return { count: 0, total: 0 };
     const invoiceDebtByCustomer = new Map();
     for (const r of receivables) {
       invoiceDebtByCustomer.set(
@@ -35,7 +36,11 @@ function ReceivablesPage() {
       }
     }
     return { count, total };
-  }, [runtime, receivables, customers]);
+  }, [isOperational, receivables, customers]);
+  const parties = useMemo(
+    () => customers.filter((c) => (isOperational ? !c.isCashCustomer : c.id !== "c-000")),
+    [customers, isOperational],
+  );
   return (
     <div className="space-y-6">
       <PageHeader
@@ -65,7 +70,7 @@ function ReceivablesPage() {
       )}
       <AccountsView
         docs={receivables}
-        parties={customers.filter((c) => (runtime ? !c.isCashCustomer : c.id !== "c-000"))}
+        parties={parties}
         partyLabel="Cliente"
         verb="Cobrar"
         initialPartyId={initial}

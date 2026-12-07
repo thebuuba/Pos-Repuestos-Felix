@@ -39,28 +39,39 @@ function writeFields(dto, fields) {
 import { formatSaleNumber } from './operational-sales.js';
 const recordIdentity = (row, databaseId) => ({ id: row.id, version: row.version, databaseId });
 const formatPurchaseNumber = id => 'C-' + String(id).padStart(6, '0');
-const newestFirst = (a, b) => b.date.localeCompare(a.date) || b.id - a.id;
+const compareIsoDesc = (a, b) => {
+  const sa = String(a ?? '');
+  const sb = String(b ?? '');
+  return sb > sa ? 1 : sb < sa ? -1 : 0;
+};
+const newestFirst = (a, b) => compareIsoDesc(a.date, b.date) || b.id - a.id;
 const documentLine = row => ({ id: row.id, productId: row.productoId, code: row.codigo, name: row.nombre,
   quantity: row.cant, subtotal: row.subtotal });
 
-function presentationDocsAndCash(state, databaseId) {
+function groupAbonosByDoc(abonos) {
   const paymentsBySale = new Map();
   const paymentsByPurchase = new Map();
-  for (const a of state?.abonos ?? []) {
+  for (let i = 0; i < abonos.length; i++) {
+    const a = abonos[i];
     const payment = { id: a.id, date: a.creadoEn, amount: a.monto, method: a.metodoPago,
       reference: a.referencia, note: a.nota, cashSessionId: a.cajaId };
     if (a.ventaId != null) {
-      const list = paymentsBySale.get(a.ventaId) ?? [];
+      let list = paymentsBySale.get(a.ventaId);
+      if (!list) { list = []; paymentsBySale.set(a.ventaId, list); }
       list.push(payment);
-      paymentsBySale.set(a.ventaId, list);
     }
     if (a.compraId != null) {
-      const list = paymentsByPurchase.get(a.compraId) ?? [];
+      let list = paymentsByPurchase.get(a.compraId);
+      if (!list) { list = []; paymentsByPurchase.set(a.compraId, list); }
       list.push(payment);
-      paymentsByPurchase.set(a.compraId, list);
     }
   }
-  const sales = state?.facturas.map(s => ({
+  return { paymentsBySale, paymentsByPurchase };
+}
+
+function presentSalesAndReceivables(facturas, paymentsBySale, databaseId) {
+  if (!Array.isArray(facturas) || !facturas.length) return { sales: [], receivables: [] };
+  const sales = facturas.map(s => ({
     id: s.id, version: s.version ?? 1, databaseId, customerId: s.clienteId, customerName: s.cliente, customerRnc: s.clienteRnc,
     number: formatSaleNumber(s.id), date: s.fechaISO, createdAt: s.creadoEn ?? null, dueDate: s.vencimiento ?? null,
     ncf: s.ncf, comprobante: s.tipoComprobante, condition: s.condicion === 'Credito' ? 'credito' : 'contado',
@@ -80,8 +91,24 @@ function presentationDocsAndCash(state, databaseId) {
       base: line.base,
       itbis: line.itbis,
     })),
-  })).sort(newestFirst) ?? [];
-  const purchases = state?.compras.map(c => ({
+  })).sort(newestFirst);
+  const receivables = [];
+  for (let i = 0; i < sales.length; i++) {
+    const s = sales[i];
+    if (s.condition !== 'credito' || s.status === 'anulada') continue;
+    receivables.push({
+      id: s.id, version: s.version, databaseId, document: s.ncf || s.number,
+      partyId: s.customerId, partyName: s.customerName, date: s.date, dueDate: s.dueDate,
+      discount: s.discount ?? 0,
+      amount: s.total, paid: s.paid, returnedCredit: s.returnedCredit ?? 0, payments: s.payments,
+    });
+  }
+  return { sales, receivables };
+}
+
+function presentPurchasesAndPayables(compras, paymentsByPurchase, databaseId) {
+  if (!Array.isArray(compras) || !compras.length) return { purchases: [], payables: [] };
+  const purchases = compras.map(c => ({
     id: c.id, version: c.version ?? 1, databaseId, supplierId: c.suplidorId, supplierName: c.suplidor,
     number: formatPurchaseNumber(c.id), supplierInvoice: c.numero, date: c.fechaISO,
     condition: c.condicion === 'Credito' ? 'credito' : 'contado', dueDate: c.vencimiento ?? null,
@@ -92,48 +119,76 @@ function presentationDocsAndCash(state, databaseId) {
     lines: c.items.map(line => ({ ...documentLine(line),
       cost: line.costo, costExact: line.costoExacto ?? line.costo.toFixed(4),
       pricesExact: line.preciosExactos, prices: { p1: line.p1, p2: line.p2, p3: line.p3 } })),
-  })).sort(newestFirst) ?? [];
-  const receivables = sales
-    .filter(s => s.condition === 'credito' && s.status !== 'anulada')
-    .map(s => ({ id: s.id, version: s.version, databaseId, document: s.ncf || s.number,
-      partyId: s.customerId, partyName: s.customerName, date: s.date, dueDate: s.dueDate,
-      discount: s.discount ?? 0,
-      amount: s.total, paid: s.paid, returnedCredit: s.returnedCredit ?? 0, payments: s.payments }));
-  const payables = purchases
-    .filter(c => c.condition === 'credito' && c.status !== 'anulada')
-    .map(c => ({ id: c.id, version: c.version, databaseId, document: c.supplierInvoice,
+  })).sort(newestFirst);
+  const payables = [];
+  for (let i = 0; i < purchases.length; i++) {
+    const c = purchases[i];
+    if (c.condition !== 'credito' || c.status === 'anulada') continue;
+    payables.push({
+      id: c.id, version: c.version, databaseId, document: c.supplierInvoice,
       partyId: c.supplierId, partyName: c.supplierName, date: c.date, dueDate: c.dueDate,
       subtotal: c.subtotal ?? c.total, adjustment: c.adjustment ?? 0, adjustmentNote: c.adjustmentNote ?? '',
-      amount: c.total, paid: c.paid, payments: c.payments }));
-  const saleLabels = new Map(sales.map(s => [s.id, `${s.ncf || s.number} · ${s.customerName}`]));
-  const purchaseLabels = new Map(purchases.map(c => [c.id, `${c.supplierInvoice || c.number} · ${c.supplierName}`]));
-  const cashAbonoMoves = (state?.abonos ?? [])
-    .filter(a => a.cajaId != null && a.metodoPago === 'efectivo')
-    .map(a => {
-      const target = a.tipo === 'cobro'
-        ? (saleLabels.get(a.ventaId) ?? `Factura #${a.ventaId}`)
-        : (purchaseLabels.get(a.compraId) ?? `Compra #${a.compraId}`);
-      const detail = [a.referencia, a.nota].filter(Boolean).join(' · ');
-      return {
-        id: 'abono-' + a.id,
-        sessionId: a.cajaId,
-        type: a.tipo,
-        amount: a.monto,
-        description: detail ? `${target} (${detail})` : target,
-        date: a.creadoEn,
-      };
+      amount: c.total, paid: c.paid, payments: c.payments,
     });
-  const cashMovements = [...(state?.caja?.movements ?? []), ...cashAbonoMoves]
-    .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  }
+  return { purchases, payables };
+}
+
+function presentCashState(caja, abonos, sales, purchases) {
+  const cashAbonos = [];
+  const neededSaleIds = new Set();
+  const neededPurchaseIds = new Set();
+  for (let i = 0; i < abonos.length; i++) {
+    const a = abonos[i];
+    if (a.cajaId != null && a.metodoPago === 'efectivo') {
+      cashAbonos.push(a);
+      if (a.tipo === 'cobro' && a.ventaId != null) neededSaleIds.add(a.ventaId);
+      else if (a.compraId != null) neededPurchaseIds.add(a.compraId);
+    }
+  }
+  const saleLabels = new Map();
+  if (neededSaleIds.size > 0) {
+    for (let i = 0; i < sales.length; i++) {
+      const s = sales[i];
+      if (neededSaleIds.has(s.id)) {
+        saleLabels.set(s.id, `${s.ncf || s.number} · ${s.customerName}`);
+        if (saleLabels.size === neededSaleIds.size) break;
+      }
+    }
+  }
+  const purchaseLabels = new Map();
+  if (neededPurchaseIds.size > 0) {
+    for (let i = 0; i < purchases.length; i++) {
+      const c = purchases[i];
+      if (neededPurchaseIds.has(c.id)) {
+        purchaseLabels.set(c.id, `${c.supplierInvoice || c.number} · ${c.supplierName}`);
+        if (purchaseLabels.size === neededPurchaseIds.size) break;
+      }
+    }
+  }
+  const cashAbonoMoves = cashAbonos.map(a => {
+    const target = a.tipo === 'cobro'
+      ? (saleLabels.get(a.ventaId) ?? `Factura #${a.ventaId}`)
+      : (purchaseLabels.get(a.compraId) ?? `Compra #${a.compraId}`);
+    const detail = [a.referencia, a.nota].filter(Boolean).join(' · ');
+    return {
+      id: 'abono-' + a.id,
+      sessionId: a.cajaId,
+      type: a.tipo,
+      amount: a.monto,
+      description: detail ? `${target} (${detail})` : target,
+      date: a.creadoEn,
+    };
+  });
+  const baseMovements = caja?.movements ?? [];
+  const cashMovements = cashAbonoMoves.length
+    ? [...baseMovements, ...cashAbonoMoves].sort((a, b) => compareIsoDesc(a.date, b.date))
+    : [...baseMovements].sort((a, b) => compareIsoDesc(a.date, b.date));
   return {
-    cashSession: state?.caja?.session ?? { open: false, id: null, version: null, openedAt: '', cashier: '' },
-    cashSummary: state?.caja?.summary ?? {},
+    cashSession: caja?.session ?? { open: false, id: null, version: null, openedAt: '', cashier: '' },
+    cashSummary: caja?.summary ?? {},
     cashMovements,
-    closures: state?.caja?.closures ?? [],
-    sales,
-    purchases,
-    receivables,
-    payables,
+    closures: caja?.closures ?? [],
   };
 }
 
@@ -507,9 +562,23 @@ export function OperationalStoreProvider({ client, children }) {
         start: n.inicio, end: n.fin, current: n.actual, expiresAt: n.vencimiento, active: n.activa, version: n.version })),
     };
   }, [rawState?.configuracion, rawState?.secuenciasNcf, databaseId]);
-  const docsAndCash = useMemo(() => presentationDocsAndCash(rawState, databaseId), [
-    rawState?.facturas, rawState?.compras, rawState?.abonos, rawState?.caja, databaseId,
-  ]);
+  const rawAbonos = rawState?.abonos;
+  const { paymentsBySale, paymentsByPurchase } = useMemo(
+    () => groupAbonosByDoc(rawAbonos ?? []),
+    [rawAbonos],
+  );
+  const { sales, receivables } = useMemo(
+    () => presentSalesAndReceivables(rawState?.facturas, paymentsBySale, databaseId),
+    [rawState?.facturas, paymentsBySale, databaseId],
+  );
+  const { purchases, payables } = useMemo(
+    () => presentPurchasesAndPayables(rawState?.compras, paymentsByPurchase, databaseId),
+    [rawState?.compras, paymentsByPurchase, databaseId],
+  );
+  const cashData = useMemo(
+    () => presentCashState(rawState?.caja, rawAbonos ?? [], sales, purchases),
+    [rawState?.caja, rawAbonos, sales, purchases],
+  );
   const workshopAccounts = useMemo(() => {
     const order = { abierta: 0, facturada: 1, cancelada: 2 };
     return (rawState?.cuentasTaller ?? []).map(a => ({
@@ -586,7 +655,7 @@ export function OperationalStoreProvider({ client, children }) {
           quantity: item.cantidad,
         })),
       }))
-      .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')) || b.id - a.id),
+      .sort((a, b) => compareIsoDesc(a.updatedAt, b.updatedAt) || b.id - a.id),
     [rawState?.ventasEspera, databaseId],
   );
   const heldPurchases = useMemo(
@@ -623,7 +692,7 @@ export function OperationalStoreProvider({ client, children }) {
           price3: item.precio3 ?? '',
         })),
       }))
-      .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')) || b.id - a.id),
+      .sort((a, b) => compareIsoDesc(a.updatedAt, b.updatedAt) || b.id - a.id),
     [rawState?.comprasEspera, databaseId],
   );
   const rawRole = account.resolved ? account.role : (state.viewerRole ?? 'dueno');
@@ -637,8 +706,9 @@ export function OperationalStoreProvider({ client, children }) {
   }), [state, desktopMode, databaseId, snapshot?.revision, role, account, client]);
   const auditLog = useMemo(() => rawState?.bitacora ?? [], [rawState?.bitacora]);
   const value = useMemo(() => ({
-    runtime, products, categories, customers, suppliers, formulas, settings, workshopAccounts, reminders, heldSales, heldPurchases, auditLog, ...docsAndCash, ...writes,
-  }), [runtime, products, categories, customers, suppliers, formulas, settings, workshopAccounts, reminders, heldSales, heldPurchases, auditLog, docsAndCash, writes]);
+    runtime, products, categories, customers, suppliers, formulas, settings, workshopAccounts, reminders, heldSales, heldPurchases, auditLog,
+    sales, receivables, purchases, payables, ...cashData, ...writes,
+  }), [runtime, products, categories, customers, suppliers, formulas, settings, workshopAccounts, reminders, heldSales, heldPurchases, auditLog, sales, receivables, purchases, payables, cashData, writes]);
   return <PosStoreContext.Provider value={value}>
     {children}
   </PosStoreContext.Provider>;

@@ -1,6 +1,7 @@
 const LEADING_SUPPLIER_NUMBER = /^\s*(\d+)(?:$|[\s\-.)/:]+)/;
 const LEADING_FORMULA_PREFIX = /^\s*f[oó]rmula\s+/i;
 const ORPHAN_NUMBERED_FORMULA = /^\s*f[oó]rmula\s+\d+(?:$|[\s\-.)/:]+)/i;
+const supplierCollator = new Intl.Collator('es', { numeric: true, sensitivity: 'base' });
 
 function normalizeSearchText(value) {
   return String(value ?? '')
@@ -38,7 +39,7 @@ export function compareSuppliers(a, b) {
   } else if (numB !== null) {
     return 1;
   }
-  const byName = nameA.localeCompare(nameB, 'es', { numeric: true, sensitivity: 'base' });
+  const byName = supplierCollator.compare(nameA, nameB);
   if (byName !== 0) return byName;
   return (Number(a?.id) || 0) - (Number(b?.id) || 0);
 }

@@ -15,7 +15,7 @@ import { SelectContent } from "../ui/select.jsx";
 import { PRICE_LEVELS } from "../../data/sales-options.js";
 import { SelectItem } from "../ui/select.jsx";
 import { Button } from "../ui/button.jsx";
-import { useMemo } from "react";
+import { useDeferredValue, useMemo } from "react";
 import { useRef } from "react";
 import { useState } from "react";
 import { useId } from "react";
@@ -139,19 +139,20 @@ function ProductSearchBar({
     setHighlight(0);
     setSelected(false);
   };
+  const deferredQuery = useDeferredValue(query);
   const results = useMemo(
     () =>
-      searchTopProducts(products, query, operational ? 12 : 6, {
+      searchTopProducts(products, deferredQuery, operational ? 12 : 6, {
         preferInStock: operational,
         onlyInStock: operational && onlyInStock,
         sortBy: operational ? effectiveSortBy : "relevance",
         sortDir,
       }),
-    [products, query, operational, onlyInStock, effectiveSortBy, sortDir],
+    [products, deferredQuery, operational, onlyInStock, effectiveSortBy, sortDir],
   );
   const totalMatches = useMemo(
-    () => (operational && query.trim() ? countMatchingProducts(products, query, "all", { onlyInStock }) : 0),
-    [products, query, operational, onlyInStock],
+    () => (operational && deferredQuery.trim() ? countMatchingProducts(products, deferredQuery, "all", { onlyInStock }) : 0),
+    [products, deferredQuery, operational, onlyInStock],
   );
   useEffect(() => {
     setHighlight((h) => (results.length === 0 ? 0 : Math.min(h, results.length - 1)));
@@ -245,8 +246,16 @@ function ProductSearchBar({
         return;
       }
       // Escritura manual: agrega el artículo resaltado en la lista (p. ej. "343", "y0858", "rolo").
-      if (results.length > 0) {
-        commit(results[highlight] ?? results[0]);
+      const liveResults = query === deferredQuery
+        ? results
+        : searchTopProducts(products, e.currentTarget.value, operational ? 12 : 6, {
+            preferInStock: operational,
+            onlyInStock: operational && onlyInStock,
+            sortBy: operational ? effectiveSortBy : "relevance",
+            sortDir,
+          });
+      if (liveResults.length > 0) {
+        commit(liveResults[highlight] ?? liveResults[0]);
       } else if (e.currentTarget.value) {
         scanCode(e.currentTarget.value);
       }

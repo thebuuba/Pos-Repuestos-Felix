@@ -42,7 +42,7 @@ import { factorFromPercent } from "../../lib/pricing.js";
 import { Trash2 } from "lucide-react";
 import { MoneyDisplay } from "./money-display.jsx";
 import { Upload } from "lucide-react";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { businessTodayIso } from "../../lib/dates.js";
 import { countMatchingProducts, searchTopProducts } from "../../data/product-search.js";
 import { CatalogBrowserDialog } from "./catalog-browser-dialog.jsx";
@@ -244,6 +244,8 @@ function PurchaseEntryForm({
   onQuickSaveProduct = null,
   onSubmit,
 }) {
+  const isOperational = Boolean(runtime);
+  const runtimeDatabaseId = runtime?.databaseId ?? null;
   const initialDraftRef = useRef(undefined);
   if (initialDraftRef.current === undefined) {
     initialDraftRef.current = runtime?.databaseId
@@ -333,7 +335,6 @@ function PurchaseEntryForm({
   const formula = supplier?.formulaId != null
     ? formulas.find(f => String(f.id) === String(supplier.formulaId))
     : undefined;
-  const isOperational = Boolean(runtime);
   const { productsByCode, productsByLowerCode, productsById, altCodeMap } = useMemo(() => {
     const byCode = new Map();
     const byLower = isOperational ? null : new Map();
@@ -380,13 +381,13 @@ function PurchaseEntryForm({
     setSupplierId(String(found.id));
     setDueDate(defaultDueDate(found.creditDays, invoiceDate));
     setDueDateManual(false);
-    if (runtime && !isTouchMobile()) {
+    if (isOperational && !isTouchMobile()) {
       requestAnimationFrame(() => {
         const inv = document.getElementById("purchase-invoice");
         if (inv && !inv.value.trim()) inv.focus();
       });
     }
-  }, [initialSupplierId, suppliers, invoiceDate, runtime, supplierId]);
+  }, [initialSupplierId, suppliers, invoiceDate, isOperational, supplierId]);
   const currentDraft = useMemo(() => ({
     supplierId,
     invoice,
@@ -404,10 +405,34 @@ function PurchaseEntryForm({
     activeHoldLabel,
   }), [supplierId, invoice, invoiceDate, condition, dueDate, dueDateManual, entry, lines, paperTotal, invoiceAdjustment, invoiceAdjustmentNote, activeHoldId, activeHoldVersion, activeHoldLabel]);
   const hasDraft = useMemo(() => hasPurchaseDraftContent(currentDraft), [currentDraft]);
+  const pendingDraftWriteRef = useRef(null);
   useEffect(() => {
-    if (!runtime?.databaseId || databaseChanged) return;
-    writePurchaseDraft(runtime.databaseId, currentDraft);
-  }, [runtime?.databaseId, databaseChanged, currentDraft]);
+    if (!runtimeDatabaseId || databaseChanged) {
+      pendingDraftWriteRef.current = null;
+      return undefined;
+    }
+    pendingDraftWriteRef.current = { databaseId: runtimeDatabaseId, draft: currentDraft };
+    const timer = window.setTimeout(() => {
+      const pending = pendingDraftWriteRef.current;
+      if (!pending) return;
+      pendingDraftWriteRef.current = null;
+      writePurchaseDraft(pending.databaseId, pending.draft);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [runtimeDatabaseId, databaseChanged, currentDraft]);
+  useEffect(() => {
+    const flushPendingDraft = () => {
+      const pending = pendingDraftWriteRef.current;
+      if (!pending) return;
+      pendingDraftWriteRef.current = null;
+      writePurchaseDraft(pending.databaseId, pending.draft);
+    };
+    window.addEventListener("beforeunload", flushPendingDraft);
+    return () => {
+      window.removeEventListener("beforeunload", flushPendingDraft);
+      flushPendingDraft();
+    };
+  }, []);
   const editableEntryProduct = match ?? altCodeOwner ?? null;
   const [savingCatalogKey, setSavingCatalogKey] = useState(null);
   const applyUpdatedCatalogProduct = (product, updated, options = {}) => {
@@ -491,6 +516,12 @@ function PurchaseEntryForm({
       const cleanMin = line.minStock !== undefined && String(line.minStock).trim() !== ""
         ? purchaseDecimal(String(line.minStock).trim())
         : String(line.existing?.minStock ?? 0);
+      const normalizedP1 = line.prices?.p1 !== undefined && String(line.prices.p1).trim() !== ""
+        ? purchaseDecimal(String(line.prices.p1).trim())
+        : line.prices?.p1;
+      const normalizedP2 = line.prices?.p2 !== undefined && String(line.prices.p2).trim() !== ""
+        ? purchaseDecimal(String(line.prices.p2).trim())
+        : line.prices?.p2;
       const updated = await onQuickSaveProduct(line.existing ?? null, {
         ...(isNewLine ? {
           code: String(line.code ?? "").trim(),
@@ -501,8 +532,8 @@ function PurchaseEntryForm({
         minStock: cleanMin,
         listPrice: String(line.listPrice ?? "").trim(),
         cost: resolvedCost,
-        p1: line.prices?.p1,
-        p2: line.prices?.p2,
+        p1: normalizedP1,
+        p2: normalizedP2,
       });
       if (!updated) return;
       const keepExpr = evaluatePurchaseDivision(line.listPrice);
@@ -638,14 +669,15 @@ function PurchaseEntryForm({
       setDueDateManual(false);
     }
   };
+  const deferredEntryCode = useDeferredValue(entry.code);
   const productResults = useMemo(() => {
-    if (!entry.code.trim()) return [];
-    return searchTopProducts(products, entry.code, 8);
-  }, [products, entry.code]);
+    if (!productMenuOpen || !deferredEntryCode.trim()) return [];
+    return searchTopProducts(products, deferredEntryCode, 8);
+  }, [productMenuOpen, products, deferredEntryCode]);
   const totalProductMatches = useMemo(() => {
-    if (!entry.code.trim()) return 0;
-    return countMatchingProducts(products, entry.code);
-  }, [products, entry.code]);
+    if (!productMenuOpen || !deferredEntryCode.trim()) return 0;
+    return countMatchingProducts(products, deferredEntryCode);
+  }, [productMenuOpen, products, deferredEntryCode]);
   const existingPurchaseQuantities = useMemo(() => {
     const map = new Map();
     for (let i = 0; i < lines.length; i++) {
@@ -664,16 +696,16 @@ function PurchaseEntryForm({
     setCatalogOpen(true);
   };
   useEffect(() => {
-    if (!runtime) return undefined;
+    if (!isOperational) return undefined;
     const onShortcut = (event) => {
       if (event.detail?.action === "open-catalog" && !locked) {
         event.preventDefault();
-        openCatalogBrowser(entry.code.trim());
+        openCatalogBrowser(entryCodeRef.current.trim());
       }
     };
     window.addEventListener("felix:shortcut", onShortcut);
     return () => window.removeEventListener("felix:shortcut", onShortcut);
-  }, [runtime, locked, entry.code]);
+  }, [isOperational, locked]);
   useEffect(() => {
     const clean = (initialSearch || "").trim();
     if (!clean || appliedInitialSearchRef.current === clean) return;
@@ -820,8 +852,8 @@ function PurchaseEntryForm({
     const evaluated = lines.map(line => {
       const result = evaluate(line, line.catalogPrices);
       const existing = productsByCode.get(line.code) ?? (line.productId != null ? productsById.get(line.productId) : undefined);
-      const benignBump = Boolean(runtime && !locked && isBenignCatalogVersionBump(line, existing));
-      result.changed = Boolean(runtime && !benignBump && (catalogChanged(line, existing) || (existing && existing.code !== line.code)));
+      const benignBump = Boolean(isOperational && !locked && isBenignCatalogVersionBump(line, existing));
+      result.changed = Boolean(isOperational && !benignBump && (catalogChanged(line, existing) || (existing && existing.code !== line.code)));
       result.benignSyncing = benignBump;
       result.canKeepValues = Boolean(
         result.changed && existing && line.productId != null && line.productId === existing.id && existing.code === line.code,
@@ -835,7 +867,7 @@ function PurchaseEntryForm({
         const cleanMin = line.minStock !== undefined && String(line.minStock).trim() !== ""
           ? String(line.minStock).trim()
           : "";
-        const savedPkg = readRememberedListPrice(runtime?.databaseId, existing);
+        const savedPkg = readRememberedListPrice(runtimeDatabaseId, existing);
         const listEval = evaluatePurchaseDivision(line.listPrice);
         const pkgChanged = Boolean(listEval.isExpression && !listEval.error && savedPkg?.expr !== String(line.listPrice).trim());
         catalogDirty = Boolean(
@@ -890,9 +922,9 @@ function PurchaseEntryForm({
       units: base.units,
       error: base.error || adjErr,
     };
-  }, [lines, formula, rounding, productsByCode, productsById, runtime, locked, invoiceAdjustment]);
+  }, [lines, formula, rounding, productsByCode, productsById, isOperational, runtimeDatabaseId, locked, invoiceAdjustment]);
   useEffect(() => {
-    if (!runtime || locked) return;
+    if (!isOperational || locked) return;
     if (entryBenignBump && match) {
       setEntry((prev) =>
         isBenignCatalogVersionBump(prev, match)
@@ -921,7 +953,7 @@ function PurchaseEntryForm({
       setError(null);
       ue.info("Se actualizó la existencia del catálogo. Puedes confirmar la compra nuevamente.");
     }
-  }, [runtime, locked, entryBenignBump, match, pricedLines, productsByCode, productsById, error]);
+  }, [isOperational, locked, entryBenignBump, match, pricedLines, productsByCode, productsById, error]);
   function pricedLinesCents(evaluated) {
     let sum = 0n;
     for (let i = 0; i < evaluated.length; i++) {
@@ -1331,6 +1363,7 @@ function PurchaseEntryForm({
     setTried(false);
     setRetryInput(null);
     setError(null);
+    pendingDraftWriteRef.current = null;
     clearPurchaseDraft(runtime?.databaseId);
   };
 
@@ -1515,22 +1548,40 @@ function PurchaseEntryForm({
       const currentPayload = buildHeldPayload();
       if (currentPayload) {
         const currentHold = activeHoldId != null ? heldPurchasesRef.current.find((h) => h.id === activeHoldId) : null;
-        holdBusyRef.current = true;
-        setHoldBusy(true);
-        try {
-          await saveHeldPurchase({
-            databaseId: runtime.databaseId,
-            id: currentHold ? currentHold.id : crypto.randomUUID(),
-            ...(currentHold ? { version: currentHold.version } : {}),
-            ...currentPayload,
-          });
+        const latestVersion = currentHold ? Math.max(currentHold.version, activeHoldVersionRef.current ?? 0) : null;
+        const alreadySynced = Boolean(
+          currentHold &&
+          currentHold.label === currentPayload.label &&
+          (currentHold.supplierId ?? null) === (currentPayload.supplierId ?? null) &&
+          (currentHold.invoice ?? "") === currentPayload.invoice &&
+          (currentHold.invoiceDate ?? null) === currentPayload.invoiceDate &&
+          (currentHold.condition || "credito") === currentPayload.condition &&
+          (currentHold.dueDate ?? null) === currentPayload.dueDate &&
+          (currentHold.paperTotal ?? "") === currentPayload.paperTotal &&
+          (currentHold.invoiceAdjustment ?? "") === currentPayload.invoiceAdjustment &&
+          (currentHold.invoiceAdjustmentNote ?? "") === currentPayload.invoiceAdjustmentNote &&
+          sameHeldPurchaseItems(currentHold.items, currentPayload.items),
+        );
+        if (alreadySynced) {
           stashedPrevious = true;
-        } catch (cause) {
-          ue.error(cause?.message || "No se pudo guardar la compra actual en espera.");
-          return false;
-        } finally {
-          holdBusyRef.current = false;
-          setHoldBusy(false);
+        } else {
+          holdBusyRef.current = true;
+          setHoldBusy(true);
+          try {
+            await saveHeldPurchase({
+              databaseId: runtime.databaseId,
+              id: currentHold ? currentHold.id : crypto.randomUUID(),
+              ...(currentHold ? { version: latestVersion } : {}),
+              ...currentPayload,
+            });
+            stashedPrevious = true;
+          } catch (cause) {
+            ue.error(cause?.message || "No se pudo guardar la compra actual en espera.");
+            return false;
+          } finally {
+            holdBusyRef.current = false;
+            setHoldBusy(false);
+          }
         }
       }
     }
@@ -1756,7 +1807,7 @@ function PurchaseEntryForm({
     return () => window.removeEventListener("keydown", onTypeToSearch, true);
   }, []);
   useEffect(() => {
-    if (!runtime) return undefined;
+    if (!isOperational) return undefined;
     const onKeyDown = (event) => {
       if (event.defaultPrevented || event.isComposing || hasOpenModal()) return;
       const st = submitRef.current;
@@ -1784,9 +1835,10 @@ function PurchaseEntryForm({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [runtime]);
+  }, [isOperational]);
   const restart = () => {
     const today = businessTodayIso();
+    pendingDraftWriteRef.current = null;
     clearPurchaseDraft(databaseId);
     if (runtime?.databaseId) {
       clearPurchaseDraft(runtime.databaseId);

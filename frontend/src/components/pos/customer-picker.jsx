@@ -152,9 +152,7 @@ export function CustomerPicker({
       if (Number.isSafeInteger(createdId) && createdId > 0) {
         onCustomerChange?.(createdId);
       }
-      if (switchToCredit) {
-        onConditionChange?.("credito");
-      }
+      onConditionChange?.(switchToCredit ? "credito" : "contado");
       setCreateOpen(false);
       setQuery("");
       ue.success(switchToCredit ? "Cliente agregado · venta a crédito" : "Cliente agregado", {

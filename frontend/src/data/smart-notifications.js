@@ -24,6 +24,13 @@ export const NOTIFICATION_CATEGORIES = [
 ];
 
 const SEVERITY_RANK = { critical: 3, warning: 2, info: 1 };
+const esCollator = new Intl.Collator("es", { sensitivity: "base" });
+const DATE_PREFIX_RE = /^\d{4}-\d{2}-\d{2}/;
+
+function isBeforeCutoffFloor(rawDate, cutoffFloorIso) {
+  if (typeof rawDate !== "string" || rawDate.length < 10 || !DATE_PREFIX_RE.test(rawDate)) return false;
+  return rawDate.slice(0, 10) < cutoffFloorIso;
+}
 
 function round2(value) {
   return Math.round((Number(value) || 0) * 100) / 100;
@@ -94,6 +101,7 @@ export function computeRecentOutOfStock({ products = [], sales = [], now = new D
   const todayIso = businessTodayIso(now);
   const todayDate = documentaryDate(todayIso);
   const cutoff30Iso = isoDateOffset(todayDate, -VELOCITY_WINDOW_DAYS);
+  const cutoffFloorIso = isoDateOffset(todayDate, -VELOCITY_WINDOW_DAYS - 1);
 
   const sold30dByProduct = new Map();
   const lastSoldByProduct = new Map();
@@ -101,6 +109,7 @@ export function computeRecentOutOfStock({ products = [], sales = [], now = new D
   for (let i = 0; i < sales.length; i++) {
     const sale = sales[i];
     if (!sale || sale.status === "anulada") continue;
+    if (isBeforeCutoffFloor(sale.date, cutoffFloorIso)) continue;
     const saleDay = businessDayOf(sale.date);
     if (!saleDay || saleDay < cutoff30Iso || saleDay > todayIso) continue;
     const rawTs = sale.createdAt || sale.date;
@@ -140,7 +149,7 @@ export function computeRecentOutOfStock({ products = [], sales = [], now = new D
     byId.set(p.id, entry);
   }
 
-  items.sort((a, b) => b.lastSoldMs - a.lastSoldMs || b.sold30 - a.sold30 || (a.product.name || "").localeCompare(b.product.name || "", "es"));
+  items.sort((a, b) => b.lastSoldMs - a.lastSoldMs || b.sold30 - a.sold30 || esCollator.compare(a.product.name || "", b.product.name || ""));
   return { items, byId };
 }
 
@@ -221,38 +230,32 @@ function summarizeParties(docs, now, todayDate, partyNames = null) {
   return { totalAmount, maxOverdue, ranked };
 }
 
+export function sortSmartNotifications(list) {
+  return [...list].sort((a, b) =>
+    (SEVERITY_RANK[b.severity] ?? 0) - (SEVERITY_RANK[a.severity] ?? 0) ||
+    b.priority - a.priority ||
+    (a.id > b.id ? 1 : a.id < b.id ? -1 : 0),
+  );
+}
+
 /**
- * Construye las notificaciones inteligentes a partir del estado real del POS.
- * Función 100 % pura y determinística (apto para pruebas unitarias, Web, PWA y Windows offline).
+ * Alertas operativas livianas (sincronización escritorio, solicitud pendiente, estado de caja).
+ * No recorre productos ni ventas.
  */
-export function buildSmartNotifications({
+export function buildOperationalNotifications({
   now = new Date(),
   hasRuntime = false,
-  isOwner = true,
-  products = [],
-  sales = [],
-  customers = [],
-  suppliers = [],
-  receivables = [],
-  payables = [],
-  workshopAccounts = [],
-  reminders = [],
   cashSession = null,
-  settings = null,
-  pending = null,
-  inFlightOperationId = null,
-  desktopStatus = null,
+  pendingId = null,
+  desktopConnection = null,
+  desktopPending = 0,
 } = {}) {
   const list = [];
   const todayIso = businessTodayIso(now);
-  const todayDate = documentaryDate(todayIso);
-  const cutoff30Iso = isoDateOffset(todayDate, -VELOCITY_WINDOW_DAYS);
-  const customerNames = new Map(customers.map((c) => [c.id, c.name]));
-  const supplierNames = new Map(suppliers.map((s) => [s.id, s.name]));
 
   // --- 1. Operación crítica: sincronización y solicitudes pendientes ---
-  if (desktopStatus?.connection === "conflict") {
-    const count = Number(desktopStatus.pending) || 0;
+  if (desktopConnection === "conflict") {
+    const count = Number(desktopPending) || 0;
     list.push({
       id: "sync-conflict",
       category: "operacion",
@@ -268,9 +271,9 @@ export function buildSmartNotifications({
       fingerprint: `sync-conflict:${count}`,
       snoozeable: false,
     });
-  } else if (desktopStatus && Number(desktopStatus.pending) > 0) {
-    const count = Number(desktopStatus.pending);
-    const offline = desktopStatus.connection === "offline";
+  } else if (desktopConnection && Number(desktopPending) > 0) {
+    const count = Number(desktopPending);
+    const offline = desktopConnection === "offline";
     list.push({
       id: "desktop-pending",
       category: "operacion",
@@ -285,12 +288,12 @@ export function buildSmartNotifications({
       metric: plural(count, "pendiente", "pendientes"),
       actionLabel: "Ver estado",
       to: "/ventas",
-      fingerprint: `desktop-pending:${desktopStatus.connection}:${count}`,
+      fingerprint: `desktop-pending:${desktopConnection}:${count}`,
       snoozeable: true,
     });
   }
 
-  if (pending?.id && inFlightOperationId !== pending.id) {
+  if (pendingId) {
     list.push({
       id: "pending",
       category: "operacion",
@@ -301,7 +304,7 @@ export function buildSmartNotifications({
       metric: "En espera",
       actionLabel: "Revisar ahora",
       to: "/ventas",
-      fingerprint: `pending:${pending.id}`,
+      fingerprint: `pending:${pendingId}`,
       snoozeable: false,
     });
   }
@@ -344,6 +347,27 @@ export function buildSmartNotifications({
     }
   }
 
+  return list;
+}
+
+/**
+ * Alertas basadas en catálogo y ventas (rotación, agotados, bajo mínimo, margen, NCF y meta diaria).
+ */
+export function buildInventorySalesNotifications({
+  now = new Date(),
+  hasRuntime = false,
+  isOwner = true,
+  products = [],
+  sales = [],
+  ncf = [],
+  dailyGoal = 0,
+} = {}) {
+  const list = [];
+  const todayIso = businessTodayIso(now);
+  const todayDate = documentaryDate(todayIso);
+  const cutoff30Iso = isoDateOffset(todayDate, -VELOCITY_WINDOW_DAYS);
+  const cutoffFloorIso = isoDateOffset(todayDate, -VELOCITY_WINDOW_DAYS - 1);
+
   // --- 3. Análisis en 1 barrido de ventas (últimos 30 días + hoy) ---
   const sold30dByProduct = new Map();
   const lastSoldByProduct = new Map();
@@ -355,8 +379,9 @@ export function buildSmartNotifications({
   for (let i = 0; i < sales.length; i++) {
     const sale = sales[i];
     if (!sale || sale.status === "anulada") continue;
+    if (isBeforeCutoffFloor(sale.date, cutoffFloorIso)) continue;
     const saleDay = businessDayOf(sale.date);
-    if (!saleDay) continue;
+    if (!saleDay || saleDay < cutoff30Iso || saleDay > todayIso) continue;
     const rawTs = sale.createdAt || sale.date;
     const tsMs = parseEventMs(rawTs);
     if (saleDay === todayIso) {
@@ -365,28 +390,26 @@ export function buildSmartNotifications({
       salesTodayCount += 1;
       todaySales.push({ tsMs, rawTs, total, id: sale.id ?? 0 });
     }
-    if (saleDay >= cutoff30Iso && saleDay <= todayIso) {
-      if (sale.ncf && sale.comprobante) {
-        ncf30dByType.set(sale.comprobante, (ncf30dByType.get(sale.comprobante) ?? 0) + 1);
-      }
-      const lines = sale.lines ?? [];
-      for (let j = 0; j < lines.length; j++) {
-        const line = lines[j];
-        if (!line || line.code === "CXC-NETPOS") continue;
-        const qty = Number(line.quantity) || 0;
-        if (qty <= 0 || line.productId == null) continue;
-        sold30dByProduct.set(line.productId, (sold30dByProduct.get(line.productId) ?? 0) + qty);
-        const prev = lastSoldByProduct.get(line.productId);
-        if (!prev || tsMs > prev.ms || (tsMs === prev.ms && (sale.id ?? 0) > prev.saleId)) {
-          lastSoldByProduct.set(line.productId, { ms: tsMs, iso: rawTs || null, saleId: sale.id ?? 0 });
-        }
+    if (sale.ncf && sale.comprobante) {
+      ncf30dByType.set(sale.comprobante, (ncf30dByType.get(sale.comprobante) ?? 0) + 1);
+    }
+    const lines = sale.lines ?? [];
+    for (let j = 0; j < lines.length; j++) {
+      const line = lines[j];
+      if (!line || line.code === "CXC-NETPOS") continue;
+      const qty = Number(line.quantity) || 0;
+      if (qty <= 0 || line.productId == null) continue;
+      sold30dByProduct.set(line.productId, (sold30dByProduct.get(line.productId) ?? 0) + qty);
+      const prev = lastSoldByProduct.get(line.productId);
+      if (!prev || tsMs > prev.ms || (tsMs === prev.ms && (sale.id ?? 0) > prev.saleId)) {
+        lastSoldByProduct.set(line.productId, { ms: tsMs, iso: rawTs || null, saleId: sale.id ?? 0 });
       }
     }
   }
 
   // --- 4. Comprobantes NCF (solo dueño) ---
   if (isOwner) {
-    for (const seq of settings?.ncf ?? []) {
+    for (const seq of ncf ?? []) {
       if (!seq?.active) continue;
       const remaining = Math.max(0, (Number(seq.end) || 0) - (Number(seq.current) || 0));
       const daysToExp = seq.expiresAt ? daysBetweenIso(todayIso, seq.expiresAt) : null;
@@ -511,7 +534,7 @@ export function buildSmartNotifications({
   }
 
   if (outHot.length > 0) {
-    outHot.sort((a, b) => b.lastSoldMs - a.lastSoldMs || b.sold30 - a.sold30 || (a.product.name || "").localeCompare(b.product.name || "", "es"));
+    outHot.sort((a, b) => b.lastSoldMs - a.lastSoldMs || b.sold30 - a.sold30 || esCollator.compare(a.product.name || "", b.product.name || ""));
     const latestHotIso = outHot[0]?.lastSoldIso ?? null;
     const hotItems = outHot.map(({ product, sold30, lastSoldIso }) => {
       const when = lastSoldIso ? formatAlertTime(lastSoldIso, now) : "";
@@ -673,6 +696,58 @@ export function buildSmartNotifications({
       snoozeable: true,
     });
   }
+
+  // --- 9. Meta diaria alcanzada (informativa) ---
+  const goalAmount = Number(dailyGoal) || 0;
+  if (goalAmount > 0 && salesTodayTotal >= goalAmount) {
+    const pct = Math.round((salesTodayTotal / goalAmount) * 100);
+    todaySales.sort((a, b) => a.tsMs - b.tsMs || a.id - b.id);
+    let running = 0;
+    let goalHitIso = null;
+    for (const s of todaySales) {
+      running = round2(running + s.total);
+      if (running >= goalAmount) {
+        goalHitIso = s.rawTs || null;
+        break;
+      }
+    }
+    list.push({
+      id: "daily-goal-hit",
+      category: "operacion",
+      severity: "info",
+      priority: 25,
+      title: "Meta diaria alcanzada",
+      description: `Llevas ${formatMoney(salesTodayTotal)} en ${plural(salesTodayCount, "venta", "ventas")} hoy (${pct}% de tu meta de ${formatMoney(goalAmount)}).`,
+      metric: `${pct}%`,
+      actionLabel: "Ver Panel",
+      to: hasRuntime ? "/panel" : "/",
+      notifiedAt: goalHitIso,
+      fingerprint: `daily-goal:${todayIso}`,
+      snoozeable: true,
+    });
+  }
+
+  return list;
+}
+
+/**
+ * Alertas de CxC, límites de crédito, CxP, taller abierto y recordatorios del equipo.
+ */
+export function buildAccountsRemindersNotifications({
+  now = new Date(),
+  isOwner = true,
+  customers = [],
+  suppliers = [],
+  receivables = [],
+  payables = [],
+  workshopAccounts = [],
+  reminders = [],
+} = {}) {
+  const list = [];
+  const todayIso = businessTodayIso(now);
+  const todayDate = documentaryDate(todayIso);
+  const customerNames = new Map(customers.map((c) => [c.id, c.name]));
+  const supplierNames = new Map(suppliers.map((s) => [s.id, s.name]));
 
   // --- 6. Cuentas por cobrar y límites de crédito ---
   const cxcOverdueDocs = [];
@@ -936,42 +1011,56 @@ export function buildSmartNotifications({
     });
   }
 
-  // --- 9. Meta diaria alcanzada (informativa) ---
-  const dailyGoal = Number(settings?.dailyGoal) || 0;
-  if (dailyGoal > 0 && salesTodayTotal >= dailyGoal) {
-    const pct = Math.round((salesTodayTotal / dailyGoal) * 100);
-    todaySales.sort((a, b) => a.tsMs - b.tsMs || a.id - b.id);
-    let running = 0;
-    let goalHitIso = null;
-    for (const s of todaySales) {
-      running = round2(running + s.total);
-      if (running >= dailyGoal) {
-        goalHitIso = s.rawTs || null;
-        break;
-      }
-    }
-    list.push({
-      id: "daily-goal-hit",
-      category: "operacion",
-      severity: "info",
-      priority: 25,
-      title: "Meta diaria alcanzada",
-      description: `Llevas ${formatMoney(salesTodayTotal)} en ${plural(salesTodayCount, "venta", "ventas")} hoy (${pct}% de tu meta de ${formatMoney(dailyGoal)}).`,
-      metric: `${pct}%`,
-      actionLabel: "Ver Panel",
-      to: hasRuntime ? "/panel" : "/",
-      notifiedAt: goalHitIso,
-      fingerprint: `daily-goal:${todayIso}`,
-      snoozeable: true,
-    });
-  }
-
-  list.sort((a, b) =>
-    (SEVERITY_RANK[b.severity] ?? 0) - (SEVERITY_RANK[a.severity] ?? 0) ||
-    b.priority - a.priority ||
-    a.id.localeCompare(b.id),
-  );
   return list;
+}
+
+/**
+ * Construye las notificaciones inteligentes a partir del estado real del POS.
+ * Función 100 % pura y determinística (apto para pruebas unitarias, Web, PWA y Windows offline).
+ */
+export function buildSmartNotifications({
+  now = new Date(),
+  hasRuntime = false,
+  isOwner = true,
+  products = [],
+  sales = [],
+  customers = [],
+  suppliers = [],
+  receivables = [],
+  payables = [],
+  workshopAccounts = [],
+  reminders = [],
+  cashSession = null,
+  settings = null,
+  pending = null,
+  inFlightOperationId = null,
+  desktopStatus = null,
+} = {}) {
+  const pendingId = pending?.id && inFlightOperationId !== pending.id ? pending.id : null;
+  const desktopConnection = desktopStatus?.connection ?? null;
+  const desktopPending = desktopStatus ? Number(desktopStatus.pending) || 0 : 0;
+  return sortSmartNotifications([
+    ...buildOperationalNotifications({ now, hasRuntime, cashSession, pendingId, desktopConnection, desktopPending }),
+    ...buildInventorySalesNotifications({
+      now,
+      hasRuntime,
+      isOwner,
+      products,
+      sales,
+      ncf: settings?.ncf,
+      dailyGoal: settings?.dailyGoal,
+    }),
+    ...buildAccountsRemindersNotifications({
+      now,
+      isOwner,
+      customers,
+      suppliers,
+      receivables,
+      payables,
+      workshopAccounts,
+      reminders,
+    }),
+  ]);
 }
 
 /**

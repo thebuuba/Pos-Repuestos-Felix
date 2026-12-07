@@ -93,7 +93,11 @@ function AccountsView({
           d.document.toLowerCase().includes(q) ||
           (partyNames.get(d.partyId) ?? "—").toLowerCase().includes(q),
       )
-      .sort((a, b) => (a.dueDate ?? a.date).localeCompare(b.dueDate ?? b.date));
+      .sort((a, b) => {
+        const ka = a.dueDate ?? a.date ?? "";
+        const kb = b.dueDate ?? b.date ?? "";
+        return ka < kb ? -1 : ka > kb ? 1 : 0;
+      });
   }, [docs, showPaid, partyId, bucket, query, partyNames]);
   useEffect(() => { setPage(1); }, [query, partyId, bucket, showPaid]);
   const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));

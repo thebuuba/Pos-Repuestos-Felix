@@ -50,6 +50,7 @@ function SupplierFormSheet({
   const [tried, setTried] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState(null);
+  const [uncertainRetry, setUncertainRetry] = useState(false);
   const busy = useRef(false);
   const retryState = useRef(null);
   const scrollBodyRef = useRef(null);
@@ -97,6 +98,7 @@ function SupplierFormSheet({
     }
     setTried(false);
     setError(null);
+    setUncertainRetry(false);
     retryState.current = null;
     if (startWithFormula) {
       const timer = window.setTimeout(() => {
@@ -212,9 +214,14 @@ function SupplierFormSheet({
                   ...normalizedInput,
                 }
           );
+          retryState.current = { ...(retryState.current ?? {}), formulaDto };
           const savedFormula = await onSaveFormula(formulaDto);
           resolvedFormulaId = runtime ? Number(savedFormula?.result?.id ?? selectedExistingFormula?.id) : formulaDto.id;
-          retryState.current = { resolvedFormulaId, formulaDto: null };
+          retryState.current = { resolvedFormulaId, formulaDto: null, supplierDto: retryState.current?.supplierDto ?? null };
+          if (values.formulaId === NEW_FORMULA && resolvedFormulaId != null) {
+            setValues((prev) => ({ ...prev, formulaId: String(resolvedFormulaId) }));
+            setCalcNameEdited(true);
+          }
         } else {
           resolvedFormulaId = runtime ? Number(values.formulaId) : values.formulaId;
         }
@@ -231,20 +238,27 @@ function SupplierFormSheet({
         creditDays: values.creditDays.trim() === "" ? null : Number(values.creditDays),
         formulaId: values.formulaId === "none" ? null : resolvedFormulaId,
       };
-      if (retryState.current) retryState.current.supplierDto = supplierDto;
+      retryState.current = { ...(retryState.current ?? {}), resolvedFormulaId, supplierDto };
       await onSaveSupplier(supplierDto, Boolean(formulaDirty && values.formulaId !== "none"));
       retryState.current = null;
+      setUncertainRetry(false);
       onOpenChange(false);
     } catch (cause) {
       setError(cause.message || "No se pudo guardar el suplidor.");
-      if (cause.definitive) retryState.current = null;
+      if (cause?.uncertain) {
+        setUncertainRetry(true);
+      } else {
+        setUncertainRetry(false);
+        const keptFormulaId = retryState.current?.resolvedFormulaId ?? null;
+        retryState.current = keptFormulaId != null ? { resolvedFormulaId: keptFormulaId, formulaDto: null, supplierDto: null } : null;
+      }
     } finally {
       busy.current = false;
       setSending(false);
     }
   };
 
-  const disabledAll = sending || Boolean(retryState.current?.supplierDto);
+  const disabledAll = sending || uncertainRetry;
 
   return (
     <Sheet open={open} onOpenChange={(value) => { if (!busy.current) onOpenChange(value); }}>
@@ -456,7 +470,7 @@ function SupplierFormSheet({
             disabled={sending}
             onClick={handleSave}
           >
-            {sending ? "Guardando…" : retryState.current ? "Reintentar" : editing ? "Guardar cambios" : "Crear suplidor"}
+            {sending ? "Guardando…" : uncertainRetry ? "Reintentar" : editing ? "Guardar cambios" : "Crear suplidor"}
           </Button>
         </SheetFooter>
       </SheetContent>

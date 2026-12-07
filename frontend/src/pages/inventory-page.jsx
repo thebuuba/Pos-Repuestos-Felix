@@ -2,7 +2,7 @@
 import { usePosStore } from "../data/pos-context.jsx";
 import { PageHeader } from "../components/pos/page-header.jsx";
 import { Button } from "../components/ui/button.jsx";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Barcode, PackagePlus, Plus } from "lucide-react";
 import { StatCard } from "../components/pos/stat-card.jsx";
 import { InventoryTable, needsRestock, stockState } from "../components/pos/inventory-table.jsx";
@@ -24,28 +24,33 @@ const roundedValue = millionths => decimalUnits((millionths + 5000n) / 10000n, 2
 function InventoryPage() {
   const { products, sales = [], categories, suppliers = [], formulas, settings, saveProduct, deleteProduct, restoreDeleted, fetchProductMovements, runtime } =
     usePosStore();
+  const [params] = useSearchParams();
+  const isOperational = Boolean(runtime);
   const isOwner = !runtime || runtime.isOwner;
-  const pinProtected = Boolean(runtime && isOwner && settings.pinEditActive);
+  const pinProtected = Boolean(isOperational && isOwner && settings.pinEditActive);
   const { runWithPin, pinDialog } = usePinAuthorization(pinProtected);
-  const restockInsights = useMemo(
-    () => (runtime ? buildRestockIntelligence({ products, sales }) : null),
-    [runtime, products, sales],
-  );
-  const recentOut = useMemo(
-    () => computeRecentOutOfStock({ products, sales }),
-    [products, sales],
-  );
   const [sheetOpen, setSheetOpen] = useState(false);
   const [draft, setDraft] = useState(null);
   const [toDelete, setToDelete] = useState(null);
   const [kardexProduct, setKardexProduct] = useState(null);
   const [adjustProductId, setAdjustProductId] = useState(null);
   const [barcodeItems, setBarcodeItems] = useState(null);
+  const restockInsights = useMemo(
+    () => (isOperational && sheetOpen && draft?.product ? buildRestockIntelligence({ products, sales }) : null),
+    [isOperational, sheetOpen, draft?.product, products, sales],
+  );
+  const recentOutActive = params.get("existencia") === "out-recientes";
+  const recentOut = useMemo(
+    () => (recentOutActive ? computeRecentOutOfStock({ products, sales }) : null),
+    [recentOutActive, products, sales],
+  );
   const adjustProduct = useMemo(
     () => (adjustProductId != null ? products.find((p) => p.id === adjustProductId) ?? null : null),
     [products, adjustProductId],
   );
   const newProductButtonRef = useRef(null);
+  const productsRef = useRef(products);
+  productsRef.current = products;
   const { totalUnits, stockValue, retailValue, lowStock, lowCount, outCount } = useMemo(() => {
     let stockHundredths = 0n;
     let costMillionths = 0n, retailMillionths = 0n;
@@ -67,8 +72,8 @@ function InventoryPage() {
     return { totalUnits: decimalUnits(stockHundredths, 2), stockValue: roundedValue(costMillionths),
       retailValue: roundedValue(retailMillionths), lowStock, lowCount, outCount };
   }, [products, isOwner]);
-  const existingCodes = useMemo(() => new Set(products.map((p) => p.code)), [products]);
   const openProduct = useCallback((product = null) => {
+    const existingCodes = new Set(productsRef.current.map((p) => p.code));
     setDraft({
       product,
       id: product?.id ?? crypto.randomUUID(),
@@ -78,7 +83,9 @@ function InventoryPage() {
       categories,
     });
     setSheetOpen(true);
-  }, [existingCodes, categories, runtime?.databaseId]);
+  }, [categories, runtime?.databaseId]);
+  const handlePrintBarcode = useCallback((p) => setBarcodeItems([p]), []);
+  const handleAdjustStock = useCallback((p) => setAdjustProductId(p.id), []);
   return (
     <div className={runtime ? "space-y-4" : "space-y-6"}>
       <PageHeader
@@ -165,69 +172,74 @@ function InventoryPage() {
         <InventoryTable
           products={products}
           categories={categories}
-          connected={Boolean(runtime)}
+          connected={isOperational}
           showCosts={isOwner}
           recentOut={recentOut}
-          onHistory={runtime ? setKardexProduct : undefined}
-          onPrintBarcode={(p) => setBarcodeItems([p])}
-          onAdjustStock={isOwner && runtime ? (p) => setAdjustProductId(p.id) : undefined}
+          onHistory={isOperational ? setKardexProduct : undefined}
+          onPrintBarcode={handlePrintBarcode}
+          onAdjustStock={isOwner && isOperational ? handleAdjustStock : undefined}
           onEdit={isOwner ? openProduct : undefined}
           onDelete={isOwner ? setToDelete : undefined}
         />
         <LowStockList products={lowStock} />
       </div>
-      <ProductFormSheet
-        open={sheetOpen}
-        onOpenChange={setSheetOpen}
-        draft={draft}
-        suppliers={suppliers}
-        formulas={formulas}
-        operational={Boolean(runtime)}
-        rounding={settings.rounding}
-        restockInsight={draft?.product && restockInsights ? restockInsights.byProductId.get(draft.product.id) ?? null : null}
-        pinEditActive={pinProtected}
-        onSave={async (p) => {
-          try {
-            let saved;
-            if (draft?.product) {
-              const inlineCandidate = isInlineStockPinCandidate(p.stock, pinProtected);
-              saved = await runWithPin({
-                title: "Autorizar cambios en artículo",
-                description: `${p.code} · ${p.name}`,
-                tryDirectFirst: inlineCandidate,
-                fallbackDescription: inlineCandidate
-                  ? `Vas a guardar existencia: ${formatNumber(Number(p.stock))} uds. en ${p.code}. Si pusiste tu PIN al final del número, cancela y corrígelo.`
-                  : undefined,
-                execute: (authPin) => saveProduct(authPin ? { ...p, authPin } : p),
-              });
-            } else {
-              saved = await saveProduct(p);
+      {sheetOpen && (
+        <ProductFormSheet
+          open={true}
+          onOpenChange={setSheetOpen}
+          draft={draft}
+          suppliers={suppliers}
+          formulas={formulas}
+          operational={isOperational}
+          rounding={settings.rounding}
+          restockInsight={draft?.product && restockInsights ? restockInsights.byProductId.get(draft.product.id) ?? null : null}
+          pinEditActive={pinProtected}
+          onSave={async (p) => {
+            try {
+              let saved;
+              if (draft?.product) {
+                const inlineCandidate = isInlineStockPinCandidate(p.stock, pinProtected);
+                saved = await runWithPin({
+                  title: "Autorizar cambios en artículo",
+                  description: `${p.code} · ${p.name}`,
+                  retryKey: p,
+                  tryDirectFirst: inlineCandidate,
+                  fallbackDescription: inlineCandidate
+                    ? `Vas a guardar existencia: ${formatNumber(Number(p.stock))} uds. en ${p.code}. Si pusiste tu PIN al final del número, cancela y corrígelo.`
+                    : undefined,
+                  execute: (authPin) => saveProduct(authPin ? { ...p, authPin } : p),
+                });
+              } else {
+                saved = await saveProduct(p);
+              }
+              const resolvedStock = saved?.result?.resolvedStock;
+              ue.success(
+                draft?.product ? "Artículo actualizado" : "Artículo creado",
+                {
+                  description: resolvedStock !== undefined
+                    ? `${p.code} · Existencia guardada: ${formatNumber(resolvedStock)} uds.`
+                    : `${p.code} · ${p.name}`,
+                },
+              );
+              setSheetOpen(false);
+            } catch (err) {
+              if (err?.cancelled) return;
+              throw err;
             }
-            const resolvedStock = saved?.result?.resolvedStock;
-            ue.success(
-              draft?.product ? "Artículo actualizado" : "Artículo creado",
-              {
-                description: resolvedStock !== undefined
-                  ? `${p.code} · Existencia guardada: ${formatNumber(resolvedStock)} uds.`
-                  : `${p.code} · ${p.name}`,
-              },
-            );
-            setSheetOpen(false);
-          } catch (err) {
-            if (err?.cancelled) return;
-            throw err;
-          }
-        }}
-      />
-      <ProductKardexDialog
-        product={kardexProduct}
-        onOpenChange={(open) => !open && setKardexProduct(null)}
-        fetchMovements={fetchProductMovements}
-      />
-      {isOwner && runtime && (
+          }}
+        />
+      )}
+      {Boolean(kardexProduct) && (
+        <ProductKardexDialog
+          product={kardexProduct}
+          onOpenChange={(open) => !open && setKardexProduct(null)}
+          fetchMovements={fetchProductMovements}
+        />
+      )}
+      {isOwner && isOperational && Boolean(adjustProduct) && (
         <QuickStockAdjustDialog
           product={adjustProduct}
-          open={Boolean(adjustProduct)}
+          open={true}
           onOpenChange={(open) => !open && setAdjustProductId(null)}
           pinEditActive={pinProtected}
           onSave={(payload) => {
@@ -235,6 +247,7 @@ function InventoryPage() {
             return runWithPin({
               title: "Autorizar ajuste de existencia",
               description: `${payload.code} · ${payload.name}`,
+              retryKey: payload,
               tryDirectFirst: inlineCandidate,
               fallbackDescription: inlineCandidate
                 ? `Vas a guardar existencia: ${formatNumber(Number(payload.stock))} uds. en ${payload.code}. Si pusiste tu PIN al final del número, cancela y corrígelo.`
@@ -244,13 +257,15 @@ function InventoryPage() {
           }}
         />
       )}
-      <BarcodeLabelsDialog
-        open={barcodeItems !== null}
-        onOpenChange={(open) => !open && setBarcodeItems(null)}
-        initialItems={barcodeItems ?? []}
-        products={products}
-        businessName={settings.business?.name || "Repuestos Félix"}
-      />
+      {barcodeItems !== null && (
+        <BarcodeLabelsDialog
+          open={true}
+          onOpenChange={(open) => !open && setBarcodeItems(null)}
+          initialItems={barcodeItems}
+          products={products}
+          businessName={settings.business?.name || "Repuestos Félix"}
+        />
+      )}
       <ConfirmDialog
         open={Boolean(toDelete)}
         fallbackFocusRef={newProductButtonRef}
@@ -265,6 +280,7 @@ function InventoryPage() {
               res = await runWithPin({
                 title: "Autorizar eliminación de artículo",
                 description: `${deletedItem.code} · ${deletedItem.name}`,
+                retryKey: deletedItem,
                 execute: (authPin) => deleteProduct(authPin ? { ...deletedItem, authPin } : deletedItem),
               });
             } catch (err) {

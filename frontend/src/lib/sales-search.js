@@ -1,52 +1,119 @@
 import { compactSearchText, normalizeSearchText } from "../data/product-search.js";
 
+const productLookupCache = new WeakMap();
+const saleSearchCache = new WeakMap();
+
 /**
  * Indexa referencia y códigos alternativos por `productId` para poder encontrar facturas
  * buscando por código principal, código alternativo, referencia o nombre del repuesto.
+ * Memoizado por referencia del catálogo (WeakMap).
  */
 export function buildSalesProductLookup(products = []) {
-  const map = new Map();
-  if (!Array.isArray(products)) return map;
+  if (!Array.isArray(products) || products.length === 0) return new Map();
+  let map = productLookupCache.get(products);
+  if (map) return map;
+  map = new Map();
   for (let i = 0; i < products.length; i += 1) {
     const p = products[i];
     if (!p || p.id == null) continue;
     const refNorm = p.reference ? normalizeSearchText(p.reference) : "";
     const refCompact = refNorm ? compactSearchText(refNorm) : "";
     const altCodes = Array.isArray(p.altCodes) ? p.altCodes : [];
-    const altsNorm = altCodes.map((c) => normalizeSearchText(c)).filter(Boolean);
-    const altsCompact = altsNorm.map((c) => compactSearchText(c)).filter(Boolean);
+    let altsNorm = null;
+    let altsCompact = null;
+    if (altCodes.length > 0) {
+      altsNorm = [];
+      altsCompact = [];
+      for (let j = 0; j < altCodes.length; j += 1) {
+        const norm = normalizeSearchText(altCodes[j]);
+        if (!norm) continue;
+        altsNorm.push(norm);
+        const comp = compactSearchText(norm);
+        if (comp) altsCompact.push(comp);
+      }
+    }
     map.set(p.id, { refNorm, refCompact, altsNorm, altsCompact });
   }
+  productLookupCache.set(products, map);
   return map;
 }
 
-function lineMatchesQuery(line, qNorm, qCompact, tokens, productLookup) {
-  if (!line) return false;
-  const codeNorm = normalizeSearchText(line.code || "");
-  if (codeNorm && (codeNorm.includes(qNorm) || (qCompact && compactSearchText(codeNorm).includes(qCompact)))) {
+export function parseSaleQuery(rawQuery) {
+  const qNorm = normalizeSearchText(rawQuery || "").trim();
+  if (!qNorm) return { qNorm: "", qCompact: "", tokens: [] };
+  const qCompact = compactSearchText(qNorm);
+  const tokens = qNorm.split(/\s+/).filter(Boolean);
+  return { qNorm, qCompact, tokens };
+}
+
+function getIndexedSale(sale) {
+  let entry = saleSearchCache.get(sale);
+  if (entry) return entry;
+  const numNorm = normalizeSearchText(sale.number || "");
+  const ncfNorm = normalizeSearchText(sale.ncf || "");
+  const custNorm = normalizeSearchText(sale.customerName || "");
+  const rawLines = sale.lines ?? [];
+  const lines = new Array(rawLines.length);
+  for (let i = 0; i < rawLines.length; i += 1) {
+    const line = rawLines[i];
+    const codeNorm = line ? normalizeSearchText(line.code || "") : "";
+    const nameNorm = line ? normalizeSearchText(line.name || "") : "";
+    lines[i] = {
+      line,
+      productId: line?.productId ?? null,
+      codeNorm,
+      codeCompact: codeNorm ? compactSearchText(codeNorm) : "",
+      nameNorm,
+    };
+  }
+  entry = {
+    numNorm,
+    numCompact: numNorm ? compactSearchText(numNorm) : "",
+    ncfNorm,
+    ncfCompact: ncfNorm ? compactSearchText(ncfNorm) : "",
+    custNorm,
+    lines,
+  };
+  saleSearchCache.set(sale, entry);
+  return entry;
+}
+
+function indexedLineMatchesQuery(item, qNorm, qCompact, tokens, productLookup) {
+  if (!item.line) return false;
+  if (item.codeNorm && (item.codeNorm.includes(qNorm) || (qCompact && item.codeCompact.includes(qCompact)))) {
     return true;
   }
-  const prodMeta = line.productId != null && productLookup ? productLookup.get(line.productId) : null;
+  const prodMeta = item.productId != null && productLookup ? productLookup.get(item.productId) : null;
   if (prodMeta) {
     if (prodMeta.refNorm && (prodMeta.refNorm.includes(qNorm) || (qCompact && prodMeta.refCompact.includes(qCompact)))) {
       return true;
     }
-    for (let i = 0; i < prodMeta.altsNorm.length; i += 1) {
-      if (prodMeta.altsNorm[i].includes(qNorm)) return true;
+    const altsNorm = prodMeta.altsNorm;
+    if (altsNorm) {
+      for (let i = 0; i < altsNorm.length; i += 1) {
+        if (altsNorm[i].includes(qNorm)) return true;
+      }
     }
-    if (qCompact) {
-      for (let i = 0; i < prodMeta.altsCompact.length; i += 1) {
-        if (prodMeta.altsCompact[i].includes(qCompact)) return true;
+    const altsCompact = prodMeta.altsCompact;
+    if (qCompact && altsCompact) {
+      for (let i = 0; i < altsCompact.length; i += 1) {
+        if (altsCompact[i].includes(qCompact)) return true;
       }
     }
   }
-  const nameNorm = normalizeSearchText(line.name || "");
-  if (nameNorm) {
+  if (item.nameNorm) {
     if (tokens.length <= 1) {
-      if (nameNorm.includes(qNorm)) return true;
+      if (item.nameNorm.includes(qNorm)) return true;
     } else {
-      const hay = `${codeNorm} ${prodMeta?.refNorm ?? ""} ${nameNorm}`;
-      if (tokens.every((t) => hay.includes(t))) return true;
+      const hay = `${item.codeNorm} ${prodMeta?.refNorm ?? ""} ${item.nameNorm}`;
+      let allMatch = true;
+      for (let i = 0; i < tokens.length; i += 1) {
+        if (!hay.includes(tokens[i])) {
+          allMatch = false;
+          break;
+        }
+      }
+      if (allMatch) return true;
     }
   }
   return false;
@@ -54,26 +121,41 @@ function lineMatchesQuery(line, qNorm, qCompact, tokens, productLookup) {
 
 /**
  * Evalúa si una factura coincide por encabezado (número, NCF, cliente) o por alguno de sus artículos vendidos.
+ * Acepta texto crudo o consulta ya parseada por `parseSaleQuery` para evitar normalizar por cada factura.
  */
-export function matchSaleByQuery(sale, rawQuery, productLookup = null) {
-  const qNorm = normalizeSearchText(rawQuery || "").trim();
+export function matchSaleByQuery(sale, rawOrParsedQuery, productLookup = null) {
+  const parsed = typeof rawOrParsedQuery === "string"
+    ? parseSaleQuery(rawOrParsedQuery)
+    : (rawOrParsedQuery && typeof rawOrParsedQuery === "object" ? rawOrParsedQuery : parseSaleQuery(""));
+  const { qNorm, qCompact, tokens } = parsed;
   if (!qNorm) return { matched: true, headerMatch: false, matchedLines: [] };
-  const qCompact = compactSearchText(qNorm);
-  const tokens = qNorm.split(/\s+/).filter(Boolean);
+  if (!sale || typeof sale !== "object") return { matched: false, headerMatch: false, matchedLines: [] };
 
-  const numNorm = normalizeSearchText(sale?.number || "");
-  const ncfNorm = normalizeSearchText(sale?.ncf || "");
-  const custNorm = normalizeSearchText(sale?.customerName || "");
+  const idx = getIndexedSale(sale);
+  let custMatch = false;
+  if (idx.custNorm) {
+    if (tokens.length <= 1) {
+      custMatch = idx.custNorm.includes(qNorm);
+    } else {
+      custMatch = true;
+      for (let i = 0; i < tokens.length; i += 1) {
+        if (!idx.custNorm.includes(tokens[i])) {
+          custMatch = false;
+          break;
+        }
+      }
+    }
+  }
   const headerMatch =
-    (Boolean(numNorm) && (numNorm.includes(qNorm) || (qCompact && compactSearchText(numNorm).includes(qCompact)))) ||
-    (Boolean(ncfNorm) && (ncfNorm.includes(qNorm) || (qCompact && compactSearchText(ncfNorm).includes(qCompact)))) ||
-    (Boolean(custNorm) && (tokens.length <= 1 ? custNorm.includes(qNorm) : tokens.every((t) => custNorm.includes(t))));
+    (Boolean(idx.numNorm) && (idx.numNorm.includes(qNorm) || (qCompact && idx.numCompact.includes(qCompact)))) ||
+    (Boolean(idx.ncfNorm) && (idx.ncfNorm.includes(qNorm) || (qCompact && idx.ncfCompact.includes(qCompact)))) ||
+    custMatch;
 
   const matchedLines = [];
-  const lines = sale?.lines ?? [];
+  const lines = idx.lines;
   for (let i = 0; i < lines.length; i += 1) {
-    if (lineMatchesQuery(lines[i], qNorm, qCompact, tokens, productLookup)) {
-      matchedLines.push(lines[i]);
+    if (indexedLineMatchesQuery(lines[i], qNorm, qCompact, tokens, productLookup)) {
+      matchedLines.push(lines[i].line);
     }
   }
 

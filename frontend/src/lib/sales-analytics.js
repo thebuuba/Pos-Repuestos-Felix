@@ -89,6 +89,7 @@ export function peakHoursActivity(sales, today) {
   const baseDays = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
   const hours = ["8a", "9a", "10a", "11a", "12p", "1p", "2p", "3p", "4p", "5p", "6p"];
   const start = shiftDay(today, -29);
+  const floorIso = shiftDay(today, -30);
   // 7 rows: 0=Lun .. 5=Sáb, 6=Dom (only included if Sunday has sales)
   const matrix = Array.from({ length: 7 }, () => Array(hours.length).fill(0));
   let count = 0;
@@ -98,6 +99,7 @@ export function peakHoursActivity(sales, today) {
     if (!sale || sale.status === "anulada") continue;
     const ts = sale.createdAt || sale.date;
     if (typeof ts !== "string" || ts.length <= 10) continue;
+    if (ts.slice(0, 10) < floorIso) continue;
     const parsed = new Date(ts);
     if (!Number.isFinite(parsed.getTime())) continue;
     const dayIso = businessDay(parsed);
@@ -131,25 +133,43 @@ export function peakHoursActivity(sales, today) {
 
 export function reportData(sales, products, period, end, operational) {
   const start = period === "mes" ? end.slice(0, 8) + "01" : shiftDay(end, period === "7d" ? -6 : period === "30d" ? -29 : 0);
-  const inPeriod = sales.filter(sale => {
+  const inPeriod = [];
+  const valid = [];
+  const validDays = [];
+  for (let i = 0; i < sales.length; i++) {
+    const sale = sales[i];
     const day = businessDay(sale.date);
-    return day >= start && day <= end;
-  });
-  const valid = inPeriod.filter(sale => sale.status !== "anulada");
-  const catalog = new Map(products.map(product => [product.id, product]));
+    if (day >= start && day <= end) {
+      inPeriod.push(sale);
+      if (sale.status !== "anulada") {
+        valid.push(sale);
+        validDays.push(day);
+      }
+    }
+  }
+  const catalog = new Map();
+  if (valid.length > 0) {
+    for (let i = 0; i < products.length; i++) {
+      catalog.set(products[i].id, products[i]);
+    }
+  }
   const articles = new Map(), categorySales = new Map(), daySales = new Map(), hourSales = new Map();
   const fiscalGroups = new Map((operational ? [] : ["B01", "B02", "B14", "B15"])
     .map(type => [type, { type, count: 0, base: 0n, itbis: 0n }]));
   let net = 0n, tax = 0n, cost = 0n, costedNet = 0n, costedSales = 0;
-  for (const sale of valid) {
+  const needHours = period === "hoy";
+  for (let sIdx = 0; sIdx < valid.length; sIdx++) {
+    const sale = valid[sIdx];
     const { base, itbis, amount, hasReturns } = netSaleBreakdown(sale);
     net += base;
     tax += itbis;
-    const day = businessDay(sale.date);
+    const day = validDays[sIdx];
     daySales.set(day, (daySales.get(day) ?? 0n) + amount);
-    const ts = sale.createdAt || sale.date;
-    const hour = typeof ts === "string" && ts.length > 10 && Number.isFinite(Date.parse(ts)) ? Number(hourFormat.format(new Date(ts))) % 24 : null;
-    hourSales.set(hour, (hourSales.get(hour) ?? 0n) + amount);
+    if (needHours) {
+      const ts = sale.createdAt || sale.date;
+      const hour = typeof ts === "string" && ts.length > 10 && Number.isFinite(Date.parse(ts)) ? Number(hourFormat.format(new Date(ts))) % 24 : null;
+      hourSales.set(hour, (hourSales.get(hour) ?? 0n) + amount);
+    }
     const type = operational && !sale.ncf ? "Sin NCF" : sale.comprobante;
     const group = fiscalGroups.get(type) ?? { type, count: 0, base: 0n, itbis: 0n };
     group.count++;

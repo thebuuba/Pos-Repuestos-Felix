@@ -738,7 +738,11 @@ function mergeDelta(current, body) {
   if (Object.hasOwn(c, 'bitacoraUpsert')) {
     if (!Array.isArray(c.bitacoraUpsert)) invalid();
     const merged = upsertById(next.bitacora ?? [], c.bitacoraUpsert);
-    merged.sort((a, b) => String(b.creadoEn || '').localeCompare(String(a.creadoEn || '')) || (b.id ?? 0) - (a.id ?? 0));
+    merged.sort((a, b) => {
+      const ca = String(a.creadoEn || '');
+      const cb = String(b.creadoEn || '');
+      return cb > ca ? 1 : cb < ca ? -1 : (b.id ?? 0) - (a.id ?? 0);
+    });
     next.bitacora = merged.slice(0, 40);
   }
   if (Object.hasOwn(c, 'cuentasTallerUpsert')) {
@@ -1301,7 +1305,7 @@ export function createPosClient() {
     checkGeneration(state.snapshot?.databaseId);
     const records = await journalArchives();
     checkGeneration(state.snapshot?.databaseId);
-    return records.sort((a, b) => b.archivedAt.localeCompare(a.archivedAt));
+    return records.sort((a, b) => (b.archivedAt > a.archivedAt ? 1 : b.archivedAt < a.archivedAt ? -1 : 0));
   }
 
   function archivePending({ operationId, databaseId, acknowledged, reviewedPacket } = {}) {

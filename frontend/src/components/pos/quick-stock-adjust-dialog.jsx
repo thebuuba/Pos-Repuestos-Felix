@@ -36,6 +36,7 @@ export function QuickStockAdjustDialog({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState(null);
   const [showQtyValue, setShowQtyValue] = useState(false);
+  const [retryPayload, setRetryPayload] = useState(null);
 
   useEffect(() => {
     if (!open || !product) return;
@@ -44,6 +45,7 @@ export function QuickStockAdjustDialog({
     setReason("Faltante / sin existencia");
     setError(null);
     setShowQtyValue(false);
+    setRetryPayload(null);
   }, [open, product?.id, product?.version]);
 
   const currentStock = Number(product?.stock) || 0;
@@ -60,34 +62,37 @@ export function QuickStockAdjustDialog({
   const invalidNegative = nextStock !== null && nextStock < 0;
   const noChange = !isInlinePinCandidate && nextStock !== null && delta === 0;
 
-  const submitDisabled = sending || !validNum || invalidNegative || noChange || !reason.trim();
+  const submitDisabled = sending || (!retryPayload && (!validNum || invalidNegative || noChange || !reason.trim()));
 
   const handleConfirm = async () => {
     if (!product || submitDisabled) return;
     setSending(true);
     setError(null);
+    const payload = retryPayload ?? {
+      databaseId: product.databaseId,
+      id: product.id,
+      version: product.version,
+      code: product.code,
+      reference: product.reference ?? "",
+      name: product.name,
+      brand: product.brand ?? "",
+      category: product.category ?? "",
+      location: product.location ?? "",
+      cost: product.costExact ?? String(product.cost),
+      stock: isInlinePinCandidate ? trimmed : String(nextStock),
+      minStock: String(product.minStock ?? 0),
+      notifyMinStock: product.notifyMinStock !== false,
+      taxable: product.taxable,
+      prices: product.prices,
+      pricesExact: product.pricesExact,
+      altCodes: product.altCodes ?? [],
+      adjustmentReason: reason.trim(),
+    };
     try {
-      const saved = await onSave({
-        databaseId: product.databaseId,
-        id: product.id,
-        version: product.version,
-        code: product.code,
-        reference: product.reference ?? "",
-        name: product.name,
-        brand: product.brand ?? "",
-        category: product.category ?? "",
-        location: product.location ?? "",
-        cost: product.costExact ?? String(product.cost),
-        stock: isInlinePinCandidate ? trimmed : String(nextStock),
-        minStock: String(product.minStock ?? 0),
-        notifyMinStock: product.notifyMinStock !== false,
-        taxable: product.taxable,
-        prices: product.prices,
-        pricesExact: product.pricesExact,
-        altCodes: product.altCodes ?? [],
-        adjustmentReason: reason.trim(),
-      });
-      const finalStock = saved?.result?.resolvedStock ?? nextStock;
+      const saved = await onSave(payload);
+      const fallbackFinal = nextStock ?? (Number.isFinite(parsed) ? parsed : Number(payload.stock));
+      const finalStock = saved?.result?.resolvedStock ?? fallbackFinal;
+      setRetryPayload(null);
       ue.success("Existencia ajustada", {
         description: `${product.name}: ${formatNumber(currentStock)} → ${formatNumber(finalStock)} uds.`,
       });
@@ -95,6 +100,8 @@ export function QuickStockAdjustDialog({
     } catch (cause) {
       if (cause?.cancelled) return;
       setError(cause?.message || "No se pudo ajustar la existencia.");
+      if (cause?.uncertain) setRetryPayload(payload);
+      else if (cause?.definitive) setRetryPayload(null);
     } finally {
       setSending(false);
     }

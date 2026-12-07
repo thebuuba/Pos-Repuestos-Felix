@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Ban, Printer, ReceiptText, RotateCcw, Search } from "lucide-react";
 import { toast as ue } from "sonner";
 import {
@@ -31,23 +31,38 @@ function canReturnSale(sale) {
   return lines.some((l) => (Number(l.quantity) || 0) - (Number(l.returned) || 0) > 0.0001);
 }
 
-export function SalesHistoryDialog({ open, onOpenChange, sales, products = [], onSelect, onReturn = null, onVoid = null }) {
+export function SalesHistoryDialog(props) {
+  if (!props.open) return null;
+  return <SalesHistoryDialogBody {...props} />;
+}
+
+function SalesHistoryDialogBody({ open, onOpenChange, sales, products = [], onSelect, onReturn = null, onVoid = null }) {
   const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query);
   const [scope, setScope] = useState("hoy");
   const [highlight, setHighlight] = useState(0);
   const [toVoid, setToVoid] = useState(null);
   const [voidReason, setVoidReason] = useState("");
   const [voiding, setVoiding] = useState(false);
   const [voidError, setVoidError] = useState(null);
+  const [voidRetry, setVoidRetry] = useState(null);
   const searchRef = useRef(null);
   const today = businessDay();
-  const productLookup = useMemo(() => buildSalesProductLookup(products), [products]);
+  const deferredCleanQuery = deferredQuery.trim();
+  const productLookup = useMemo(
+    () => (deferredCleanQuery ? buildSalesProductLookup(products) : null),
+    [products, Boolean(deferredCleanQuery)],
+  );
 
   const filtered = useMemo(() => {
-    const q = query.trim();
+    const q = deferredCleanQuery;
     const out = [];
     for (const s of sales ?? []) {
-      if (scope !== "todas" && businessDay(s.date) !== today) continue;
+      if (scope !== "todas") {
+        const day = businessDay(s.date);
+        if (day < today) break;
+        if (day !== today) continue;
+      }
       const m = matchSaleByQuery(s, q, productLookup);
       if (m.matched) {
         out.push({ sale: s, matchedLines: m.matchedLines });
@@ -55,7 +70,7 @@ export function SalesHistoryDialog({ open, onOpenChange, sales, products = [], o
       }
     }
     return out;
-  }, [sales, scope, today, query, productLookup]);
+  }, [sales, scope, today, deferredCleanQuery, productLookup]);
 
   useEffect(() => {
     if (!open) return;
@@ -268,6 +283,7 @@ export function SalesHistoryDialog({ open, onOpenChange, sales, products = [], o
                           setToVoid(sale);
                           setVoidReason("");
                           setVoidError(null);
+                          setVoidRetry(null);
                         }}
                       >
                         <Ban className="h-4 w-4" />
@@ -289,6 +305,7 @@ export function SalesHistoryDialog({ open, onOpenChange, sales, products = [], o
           setToVoid(null);
           setVoidReason("");
           setVoidError(null);
+          setVoidRetry(null);
         }
       }}
     >
@@ -303,7 +320,7 @@ export function SalesHistoryDialog({ open, onOpenChange, sales, products = [], o
           <Input
             id="history-void-reason"
             value={voidReason}
-            disabled={voiding}
+            disabled={voiding || Boolean(voidRetry)}
             onChange={(e) => setVoidReason(e.target.value)}
             placeholder="Ej. Error en artículo o precio"
             className={inputClass}
@@ -325,6 +342,7 @@ export function SalesHistoryDialog({ open, onOpenChange, sales, products = [], o
               setToVoid(null);
               setVoidReason("");
               setVoidError(null);
+              setVoidRetry(null);
             }}
           >
             {"Cancelar"}
@@ -332,24 +350,31 @@ export function SalesHistoryDialog({ open, onOpenChange, sales, products = [], o
           <Button
             type="button"
             className="rounded-xl bg-primary text-primary-foreground hover:bg-primary/90"
-            disabled={voiding || !voidReason.trim()}
+            disabled={voiding || (!voidRetry && !voidReason.trim())}
             onClick={async () => {
-              if (!toVoid || voiding || !voidReason.trim() || !onVoid) return;
+              if (!toVoid || voiding || (!voidRetry && !voidReason.trim()) || !onVoid) return;
               setVoiding(true);
               setVoidError(null);
               try {
-                await onVoid(toVoid, voidReason.trim());
+                if (voidRetry) await voidRetry();
+                else await onVoid(toVoid, voidReason.trim());
                 ue.success(`Factura ${toVoid.number} anulada`);
                 setToVoid(null);
                 setVoidReason("");
+                setVoidRetry(null);
               } catch (cause) {
                 setVoidError(cause?.message || "No se pudo anular la factura.");
+                if (cause?.uncertain && typeof cause.retry === "function") {
+                  setVoidRetry(() => cause.retry);
+                } else if (cause?.definitive) {
+                  setVoidRetry(null);
+                }
               } finally {
                 setVoiding(false);
               }
             }}
           >
-            {voiding ? "Anulando…" : "Anular factura"}
+            {voiding ? "Anulando…" : voidRetry ? "Reintentar anulación" : "Anular factura"}
           </Button>
         </DialogFooter>
       </DialogContent>

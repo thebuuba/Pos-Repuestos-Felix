@@ -45,6 +45,7 @@ function PosLayout({ children, preloadRoute = null }) {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const { runtime, products = [] } = usePosStore();
+  const isOperational = Boolean(runtime);
   const isOwner = !runtime || (runtime.isOwner !== false && (!runtime.accountDetailsAvailable || Boolean(runtime.account?.username)));
   const reload = runtime?.reload;
   const previousPath = useRef(pathname);
@@ -220,16 +221,16 @@ function PosLayout({ children, preloadRoute = null }) {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keydown", handleGlobalListArrowKeyDown);
     };
-  }, [runtime, isOwner, pathname, navigate, menuOpen, shortcutsOpen]);
+  }, [isOperational, isOwner, pathname, navigate, menuOpen, shortcutsOpen]);
   useEffect(() => {
-    if (!runtime) return undefined;
+    if (!isOperational) return undefined;
     const onOpenGlobalCatalog = (event) => {
       setGlobalCatalogSeed(typeof event.detail?.query === "string" ? event.detail.query : "");
       setGlobalCatalogOpen(true);
     };
     window.addEventListener("felix:open-global-catalog", onOpenGlobalCatalog);
     return () => window.removeEventListener("felix:open-global-catalog", onOpenGlobalCatalog);
-  }, [runtime]);
+  }, [isOperational]);
   // «Más» is a full page between the top bar and the bottom navigation, below lg only.
   useEffect(() => {
     if (!menuOpen) return undefined;
@@ -339,9 +340,9 @@ function PosLayout({ children, preloadRoute = null }) {
           <span>Más</span>
         </button>
       </nav>
-      {runtime && (
+      {isOperational && shortcutsOpen && (
         <ShortcutsDialog
-          open={shortcutsOpen}
+          open={true}
           onOpenChange={setShortcutsOpen}
           isOwner={isOwner}
           pathname={pathname}

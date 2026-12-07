@@ -18,7 +18,12 @@ var dateFmt2 = new Intl.DateTimeFormat("es-DO", {
   dateStyle: "short",
   timeStyle: "short",
 });
-function ReceiptDialog({
+function ReceiptDialog(props) {
+  if (!props.open) return null;
+  return <ReceiptDialogBody {...props} />;
+}
+
+function ReceiptDialogBody({
   sale,
   open,
   onOpenChange,

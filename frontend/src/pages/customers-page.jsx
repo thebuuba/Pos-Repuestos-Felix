@@ -104,30 +104,52 @@ function CustomersPage() {
     }
     return map;
   }, [sales]);
-  const list = customers
-    .filter((c) => runtime ? !c.isCashCustomer : c.id !== "c-000")
-    .filter((c) => {
-      const q = query.trim().toLowerCase();
-      return (
-        !q ||
+  const isOperational = Boolean(runtime);
+  const nonCashCustomers = useMemo(
+    () => customers.filter((c) => (isOperational ? !c.isCashCustomer : c.id !== "c-000")),
+    [customers, isOperational],
+  );
+  const list = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return nonCashCustomers;
+    return nonCashCustomers.filter(
+      (c) =>
         c.name.toLowerCase().includes(q) ||
         c.rnc?.includes(q) ||
-        c.phone?.includes(q)
-      );
-    });
-  const withCredit = customers.filter((c) => c.creditLimit > 0);
-  const totalOwed = customers.reduce((s, c) => s + c.balance, 0);
-  const detailCustomer = detail
-    ? (customers.find((c) => c.id === detail.id) ?? detail)
-    : null;
-  const detailDocs = detailCustomer
-    ? receivables.filter(
-        (r) => r.partyId === detailCustomer.id && balanceOf(r) > 0,
-      )
-    : [];
-  const detailSales = detailCustomer
-    ? sales.filter((s) => s.customerId === detailCustomer.id).slice(0, 6)
-    : [];
+        c.phone?.includes(q),
+    );
+  }, [nonCashCustomers, query]);
+  const { withCreditCount, totalOwed } = useMemo(() => {
+    let creditCount = 0;
+    let owed = 0;
+    for (let i = 0; i < customers.length; i++) {
+      const c = customers[i];
+      if (c.creditLimit > 0) creditCount++;
+      owed += c.balance;
+    }
+    return { withCreditCount: creditCount, totalOwed: owed };
+  }, [customers]);
+  const detailCustomer = useMemo(
+    () => (detail ? (customers.find((c) => c.id === detail.id) ?? detail) : null),
+    [detail, customers],
+  );
+  const detailDocs = useMemo(
+    () => (detailCustomer
+      ? receivables.filter((r) => r.partyId === detailCustomer.id && balanceOf(r) > 0)
+      : []),
+    [detailCustomer, receivables],
+  );
+  const detailSales = useMemo(() => {
+    if (!detailCustomer) return [];
+    const out = [];
+    for (let i = 0; i < sales.length; i++) {
+      if (sales[i].customerId === detailCustomer.id) {
+        out.push(sales[i]);
+        if (out.length >= 6) break;
+      }
+    }
+    return out;
+  }, [detailCustomer, sales]);
   return (
     <div className="space-y-6">
       <PageHeader
@@ -153,12 +175,12 @@ function CustomersPage() {
           icon={Users}
           tone="primary"
           label="Clientes registrados"
-          value={customers.filter(c => runtime ? !c.isCashCustomer : c.id !== "c-000").length}
+          value={nonCashCustomers.length}
         />
         <MiniStat
           icon={Wallet}
           label="Con crédito aprobado"
-          value={withCredit.length}
+          value={withCreditCount}
         />
         <MiniStat
           icon={HandCoins}

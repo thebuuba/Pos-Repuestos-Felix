@@ -77,12 +77,12 @@ export function sortReminders(list, now = new Date()) {
       return (b.id ?? 0) - (a.id ?? 0);
     }
     if (a.dueDate && b.dueDate && a.dueDate !== b.dueDate) {
-      return a.dueDate.localeCompare(b.dueDate);
+      return a.dueDate < b.dueDate ? -1 : 1;
     }
     if (a.dueDate && b.dueDate && a.dueTime !== b.dueTime) {
       const ta = a.dueTime || '99:99';
       const tb = b.dueTime || '99:99';
-      return ta.localeCompare(tb);
+      return ta < tb ? -1 : ta > tb ? 1 : 0;
     }
     const pa = PRIORITY_RANK[a.priority] ?? 1;
     const pb = PRIORITY_RANK[b.priority] ?? 1;

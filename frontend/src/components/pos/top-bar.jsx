@@ -60,6 +60,7 @@ function TopBar({ onBrandClick } = {}) {
   const searchRef = useRef(null);
   const searchBoxRef = useRef(null);
   const optionRefs = useRef([]);
+  const isOperational = Boolean(runtime);
   const syncing = runtime ? runtime.busy : demoSyncing;
   const connected = !runtime || runtime.connection === "connected";
   const desktop = !!window.__FELIX_DESKTOP__;
@@ -69,8 +70,8 @@ function TopBar({ onBrandClick } = {}) {
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
     document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
-    if (runtime) try { localStorage.setItem('felix-theme', dark ? 'dark' : 'light'); } catch { /* Keep the current theme in memory. */ }
-  }, [dark, !!runtime]);
+    if (isOperational) try { localStorage.setItem('felix-theme', dark ? 'dark' : 'light'); } catch { /* Keep the current theme in memory. */ }
+  }, [dark, isOperational]);
   useEffect(() => {
     const onKey = (event) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
@@ -137,7 +138,7 @@ function TopBar({ onBrandClick } = {}) {
       if (mod.ownerOnly && !isOwner) continue;
       const hay = `${mod.label} ${mod.keywords || ""} ${mod.shortcut || ""}`.toLowerCase();
       if (hay.includes(q)) {
-        const targetPath = runtime && mod.path === "/" ? "/panel" : mod.path;
+        const targetPath = isOperational && mod.path === "/" ? "/panel" : mod.path;
         items.push({ kind: "Módulo", icon: CornerDownLeft, title: mod.label, subtitle: mod.shortcut ? `Atajo ${mod.shortcut}` : "Ir a esta pantalla", to: targetPath });
         if (++modCount >= 4) break;
       }
@@ -145,13 +146,14 @@ function TopBar({ onBrandClick } = {}) {
     return items;
   };
   const searchResults = useMemo(
-    () => buildSearchResults(deferredSearchQuery),
-    [deferredSearchQuery, products, customers, suppliers, sales, isOwner],
+    () => (searchOpen ? buildSearchResults(deferredSearchQuery) : []),
+    [searchOpen, deferredSearchQuery, products, customers, suppliers, sales, isOwner, isOperational],
   );
   const totalProductMatches = useMemo(() => {
+    if (!searchOpen) return products.length;
     const clean = deferredSearchQuery.trim();
     return clean ? countMatchingProducts(products, clean) : products.length;
-  }, [products, deferredSearchQuery]);
+  }, [searchOpen, products, deferredSearchQuery]);
   useEffect(() => {
     setHighlight((h) => (searchResults.length === 0 ? 0 : Math.min(h, searchResults.length - 1)));
   }, [searchResults.length]);

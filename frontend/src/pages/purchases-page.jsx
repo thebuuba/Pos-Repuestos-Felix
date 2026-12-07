@@ -101,6 +101,7 @@ function PurchasesPage() {
       : await runWithPin({
           title: "Autorizar cambios en artículo",
           description: `${product.code} · ${product.name}`,
+          retryKey: payload,
           execute: (authPin) => saveProduct(authPin ? { ...payload, authPin } : payload),
         });
     const targetId = isCreate ? (result?.result?.id ?? result?.id) : product.id;
@@ -195,6 +196,7 @@ function PurchasesPage() {
     return runWithPin({
       title: "Autorizar cambio de mínimo",
       description: `${product.code} · ${product.name}`,
+      retryKey: payload,
       execute: (authPin) => saveProduct(authPin ? { ...payload, authPin } : payload),
     });
   } : null;
@@ -360,6 +362,7 @@ function PurchasesPage() {
                 result = await runWithPin({
                   title: "Autorizar cambios en artículo",
                   description: `${p.code} · ${p.name}`,
+                  retryKey: p,
                   tryDirectFirst: inlineCandidate,
                   fallbackDescription: inlineCandidate
                     ? `Vas a guardar existencia: ${formatNumber(Number(p.stock))} uds. en ${p.code}. Si pusiste tu PIN al final del número, cancela y corrígelo.`

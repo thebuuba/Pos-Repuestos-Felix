@@ -179,20 +179,42 @@ export async function reminderOperation(client, method, target, body, actor, occ
     : (fechaLimite ? (existing.hora_limite ?? '') : '');
   const prioridad = Object.hasOwn(body, 'prioridad') ? parsePriority(body.prioridad, existing.prioridad) : existing.prioridad;
   const estado = Object.hasOwn(body, 'estado') ? parseStatus(body.estado, existing.estado) : existing.estado;
-  const clienteId = Object.hasOwn(body, 'clienteId')
-    ? await resolveOptionalLink(client, 'clientes', body.clienteId, 'un cliente')
-    : (existing.cliente_id == null ? null : Number(existing.cliente_id));
-  if (!isOwner(actor?.role) && Object.hasOwn(body, 'suplidorId')) {
-    const nextSup = body.suplidorId === null || body.suplidorId === '' ? null : id(body.suplidorId, 'un suplidor');
-    const prevSup = existing.suplidor_id == null ? null : Number(existing.suplidor_id);
-    if (nextSup !== prevSup) fail('Tu cuenta de cajero no puede vincular recordatorios a suplidores.', 403);
+  const prevCli = existing.cliente_id == null ? null : Number(existing.cliente_id);
+  const prevSup = existing.suplidor_id == null ? null : Number(existing.suplidor_id);
+  const prevProd = existing.producto_id == null ? null : Number(existing.producto_id);
+
+  let clienteId = prevCli;
+  if (Object.hasOwn(body, 'clienteId')) {
+    const nextCli = body.clienteId === undefined || body.clienteId === null || body.clienteId === ''
+      ? null
+      : id(body.clienteId, 'un cliente');
+    clienteId = nextCli === prevCli
+      ? prevCli
+      : await resolveOptionalLink(client, 'clientes', nextCli, 'un cliente');
   }
-  const suplidorId = Object.hasOwn(body, 'suplidorId')
-    ? await resolveOptionalLink(client, 'suplidores', body.suplidorId, 'un suplidor')
-    : (existing.suplidor_id == null ? null : Number(existing.suplidor_id));
-  const productoId = Object.hasOwn(body, 'productoId')
-    ? await resolveOptionalLink(client, 'productos', body.productoId, 'un artículo')
-    : (existing.producto_id == null ? null : Number(existing.producto_id));
+
+  let suplidorId = prevSup;
+  if (Object.hasOwn(body, 'suplidorId')) {
+    const nextSup = body.suplidorId === undefined || body.suplidorId === null || body.suplidorId === ''
+      ? null
+      : id(body.suplidorId, 'un suplidor');
+    if (!isOwner(actor?.role) && nextSup !== prevSup) {
+      fail('Tu cuenta de cajero no puede vincular recordatorios a suplidores.', 403);
+    }
+    suplidorId = nextSup === prevSup
+      ? prevSup
+      : await resolveOptionalLink(client, 'suplidores', nextSup, 'un suplidor');
+  }
+
+  let productoId = prevProd;
+  if (Object.hasOwn(body, 'productoId')) {
+    const nextProd = body.productoId === undefined || body.productoId === null || body.productoId === ''
+      ? null
+      : id(body.productoId, 'un artículo');
+    productoId = nextProd === prevProd
+      ? prevProd
+      : await resolveOptionalLink(client, 'productos', nextProd, 'un artículo');
+  }
 
   let completadoPor = existing.completado_por ?? null;
   let keepCompletedAt = false;

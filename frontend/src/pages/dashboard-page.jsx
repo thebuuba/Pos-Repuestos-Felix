@@ -26,6 +26,7 @@ function pctChange(now, before) {
 function DashboardPage({ reference }) {
   const { sales, receivables, customers, settings, cashSession, auditLog = [], fetchAuditLog, runtime } = usePosStore();
   const [reprintSale, setReprintSale] = useState(null);
+  const isOperational = Boolean(runtime);
   const isOwner = !runtime || runtime.isOwner;
   const end = businessDay();
   const lastWeekDay = shiftDay(end, -7);
@@ -42,14 +43,14 @@ function DashboardPage({ reference }) {
       salesLastWeek: totalLastWeek,
       avgToday: averageAmount(totalToday, todayRows.length),
       avgLastWeek: averageAmount(totalLastWeek, lastWeekRows.length),
-      breakdown: paymentGroups(todayRows, Boolean(runtime)).map((group, index) => ({
+      breakdown: paymentGroups(todayRows, isOperational).map((group, index) => ({
         label: group.label, value: group.total, className: barColors[index % barColors.length],
       })),
       recent: sales.slice(0, 5).map((s) => ({
         id: s.id, invoice: s.number, customer: s.customerName, comprobante: s.ncf ?? s.comprobante,
         method: paymentLabel(s), items: Number(sumAmounts(s.lines.map(line => line.quantity))).toLocaleString("es-DO"),
         amount: s.total,
-        time: !runtime
+        time: !isOperational
           ? (formatTime(s.date) || formatDate(s.date))
           : businessDay(s.date) === end
             ? (formatTime(s.createdAt || s.date) || formatDate(s.date))
@@ -57,11 +58,11 @@ function DashboardPage({ reference }) {
         status: s.status,
       })),
     };
-  }, [sales, end, lastWeekDay, runtime]);
+  }, [sales, end, lastWeekDay, isOperational]);
   const { balanceCount, balanceSum } = useMemo(() => {
-    const list = runtime ? customers.map(c => c.balance).filter(v => v > 0) : receivables.map(balanceOf).filter(v => v > 0);
+    const list = isOperational ? customers.map(c => c.balance).filter(v => v > 0) : receivables.map(balanceOf).filter(v => v > 0);
     return { balanceCount: list.length, balanceSum: sumAmounts(list) };
-  }, [runtime, customers, receivables]);
+  }, [isOperational, customers, receivables]);
   const activity = useMemo(() => reference?.activity ?? monthlyActivity(sales, end), [reference, sales, end]);
   const peak = useMemo(() => reference?.peak ?? peakHoursActivity(sales, end), [reference, sales, end]);
   const weekday = utcWeekdayFmt.format(new Date(lastWeekDay));

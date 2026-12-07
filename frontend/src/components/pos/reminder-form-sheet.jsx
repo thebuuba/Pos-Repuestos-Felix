@@ -69,7 +69,11 @@ export function ReminderFormSheet({
 
   const customersById = useMemo(() => new Map(customers.map((c) => [c.id, c])), [customers]);
   const suppliersById = useMemo(() => new Map(suppliers.map((s) => [s.id, s])), [suppliers]);
-  const productsById = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
+  const productsById = useMemo(() => {
+    const map = new Map();
+    for (let i = 0; i < products.length; i++) map.set(products[i].id, products[i]);
+    return map;
+  }, [products]);
 
   const linkChoices = useMemo(() => {
     const q = linkQuery.trim().toLowerCase();
