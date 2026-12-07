@@ -135,6 +135,7 @@ export function SaleDraftProvider({ children }) {
   const [holdLastSavedAt, setHoldLastSavedAt] = useState(null);
   const holdBusyRef = useRef(false);
   const autoSaveTimerRef = useRef(null);
+  const lastFailedAutoSaveRef = useRef(null);
   const autoSavePromiseRef = useRef(null);
   const heldSalesRef = useRef([]);
   const activeHoldVersionRef = useRef(activeHoldVersion);
@@ -370,8 +371,25 @@ export function SaleDraftProvider({ children }) {
       !sameHoldItems(liveHold.items, payloadItems);
 
     if (!differs) {
+      lastFailedAutoSaveRef.current = null;
       setHoldSyncState("saved");
       setHoldLastSavedAt(liveHold.updatedAt || liveHold.createdAt || null);
+      return undefined;
+    }
+    const attemptSignature = JSON.stringify({
+      id: liveHold.id,
+      version: liveHold.version,
+      label: resolvedLabel,
+      customerId: customerId ?? null,
+      comprobante,
+      condition,
+      paymentMethod,
+      discountMode: holdDiscountMode,
+      discountValue: holdDiscountValue,
+      items: payloadItems,
+    });
+    if (lastFailedAutoSaveRef.current === attemptSignature) {
+      setHoldSyncState("error");
       return undefined;
     }
     if (autoSavePromiseRef.current) return undefined;
@@ -397,6 +415,7 @@ export function SaleDraftProvider({ children }) {
         items: payloadItems,
       })
         .then((res) => {
+          lastFailedAutoSaveRef.current = null;
           const updated = res?.state?.ventasEspera?.find((h) => h.id === latestHold.id);
           if (updated) {
             activeHoldVersionRef.current = updated.version;
@@ -410,6 +429,7 @@ export function SaleDraftProvider({ children }) {
           if (!cancelled) setHoldSyncState("saved");
         })
         .catch(() => {
+          lastFailedAutoSaveRef.current = attemptSignature;
           if (!cancelled) setHoldSyncState("error");
         })
         .finally(() => {

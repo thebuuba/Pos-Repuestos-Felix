@@ -795,10 +795,11 @@ function matchesPacket(proof, packet) {
     proof.method === packet.method && proof.path === packet.path;
 }
 
-function checkConfirmation(snapshot, packet, resource, expected, payload) {
+function checkConfirmation(snapshot, packet, resource, expected, payload, { newerRevisionFallback = false } = {}) {
   const proof = snapshot.confirmation;
   const target = snapshot.result?.id;
   const isReturn = resource === 'ventas/devolver';
+  const allowSubsequentState = Boolean(proof?.replayed || newerRevisionFallback);
   if (!matchesPacket(proof, packet) || typeof proof.replayed !== 'boolean' ||
       !id(target) || (expected !== null && (isReturn ? snapshot.result?.ventaId !== expected : target !== expected))) throw new Error(unconfirmed);
 
@@ -807,7 +808,7 @@ function checkConfirmation(snapshot, packet, resource, expected, payload) {
       packet.baseRevision < 0 || snapshot.revision <= packet.baseRevision)) throw new Error(unconfirmed);
   const restoreMatch = /^(productos|clientes|suplidores|formulas)\/restaurar$/.exec(resource);
   if (restoreMatch) {
-    if (!proof.replayed) {
+    if (!allowSubsequentState) {
       const list = snapshot.state[restoreMatch[1]] || [];
       const row = list.find(item => item.id === target);
       if (!row || row.version !== payload.version + 1) throw new Error(unconfirmed);
@@ -815,14 +816,14 @@ function checkConfirmation(snapshot, packet, resource, expected, payload) {
     return;
   }
   if (resource === 'ventas/anular') {
-    if (!proof.replayed) {
+    if (!allowSubsequentState) {
       const row = snapshot.state.facturas.find(item => item.id === target);
       if (!row || row.estado !== 'anulada') throw new Error(unconfirmed);
     }
     return;
   }
   if (resource === 'ventas/devolver') {
-    if (!proof.replayed) {
+    if (!allowSubsequentState) {
       const row = snapshot.state.facturas.find(item => item.id === snapshot.result.ventaId);
       if (!row || row.version !== payload.version + 1 || !(row.devoluciones || []).some(d => d.id === target)) {
         throw new Error(unconfirmed);
@@ -831,7 +832,7 @@ function checkConfirmation(snapshot, packet, resource, expected, payload) {
     return;
   }
   if (resource === 'compras/anular') {
-    if (!proof.replayed) {
+    if (!allowSubsequentState) {
       const row = snapshot.state.compras.find(item => item.id === target);
       if (!row || row.estado !== 'anulada') throw new Error(unconfirmed);
     }
@@ -843,7 +844,7 @@ function checkConfirmation(snapshot, packet, resource, expected, payload) {
       if (!id(saleId)) throw new Error(unconfirmed);
       if (!snapshot.state.facturas.some(item => item.id === saleId)) throw new Error(unconfirmed);
     }
-    if (!proof.replayed) {
+    if (!allowSubsequentState) {
       const row = (snapshot.state.cuentasTaller || []).find(item => item.id === target);
       if (!row) throw new Error(unconfirmed);
       if (resource === 'taller' && row.version !== 1) throw new Error(unconfirmed);
@@ -854,18 +855,18 @@ function checkConfirmation(snapshot, packet, resource, expected, payload) {
     return;
   }
   if (resource === 'cuentas/cobros' || resource === 'cuentas/pagos') {
-    if (!proof.replayed && !(snapshot.state.abonos || []).some(item => item.id === target)) throw new Error(unconfirmed);
+    if (!allowSubsequentState && !(snapshot.state.abonos || []).some(item => item.id === target)) throw new Error(unconfirmed);
     return;
   }
   if (resource === 'ncf') {
-    if (!proof.replayed && !(snapshot.state.secuenciasNcf || []).some(item => item.id === target && item.tipo === payload.tipo)) throw new Error(unconfirmed);
+    if (!allowSubsequentState && !(snapshot.state.secuenciasNcf || []).some(item => item.id === target && item.tipo === payload.tipo)) throw new Error(unconfirmed);
     return;
   }
   if (resource.startsWith('caja/')) {
     if (!validCash(snapshot.state.caja)) throw new Error(unconfirmed);
     // A replay may now show a later turn; the durable receipt proves the original command.
     if (resource === 'caja/cerrar' && (target !== payload.cajaId || snapshot.result.counted !== Number(payload.conteo))) throw new Error(unconfirmed);
-    if (!proof.replayed) {
+    if (!allowSubsequentState) {
       const cash = snapshot.state.caja;
       if (resource === 'caja/abrir' && (!cash.session.open || cash.session.id !== target || cash.session.openingAmount !== Number(payload.monto))) throw new Error(unconfirmed);
       if (resource === 'caja/movimiento' && !cash.movements.some(row => row.id === target && row.sessionId === payload.cajaId &&
@@ -895,18 +896,18 @@ function checkConfirmation(snapshot, packet, resource, expected, payload) {
         throw new Error(unconfirmed);
       }
     }
-    if (sale && !proof.replayed && payload.esperaId != null &&
+    if (sale && !allowSubsequentState && payload.esperaId != null &&
         (snapshot.state.ventasEspera || []).some(h => h.id === payload.esperaId)) {
       throw new Error(unconfirmed);
     }
-    if (!sale && !proof.replayed && payload.esperaCompraId != null &&
+    if (!sale && !allowSubsequentState && payload.esperaCompraId != null &&
         (snapshot.state.comprasEspera || []).some(h => h.id === payload.esperaCompraId)) {
       throw new Error(unconfirmed);
     }
     return;
   }
   // Mutable catalog rows can reflect subsequent edits and deactivations on a replay.
-  if (proof.replayed) return;
+  if (allowSubsequentState) return;
   const stateKey = resource === 'espera' ? 'ventasEspera' : resource === 'compras-espera' ? 'comprasEspera' : resource;
   const row = resource === 'configuracion' ? snapshot.state.configuracion : (snapshot.state[stateKey] || []).find(item => item.id === target);
   if (packet.method === 'DELETE') {
@@ -941,9 +942,17 @@ export function createPosClient() {
     return { signal: controller.signal, close: () => clearTimeout(timer) };
   }
 
+  function isAutoRecoverable(packet) {
+    if (!packet) return false;
+    if (packet.method === 'POST' && packet.path === '/api/ventas') return true;
+    // Background draft auto-saves (held sales/purchases) recover automatically so they never strand the POS.
+    if (packet.method === 'PUT' && /^\/api\/(?:espera|compras-espera)\/\d+$/.test(packet.path)) return true;
+    return false;
+  }
+
   function recoveryPacket() {
     const packet = state.pending ?? awaiting.values().next().value;
-    return packet?.method === 'POST' && packet.path === '/api/ventas' && !stopped.has(packet.id) && (attempts.get(packet.id) ?? 0) < retryDelays.length &&
+    return isAutoRecoverable(packet) && !stopped.has(packet.id) && (attempts.get(packet.id) ?? 0) < retryDelays.length &&
       state.snapshot?.databaseId === packet.databaseId ? packet : null;
   }
 
@@ -1062,12 +1071,12 @@ export function createPosClient() {
     }
   }
 
-  function readSnapshot({ fresh = false, background = false } = {}) {
+  function readSnapshot({ fresh = false, background = false, conditional = false } = {}) {
     if (state.authenticationRequired) return Promise.reject(new Error('Inicia sesión para acceder al sistema.'));
     if (reading && !fresh) return reading;
     const sequence = ++issued;
     const job = working(async () => {
-      const bypassCache = fresh || skipInitialCache;
+      const bypassCache = (fresh && !conditional) || skipInitialCache;
       skipInitialCache = false;
       const [_, cached] = await Promise.all([
         readPending(),
@@ -1152,10 +1161,21 @@ export function createPosClient() {
   }
 
   async function send(packet, exactRetry = false, recovered = false) {
-    const { resource, target: expected } = checkTarget(packet.method, packet.path);
-    const { databaseId, ...payload } = JSON.parse(packet.body);
-    if (packet.databaseId !== databaseId || !uuid.test(packet.id)) throw new Error(unconfirmed);
-    checkPayload(packet.method, resource, payload);
+    let resource, expected, payload;
+    try {
+      ({ resource, target: expected } = checkTarget(packet.method, packet.path));
+      const parsed = JSON.parse(packet.body);
+      const { databaseId, ...rest } = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+      if (packet.databaseId !== databaseId || !uuid.test(packet.id)) throw new Error(unconfirmed);
+      checkPayload(packet.method, resource, rest);
+      payload = rest;
+    } catch (cause) {
+      if (packet?.id) {
+        stopped.add(packet.id);
+        set({ recoveryIssue: { operationId: packet.id, message: cause.message, invalidPacket: true } });
+      }
+      throw cause;
+    }
     checkGeneration(packet.databaseId);
     const remember = !recovered || awaiting.has(packet.id) || state.saleOperationId === packet.id;
     // A crashed tab releases its lock. Its durable "sending" marker still
@@ -1196,8 +1216,9 @@ export function createPosClient() {
           const body = await serviceError(received);
           const proven = [400, 403, 404, 409].includes(received.status) && matchesPacket(body?.rejection, sending);
           // Even an unproven conflict may announce a restored generation.
+          // Conditional fresh read verifies the live generation with 304 (0 bytes) when unchanged.
           if (proven || received.status === 409) {
-            const observed = await readSnapshot({ fresh: true }).catch(() => null);
+            const observed = await readSnapshot({ fresh: true, conditional: true }).catch(() => null);
             if (proven && observed?.databaseId === sending.databaseId) {
               await updatePending(current => {
                 checkGeneration(sending.databaseId);
@@ -1213,11 +1234,17 @@ export function createPosClient() {
         const raw = await received.json();
         let snapshot;
         let responseTag = received.headers.get('ETag');
+        let newerRevisionFallback = false;
         if (raw?.delta === true) {
+          let merged = null;
           if (state.snapshot?.databaseId === raw.databaseId && state.snapshot.revision === raw.baseRevision) {
-            snapshot = mergeDelta(state.snapshot, raw);
+            try { merged = mergeDelta(state.snapshot, raw); } catch { merged = null; }
+          }
+          if (merged) {
+            snapshot = merged;
           } else {
             const fresh = await readSnapshot({ fresh: true, background: true });
+            newerRevisionFallback = Number.isSafeInteger(raw.revision) && fresh.revision > raw.revision;
             snapshot = {
               ...fresh,
               result: raw.result,
@@ -1231,7 +1258,7 @@ export function createPosClient() {
           snapshot = checkSnapshot(expandCompactSnapshot(raw));
         }
         if (snapshot.databaseId !== sending.databaseId) throw new Error(changedDatabase);
-        checkConfirmation(snapshot, sending, resource, expected, payload);
+        checkConfirmation(snapshot, sending, resource, expected, payload, { newerRevisionFallback });
         checkGeneration(sending.databaseId);
         apply(snapshot, responseTag, request);
         await updatePending(current => current?.id === sending.id ? null : current);
@@ -1308,17 +1335,18 @@ export function createPosClient() {
     return records.sort((a, b) => (b.archivedAt > a.archivedAt ? 1 : b.archivedAt < a.archivedAt ? -1 : 0));
   }
 
-  function archivePending({ operationId, databaseId, acknowledged, reviewedPacket } = {}) {
+  function archivePending({ operationId, databaseId, acknowledged, reviewedPacket, allowSameDatabase = false } = {}) {
     return working(async () => {
       if (acknowledged !== true) throw new Error('Confirma que has revisado la solicitud y su posible resultado.');
       checkGeneration(databaseId);
       const reviewed = reviewedPacket ?? state.pending;
       if (!reviewed || reviewed.id !== operationId) throw new Error('La solicitud pendiente cambió. Repite la revisión.');
-      if (reviewed.databaseId === databaseId) throw new Error('Esta solicitud corresponde a la base actual. Reintenta su confirmación.');
+      const sameDatabase = reviewed.databaseId === databaseId;
+      if (sameDatabase && !allowSameDatabase) throw new Error('Esta solicitud corresponde a la base actual. Reintenta su confirmación.');
       return navigator.locks.request('repuestos-felix-envio-' + operationId, { ifAvailable: true }, async lock => {
         if (!lock) throw new Error('Otra pestaña está enviando esta solicitud. Espera antes de archivarla.');
         // Never release the journal based only on a cached or obsolete generation.
-        const observed = await readSnapshot({ fresh: true, background: true });
+        const observed = await readSnapshot({ fresh: true, background: true, conditional: true });
         if (observed.databaseId !== databaseId) throw new Error(changedDatabase);
         const record = await archiveJournal(current => {
           checkGeneration(databaseId);
@@ -1326,7 +1354,7 @@ export function createPosClient() {
             throw new Error('La solicitud pendiente cambió. Repite la revisión.');
           }
           return { packet: current, archivedAt: new Date().toISOString(), currentDatabaseId: databaseId,
-            currentDatabaseLabel: state.snapshot.databaseLabel, reason: 'database-changed', acknowledged: true };
+            currentDatabaseLabel: state.snapshot.databaseLabel, reason: sameDatabase ? 'user-reviewed' : 'database-changed', acknowledged: true };
         });
         awaiting.delete(operationId);
         attempts.delete(operationId);
@@ -1337,7 +1365,11 @@ export function createPosClient() {
           set({ saleOperationId: null });
         }
         await readPending();
-        set({ error: null, recoveryIssue: null });
+        set({
+          error: null,
+          recoveryIssue: null,
+          ...(sameDatabase ? { resolution: { operationId, databaseId, path: reviewed.path, error: 'Solicitud archivada. Comprueba el historial antes de volver a registrar esta operación.' } } : {}),
+        });
         if (!disposed) changes.postMessage(null);
         return record;
       });

@@ -290,7 +290,7 @@ export function usePinAuthorization(pinEditActive) {
       try {
         return await invokeWithRetryTracking(execute, undefined, retryKey);
       } catch (err) {
-        if (err?.code !== "PIN_REQUIRED" && err?.code !== "PIN_INVALID") {
+        if (err?.uncertain || (err?.code !== "PIN_REQUIRED" && err?.code !== "PIN_INVALID")) {
           throw err;
         }
         return new Promise((resolve, reject) => {
@@ -312,7 +312,7 @@ export function usePinAuthorization(pinEditActive) {
       try {
         return await invokeWithRetryTracking(execute, cached, retryKey);
       } catch (err) {
-        if (err?.code !== "PIN_INVALID" && err?.code !== "PIN_REQUIRED") {
+        if (err?.uncertain || (err?.code !== "PIN_INVALID" && err?.code !== "PIN_REQUIRED")) {
           throw err;
         }
         clearCachedEditPin();
@@ -354,7 +354,7 @@ export function usePinAuthorization(pinEditActive) {
       current.resolve(result);
     } catch (err) {
       setBusy(false);
-      if (err?.code === "PIN_INVALID" || err?.code === "PIN_REQUIRED") {
+      if (!err?.uncertain && (err?.code === "PIN_INVALID" || err?.code === "PIN_REQUIRED")) {
         clearCachedEditPin();
         setError(err.message || "PIN incorrecto.");
         return;

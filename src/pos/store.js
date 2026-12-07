@@ -1773,7 +1773,13 @@ export async function writeOperation(pool, method, path, body, key, databaseLabe
     const previous = (await client.query('SELECT tipo,huella,resultado FROM pos_privado.solicitudes WHERE clave=$1', [key])).rows[0];
     let result, metadata, newRevision = null, priorMovementId = null, auditRow = null;
     if (previous) {
-      if (previous.tipo !== type || previous.huella !== fingerprint) fail('Esta clave ya se usó para otra operación.', 409);
+      if (previous.tipo !== type || previous.huella !== fingerprint) {
+        const conflict = new OperationError('Esta clave ya se usó para otra operación.', 409);
+        if (body.databaseId === system.database_id) {
+          conflict.rejection = { operationId: key, databaseId: body.databaseId, method, path };
+        }
+        throw conflict;
+      }
       // Ordinary writes hold this row through COMMIT. A replay must likewise
       // freeze committed revisions while reading the multi-table response.
       const replaySystem = (await client.query('SELECT database_id FROM pos_privado.sistema WHERE id=1 FOR SHARE')).rows[0];
@@ -1806,7 +1812,17 @@ export async function writeOperation(pool, method, path, body, key, databaseLabe
     if (context.versionOnly) {
       payload = await snapshotVersion(client, databaseLabel);
     } else if (!previous && !context.represent && Number.isSafeInteger(context.deltaBaseRevision) && newRevision === context.deltaBaseRevision + 1) {
-      payload = (await buildDelta(client, method, path, body, result, databaseLabel, context.deltaBaseRevision, priorMovementId, auditRow)) ?? await snapshot(client, databaseLabel, { compact: Boolean(context.compact) });
+      let deltaPayload = null;
+      await client.query('SAVEPOINT felix_delta');
+      try {
+        deltaPayload = await buildDelta(client, method, path, body, result, databaseLabel, context.deltaBaseRevision, priorMovementId, auditRow);
+        await client.query('RELEASE SAVEPOINT felix_delta');
+      } catch {
+        await client.query('ROLLBACK TO SAVEPOINT felix_delta');
+        await client.query('RELEASE SAVEPOINT felix_delta');
+        deltaPayload = null;
+      }
+      payload = deltaPayload ?? await snapshot(client, databaseLabel, { compact: Boolean(context.compact) });
     } else {
       payload = await snapshot(client, databaseLabel, { compact: Boolean(context.compact) });
     }

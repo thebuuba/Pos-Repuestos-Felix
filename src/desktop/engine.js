@@ -223,14 +223,15 @@ export class DesktopEngine {
       if (path === '/api/restore') throw failure('La restauración administrativa se realiza en el servidor con las operaciones sincronizadas.');
       if (body.databaseId !== this.ledger.get('databaseId')) throw failure('La base cambió. Actualiza antes de continuar.');
       const fingerprint = createHash('sha256').update(canonical({ method, path, body, actor: actor.id })).digest('hex');
+      const localRejection = { operationId, databaseId: body.databaseId, method, path };
       const previous = this.ledger.operation(operationId);
       if (previous) {
-        if (previous.status === 'archived') throw failure('Esta operación fue archivada para revisión; consulta el historial conservado.');
-        if (previous.fingerprint !== fingerprint) throw failure('Esta clave ya corresponde a otra operación.');
+        if (previous.status === 'archived') throw Object.assign(failure('Esta operación fue archivada para revisión; consulta el historial conservado.'), { rejection: localRejection });
+        if (previous.fingerprint !== fingerprint) throw Object.assign(failure('Esta clave ya corresponde a otra operación.'), { rejection: localRejection });
         return { ...await this.snapshot({ compact: Boolean(options.compact) }), result: previous.record.result,
           confirmation: { operationId, databaseId: body.databaseId, method, path, replayed: true }, localReceipt: operationId };
       }
-      if (this.ledger.get('reconciliation')) throw failure('Hay una revisión de pendientes en curso. Reanúdala antes de registrar nuevas operaciones.');
+      if (this.ledger.get('reconciliation')) throw Object.assign(failure('Hay una revisión de pendientes en curso. Reanúdala antes de registrar nuevas operaciones.'), { rejection: localRejection });
       const beforeIds = this.ledger.tableIds();
       const beforeCashHead = isCashSyncOperation(path, body) ? cashHeadFromBackup(this.ledger.cashTables()) : null;
       // Reloj monótono: evita que un desfase de segundos en Windows genere un occurredAt anterior al turno o a la última operación.

@@ -167,7 +167,7 @@ function normalizeHeldListPriceDraft(raw) {
   const parsed = evaluatePurchaseDivision(trimmed);
   if (parsed.isExpression) {
     if (parsed.error) return "";
-    const compact = trimmed.replace(/\s*\/\s*/, "/");
+    const compact = `${parsed.numerator}/${parsed.divisor}`;
     return compact.length <= 40 ? compact : normalizeHeldMoneyDraft(parsed.exactValue);
   }
   return normalizeHeldMoneyDraft(trimmed);
@@ -291,6 +291,7 @@ function PurchaseEntryForm({
   const heldPurchasesRef = useRef(heldPurchases);
   heldPurchasesRef.current = heldPurchases;
   const autoSaveTimerRef = useRef(null);
+  const lastFailedAutoSaveRef = useRef(null);
   const autoSavePromiseRef = useRef(null);
   const [localRestockOpen, setLocalRestockOpen] = useState(false);
   const isRestockDialogOpen = onRestockOpenChange ? restockOpen : localRestockOpen;
@@ -497,6 +498,7 @@ function PurchaseEntryForm({
   };
   const handleEditProduct = (product, initialOverrides = null, meta = {}) => {
     if (!onEditProduct || locked) return;
+    flushHeldAutoSave().catch(() => {});
     onEditProduct(product ?? null, (updated) => {
       applyUpdatedCatalogProduct(product ?? null, updated, {
         syncRowAmounts: true,
@@ -512,6 +514,7 @@ function PurchaseEntryForm({
     if (isNewLine && (!String(line.code ?? "").trim() || !String(line.name ?? "").trim())) return;
     setSavingCatalogKey(line.key);
     try {
+      await flushHeldAutoSave();
       const resolvedCost = cleanPurchaseDecimal(resolvePurchaseMoneyInput(line.cost));
       const cleanMin = line.minStock !== undefined && String(line.minStock).trim() !== ""
         ? purchaseDecimal(String(line.minStock).trim())
@@ -559,6 +562,7 @@ function PurchaseEntryForm({
     if (!onQuickSaveProduct || !match || entryError || locked || savingCatalogKey) return;
     setSavingCatalogKey("entry");
     try {
+      await flushHeldAutoSave();
       const resolvedCost = cleanPurchaseDecimal(resolvePurchaseMoneyInput(entry.cost));
       const cleanMin = entry.minStock !== undefined && String(entry.minStock).trim() !== ""
         ? purchaseDecimal(String(entry.minStock).trim())
@@ -1414,8 +1418,14 @@ function PurchaseEntryForm({
       !sameHeldPurchaseItems(liveHold.items, payload.items);
 
     if (!differs) {
+      lastFailedAutoSaveRef.current = null;
       setHoldSyncState("saved");
       setHoldLastSavedAt(liveHold.updatedAt || liveHold.createdAt || null);
+      return undefined;
+    }
+    const attemptSignature = JSON.stringify({ id: liveHold.id, version: liveHold.version, ...payload });
+    if (lastFailedAutoSaveRef.current === attemptSignature) {
+      setHoldSyncState("error");
       return undefined;
     }
     if (autoSavePromiseRef.current) return undefined;
@@ -1434,6 +1444,7 @@ function PurchaseEntryForm({
         ...payload,
       })
         .then((res) => {
+          lastFailedAutoSaveRef.current = null;
           const updated = res?.state?.comprasEspera?.find((h) => h.id === latestHold.id);
           if (updated) {
             activeHoldVersionRef.current = updated.version;
@@ -1447,6 +1458,7 @@ function PurchaseEntryForm({
           if (!cancelled) setHoldSyncState("saved");
         })
         .catch(() => {
+          lastFailedAutoSaveRef.current = attemptSignature;
           if (!cancelled) setHoldSyncState("error");
         })
         .finally(() => {

@@ -14,13 +14,23 @@ import { PwaProvider, PwaNotice } from './pwa.jsx';
 import { DesktopUpdateNotice } from './desktop-status.jsx';
 
 const dateLabel = value => formatBusinessDateTime(value);
-const operations = { ventas: 'Venta', 'ventas/anular': 'Anulación de venta', compras: 'Compra', 'compras/anular': 'Anulación de compra', productos: 'Artículo',
-  clientes: 'Cliente', suplidores: 'Suplidor', formulas: 'Fórmula de precios', recordatorios: 'Recordatorio', configuracion: 'Configuración',
+const operations = { ventas: 'Venta', 'ventas/anular': 'Anulación de venta', 'ventas/devolver': 'Devolución de venta',
+  compras: 'Compra', 'compras/anular': 'Anulación de compra', productos: 'Artículo', 'productos/restaurar': 'Restauración de artículo',
+  clientes: 'Cliente', 'clientes/restaurar': 'Restauración de cliente', suplidores: 'Suplidor', 'suplidores/restaurar': 'Restauración de suplidor',
+  formulas: 'Fórmula de precios', 'formulas/restaurar': 'Restauración de fórmula', recordatorios: 'Recordatorio',
+  espera: 'Venta en espera', 'compras-espera': 'Compra en espera', configuracion: 'Configuración',
   ncf: 'Secuencia NCF', 'cuentas/cobros': 'Cobro a cliente', 'cuentas/pagos': 'Pago a suplidor',
   taller: 'Cuenta de taller', 'taller/despachar': 'Despacho de taller', 'taller/devolver': 'Devolución de taller',
   'taller/cancelar': 'Cancelación de cuenta de taller', 'taller/facturar': 'Cobro de cuenta de taller',
   'caja/abrir': 'Apertura de caja', 'caja/cerrar': 'Cierre de caja', 'caja/movimiento': 'Movimiento de caja' };
 const OWNER_ONLY_ROUTES = new Set(['/compras', '/suplidores', '/reportes', '/cuentas-por-pagar']);
+
+function packetLabel(packet) {
+  const resource = packet?.path?.slice(5).replace(/\/\d+(?=\/|$)/g, '');
+  const base = operations[resource] ?? 'Solicitud';
+  const suffix = packet?.method === 'DELETE' ? ' · Eliminación' : packet?.method === 'PUT' ? ' · Cambio' : '';
+  return base + suffix;
+}
 
 function OwnerOnlyNotice() {
   return (
@@ -42,19 +52,23 @@ function PacketDetails({ packet }) {
     const parsed = JSON.parse(packet.body);
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) payload = parsed;
   } catch { /* Preserve a malformed legacy packet for manual review. */ }
-  const resource = packet.path?.slice(5).replace(/\/\d+(?=\/|$)/g, '');
+  const visibleItems = Array.isArray(payload.items) ? payload.items.slice(0, 10) : [];
+  const hiddenCount = Array.isArray(payload.items) ? Math.max(0, payload.items.length - visibleItems.length) : 0;
   return <div className="space-y-2 text-sm" style={{ overflowWrap: 'anywhere' }}>
-    <p className="font-semibold">{operations[resource] ?? 'Solicitud'}{packet.method === 'DELETE' ? ' · Eliminación' : packet.method === 'PUT' ? ' · Cambio' : ''}</p>
+    <p className="font-semibold">{packetLabel(packet)}</p>
     <dl className="space-y-1">
       <div><dt className="text-muted-foreground">Fecha de solicitud</dt><dd>{dateLabel(packet.createdAt)}</dd></div>
     </dl>
+    {payload.etiqueta && <p>Referencia: {payload.etiqueta}</p>}
+    {payload.titulo && <p>{payload.titulo}</p>}
     {payload.nombre && <p>{payload.nombre}</p>}
     {payload.codigo && <p>Código: {payload.codigo}</p>}
     {payload.numero && <p>Factura del suplidor: {payload.numero}</p>}
+    {payload.numeroFactura && <p>Factura del suplidor: {payload.numeroFactura}</p>}
     {payload.concepto && <p>{payload.concepto}</p>}
-    {Array.isArray(payload.items) && <ul className="space-y-1">{payload.items.map((item, index) => <li key={index}>
+    {visibleItems.length > 0 && <ul className="space-y-1">{visibleItems.map((item, index) => <li key={index}>
       {item.nombre || item.codigo || `Artículo ${index + 1} (descripción no conservada)`} · Cantidad: {item.cantidad}
-    </li>)}</ul>}
+    </li>)}{hiddenCount > 0 && <li className="text-muted-foreground">{`… y ${hiddenCount} ${hiddenCount === 1 ? 'artículo más' : 'artículos más'}`}</li>}</ul>}
     {Object.entries({ monto: 'Monto', conteo: 'Conteo', costo: 'Costo', precio1: 'Precio 1', stock: 'Existencia' })
       .filter(([key]) => payload[key] != null && Number.isFinite(Number(payload[key])))
       .map(([key, label]) => <p key={key}>{label}: {key === 'stock' ? payload[key] : ['costo', 'precio1'].includes(key) ? formatUnitMoney(Number(payload[key])) : formatMoney(Number(payload[key]))}</p>)}
@@ -71,36 +85,75 @@ function downloadRecord(record) {
 }
 
 function ReviewPending({ runtime, review, close, restoreFocus }) {
+  const sameDatabase = Boolean(review.sameDatabase);
   const [acknowledged, setAcknowledged] = useState(false);
   const [sending, setSending] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [error, setError] = useState(null);
   const inFlight = useRef(false);
+  async function retryFirst() {
+    if (inFlight.current || !sameDatabase) return;
+    inFlight.current = true; setRetrying(true); setError(null);
+    try {
+      await runtime.retryPending();
+      close();
+    } catch (cause) {
+      if (cause?.definitive) {
+        close();
+      } else {
+        setError(cause.message);
+      }
+    } finally {
+      inFlight.current = false; setRetrying(false);
+    }
+  }
   async function archive() {
     if (inFlight.current || !acknowledged) return;
     inFlight.current = true; setSending(true); setError(null);
+    const livePacket = runtime.pending && ['id', 'databaseId', 'method', 'path', 'body', 'baseRevision'].every(key => runtime.pending[key] === review.packet[key])
+      ? runtime.pending
+      : review.packet;
     try {
-      await runtime.archivePending({ operationId: review.packet.id, databaseId: review.databaseId, acknowledged, reviewedPacket: review.packet });
+      await runtime.archivePending({
+        operationId: livePacket.id,
+        databaseId: review.databaseId,
+        acknowledged,
+        reviewedPacket: livePacket,
+        allowSameDatabase: sameDatabase,
+      });
       close();
     } catch (cause) { setError(cause.message); }
     finally { inFlight.current = false; setSending(false); }
   }
+  const busyNow = sending || retrying;
   return <Dialog open onOpenChange={open => { if (!open && !inFlight.current) close(); }}>
-    <DialogContent closeDisabled={sending} aria-busy={sending} onCloseAutoFocus={restoreFocus}
+    <DialogContent closeDisabled={busyNow} aria-busy={busyNow} onCloseAutoFocus={restoreFocus}
       className="max-w-lg overflow-y-auto rounded-2xl" style={{ width: 'calc(100vw - 2rem)', maxHeight: 'calc(100dvh - 2rem)' }}>
       <DialogHeader><DialogTitle>Revisar solicitud pendiente</DialogTitle>
-        <DialogDescription>Los datos del negocio cambiaron. Esta solicitud corresponde a los datos anteriores y requiere revisión.</DialogDescription></DialogHeader>
+        <DialogDescription>{sameDatabase
+          ? 'Esta solicitud quedó pendiente en este equipo. Si al reintentar sigue sin confirmarse, revisa el historial antes de archivarla y desbloquear el guardado.'
+          : 'Los datos del negocio cambiaron. Esta solicitud corresponde a los datos anteriores y requiere revisión.'}</DialogDescription></DialogHeader>
       <PacketDetails packet={review.packet} />
-      <p className="text-sm">Archivar conserva el registro en este navegador y permite nuevas operaciones. No confirma ni anula la solicitud original.</p>
-      <Button variant="outline" style={{ minHeight: 44 }} onClick={() => downloadRecord({ packet: review.packet, currentDatabaseId: review.databaseId, status: 'pending-review' })}>Descargar registro</Button>
+      <p className="text-sm">{sameDatabase
+        ? 'Archivar guarda esta copia en este equipo y desbloquea nuevas operaciones sin reenviar la solicitud original automáticamente.'
+        : 'Archivar conserva el registro en este navegador y permite nuevas operaciones. No confirma ni anula la solicitud original.'}</p>
+      <div className="flex flex-wrap gap-2">
+        {sameDatabase && <Button variant="outline" style={{ minHeight: 44 }} disabled={busyNow || runtime.busy || runtime.recovering} onClick={retryFirst}>
+          {retrying ? 'Comprobando…' : 'Comprobar con el servidor'}
+        </Button>}
+        <Button variant="outline" style={{ minHeight: 44 }} onClick={() => downloadRecord({ packet: review.packet, currentDatabaseId: review.databaseId, status: 'pending-review' })}>Descargar registro</Button>
+      </div>
       <label className="flex cursor-pointer items-start gap-3 py-2 text-sm" style={{ minHeight: 44 }}>
-        <input type="checkbox" checked={acknowledged} disabled={sending} onChange={event => setAcknowledged(event.target.checked)}
+        <input type="checkbox" checked={acknowledged} disabled={busyNow} onChange={event => setAcknowledged(event.target.checked)}
           className="mt-1 h-4 w-4 shrink-0" style={{ accentColor: 'hsl(var(--primary))' }} />
-        <span>Revisé la solicitud y entiendo que pudo haberse confirmado antes del cambio.</span>
+        <span>{sameDatabase
+          ? 'Revisé la solicitud y el historial, y entiendo que archivarla desbloquea el sistema sin confirmar ni anular la operación original.'
+          : 'Revisé la solicitud y entiendo que pudo haberse confirmado antes del cambio.'}</span>
       </label>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <div className="flex flex-wrap gap-2">
-        <Button style={{ minHeight: 44 }} disabled={!acknowledged || sending || runtime.busy} onClick={archive}>{sending ? 'Archivando…' : 'Archivar y continuar'}</Button>
-        <Button style={{ minHeight: 44 }} variant="outline" disabled={sending} onClick={close}>Cancelar</Button>
+        <Button style={{ minHeight: 44 }} disabled={!acknowledged || busyNow || runtime.busy} onClick={archive}>{sending ? 'Archivando…' : 'Archivar y continuar'}</Button>
+        <Button style={{ minHeight: 44 }} variant="outline" disabled={busyNow} onClick={close}>Cancelar</Button>
       </div>
     </DialogContent>
   </Dialog>;
@@ -150,24 +203,29 @@ function ServiceNotice({ runtime }) {
   // recovery action, and a changed database always keeps its explicit warning.
   const saleHandlesFailure = !changed && pathname === '/ventas' && draft?.failure?.retry &&
     (!runtime.pending || draft.failure.operationId === runtime.pending.id);
+  const stuckIssue = Boolean(runtime.pending && !changed && !activeSending && runtime.recoveryIssue?.operationId === runtime.pending.id);
   const suppressPending = activeSending || saleHandlesFailure;
-  if (suppressPending && !runtime.error && !runtime.archiveCount && !review && !historyOpen && runtime.connection !== 'unavailable') return null;
+  const showSameDbReview = Boolean(runtime.pending && !changed && !activeSending && (!saleHandlesFailure || stuckIssue));
+  if (suppressPending && !showSameDbReview && !runtime.error && !runtime.archiveCount && !review && !historyOpen && runtime.connection !== 'unavailable') return null;
   const action = runtime.pending && !changed ? runtime.retryPending : runtime.reload;
   return (
     <div role="status" className="mb-4 space-y-2 rounded-xl border border-border bg-card p-4 text-sm">
       {runtime.pending && !suppressPending && <p className="font-semibold">{changed ? 'La solicitud pendiente pertenece a otra base. Requiere revisión.' : runtime.recovering ? 'Comprobando la solicitud pendiente…' : 'Solicitud pendiente de confirmación'}</p>}
+      {runtime.pending && !suppressPending && !changed && <p className="text-xs text-muted-foreground">{`Pendiente: ${packetLabel(runtime.pending)} (${dateLabel(runtime.pending.createdAt)})`}</p>}
       {runtime.error && !saleHandlesFailure && <p>{runtime.error}</p>}
       {runtime.connection === 'unavailable' && !saleHandlesFailure && <p>Sin conexión al servicio. {runtime.mode === 'online' && 'La web y la PWA requieren conexión para confirmar operaciones.'}</p>}
       {runtime.connection === 'unavailable' && runtime.lastSync && !saleHandlesFailure && <p>Datos desactualizados. Última sincronización el {dateLabel(runtime.lastSync)}.</p>}
       <div className="flex flex-wrap gap-2">
         {changed ? <Button ref={reviewTrigger} style={{ minHeight: 44 }} variant="outline" disabled={runtime.busy || runtime.recovering}
-          onClick={() => setReview({ packet: runtime.pending, databaseId: runtime.databaseId })}>Revisar solicitud</Button> :
+          onClick={() => setReview({ packet: runtime.pending, databaseId: runtime.databaseId, sameDatabase: false })}>Revisar solicitud</Button> :
           !suppressPending && (runtime.pending || runtime.error || runtime.connection === 'unavailable') && <Button className={runtime.pending ? undefined : 'desktop-data-refresh'} variant="outline" disabled={runtime.busy || runtime.recovering} onClick={() => action().catch(() => {})}>
             {runtime.pending ? 'Reintentar solicitud' : 'Actualizar datos'}
           </Button>}
+        {showSameDbReview && <Button ref={reviewTrigger} style={{ minHeight: 44 }} variant="outline" disabled={runtime.busy || runtime.recovering}
+          onClick={() => setReview({ packet: runtime.pending, databaseId: runtime.databaseId, sameDatabase: true })}>Revisar o descartar</Button>}
         {!!runtime.archiveCount && <Button ref={historyTrigger} style={{ minHeight: 44 }} variant="outline" onClick={() => setHistoryOpen(true)}>Solicitudes archivadas ({runtime.archiveCount})</Button>}
       </div>
-      {review && <ReviewPending key={review.packet.id + review.databaseId} runtime={runtime} review={review} close={() => setReview(null)} restoreFocus={restoreFocus} />}
+      {review && <ReviewPending key={review.packet.id + review.databaseId + (review.sameDatabase ? ':same' : ':diff')} runtime={runtime} review={review} close={() => setReview(null)} restoreFocus={restoreFocus} />}
       {historyOpen && <ArchivedRequests runtime={runtime} close={() => setHistoryOpen(false)} restoreFocus={event => restoreFocus(event, historyTrigger)} />}
     </div>
   );
