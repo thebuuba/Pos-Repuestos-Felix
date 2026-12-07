@@ -81,6 +81,32 @@ function fromProduct(p, overrides = null) {
     },
   };
 }
+function fromInitialOverrides(overrides = null) {
+  if (!overrides) return { ...EMPTY, category: "" };
+  const nextP1 = overrides.p1 !== undefined && overrides.p1 !== "" ? String(overrides.p1) : "";
+  const nextP2 = overrides.p2 !== undefined && overrides.p2 !== "" ? String(overrides.p2) : "";
+  return {
+    ...EMPTY,
+    code: overrides.code !== undefined ? String(overrides.code) : "",
+    reference: overrides.reference !== undefined ? String(overrides.reference) : "",
+    altCodes: Array.isArray(overrides.altCodes) ? [...overrides.altCodes] : [],
+    name: overrides.name !== undefined ? String(overrides.name) : "",
+    brand: overrides.brand !== undefined ? String(overrides.brand) : "",
+    category: overrides.category !== undefined ? String(overrides.category) : "",
+    location: overrides.location !== undefined ? String(overrides.location) : "",
+    listPrice: overrides.listPrice !== undefined ? String(overrides.listPrice) : "",
+    cost: overrides.cost !== undefined ? String(overrides.cost) : "",
+    stock: overrides.stock !== undefined && overrides.stock !== "" ? String(overrides.stock) : "0",
+    minStock: overrides.minStock !== undefined && overrides.minStock !== "" ? String(overrides.minStock) : "5",
+    notifyMinStock: overrides.notifyMinStock !== false,
+    taxable: overrides.taxable !== false,
+    prices: {
+      p1: nextP1,
+      p2: nextP2,
+      p3: nextP2,
+    },
+  };
+}
 const normalizeDecimal = value => value.replace(/^\./, "0.").replace(/^0+(?=\d)/, "");
 const normalizeNonNegativeDraft = value => /^0\d/.test(value) ? value.replace(/^0+(?=\d)/, "") : value;
 function sanitizeStockDraft(raw, preserveLeadingZero = false) {
@@ -131,8 +157,9 @@ function ProductFormSheet({
 }) {
   const product = draft?.product;
   const categories = draft?.categories ?? [];
-  const categoryChoices = product?.category && !categories.includes(product.category)
-    ? [product.category, ...categories]
+  const initialCategory = product?.category || draft?.initialOverrides?.category || "";
+  const categoryChoices = initialCategory && !categories.includes(initialCategory)
+    ? [initialCategory, ...categories]
     : categories;
   const formulaOptions = useMemo(
     () => buildFormulaOptions(formulas, suppliers, formulaSummary),
@@ -142,7 +169,7 @@ function ProductFormSheet({
     ? ""
     : (formulaOptions.find((o) => o.formulaId === String(formulas[0]?.id))?.key ?? formulaOptions[0]?.key ?? "");
   const [syncedDraft, setSyncedDraft] = useState(null);
-  const [form, setForm] = useState(() => (open && product ? fromProduct(product, draft?.initialOverrides) : EMPTY));
+  const [form, setForm] = useState(() => (open ? (product ? fromProduct(product, draft?.initialOverrides) : fromInitialOverrides(draft?.initialOverrides)) : EMPTY));
   const [altDraft, setAltDraft] = useState("");
   const [selectedFormulaKey, setSelectedFormulaKey] = useState(defaultFormulaKey);
   const [formulaOpen, setFormulaOpen] = useState(false);
@@ -166,7 +193,7 @@ function ProductFormSheet({
   const targetSync = open ? (draft ?? "__open__") : null;
   if (open && syncedDraft !== targetSync) {
     setSyncedDraft(targetSync);
-    setForm(product ? fromProduct(product, draft?.initialOverrides) : { ...EMPTY, category: "" });
+    setForm(product ? fromProduct(product, draft?.initialOverrides) : fromInitialOverrides(draft?.initialOverrides));
     setAltDraft("");
     setSelectedFormulaKey(defaultFormulaKey);
     setFormulaOpen(false);

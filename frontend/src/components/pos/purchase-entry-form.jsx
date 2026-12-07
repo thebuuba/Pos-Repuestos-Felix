@@ -411,6 +411,7 @@ function PurchaseEntryForm({
   const applyUpdatedCatalogProduct = (product, updated, options = {}) => {
     if (!updated) return;
     const nextCatalog = catalogFields(updated);
+    const prevCode = String(options.previousCode ?? product?.code ?? "").trim();
     const updatedListExpr = options.preserveListPrice !== undefined
       ? options.preserveListPrice
       : updated.listPrice && evaluatePurchaseDivision(updated.listPrice).isExpression && !evaluatePurchaseDivision(updated.listPrice).error
@@ -419,9 +420,11 @@ function PurchaseEntryForm({
     const updatedCostClean = cleanPurchaseDecimal(updated.costExact ?? String(updated.cost));
     setEntry((prev) => {
       const matchesEntry =
-        prev.productId === updated.id ||
-        prev.code === product.code ||
-        (product.altCodes || []).some((ac) => ac.toLowerCase() === prev.code.trim().toLowerCase());
+        options.fromEntry ||
+        (updated.id != null && prev.productId === updated.id) ||
+        (prevCode && prev.code.trim() === prevCode) ||
+        (!prev.productId && prev.code.trim() !== "" && prev.code.trim() === updated.code) ||
+        (product?.altCodes || []).some((ac) => ac.toLowerCase() === prev.code.trim().toLowerCase());
       if (!matchesEntry) return prev;
       return {
         ...prev,
@@ -439,7 +442,12 @@ function PurchaseEntryForm({
     });
     setLines((prev) =>
       prev.map((l) => {
-        if (l.productId !== updated.id && l.code !== product.code) return l;
+        const matchesLine =
+          (options.lineKey && l.key === options.lineKey) ||
+          (updated.id != null && l.productId === updated.id) ||
+          (prevCode && l.code.trim() === prevCode) ||
+          (!l.productId && l.code.trim() !== "" && l.code.trim() === updated.code);
+        if (!matchesLine) return l;
         return {
           ...l,
           ...nextCatalog,
@@ -460,21 +468,33 @@ function PurchaseEntryForm({
     );
     setError(null);
   };
-  const handleEditProduct = (product, initialOverrides = null) => {
-    if (!onEditProduct || !product || locked) return;
-    onEditProduct(product, (updated) => {
-      applyUpdatedCatalogProduct(product, updated, { syncRowAmounts: true });
+  const handleEditProduct = (product, initialOverrides = null, meta = {}) => {
+    if (!onEditProduct || locked) return;
+    onEditProduct(product ?? null, (updated) => {
+      applyUpdatedCatalogProduct(product ?? null, updated, {
+        syncRowAmounts: true,
+        ...(meta.lineKey ? { lineKey: meta.lineKey } : {}),
+        ...(meta.previousCode ? { previousCode: meta.previousCode } : {}),
+        ...(meta.fromEntry ? { fromEntry: true } : {}),
+      });
     }, initialOverrides);
   };
   const handleQuickSaveLine = async (line) => {
-    if (!onQuickSaveProduct || !line?.existing || line.error || locked || savingCatalogKey) return;
+    if (!onQuickSaveProduct || !line || line.error || locked || savingCatalogKey) return;
+    const isNewLine = !line.existing;
+    if (isNewLine && (!String(line.code ?? "").trim() || !String(line.name ?? "").trim())) return;
     setSavingCatalogKey(line.key);
     try {
       const resolvedCost = cleanPurchaseDecimal(resolvePurchaseMoneyInput(line.cost));
       const cleanMin = line.minStock !== undefined && String(line.minStock).trim() !== ""
         ? purchaseDecimal(String(line.minStock).trim())
-        : String(line.existing.minStock ?? 0);
-      const updated = await onQuickSaveProduct(line.existing, {
+        : String(line.existing?.minStock ?? 0);
+      const updated = await onQuickSaveProduct(line.existing ?? null, {
+        ...(isNewLine ? {
+          code: String(line.code ?? "").trim(),
+          name: String(line.name ?? "").trim(),
+          category: String(line.category ?? "").trim(),
+        } : {}),
         reference: line.reference ?? "",
         minStock: cleanMin,
         listPrice: String(line.listPrice ?? "").trim(),
@@ -484,12 +504,16 @@ function PurchaseEntryForm({
       });
       if (!updated) return;
       const keepExpr = evaluatePurchaseDivision(line.listPrice);
-      applyUpdatedCatalogProduct(line.existing, updated, {
+      applyUpdatedCatalogProduct(line.existing ?? null, updated, {
+        lineKey: line.key,
+        previousCode: line.code,
         preserveListPrice: keepExpr.isExpression && !keepExpr.error ? String(line.listPrice).trim() : undefined,
         syncRowAmounts: true,
       });
-      ue.success(`Cambios guardados en ${updated.code}`, {
-        description: "Mínimo, costo y precios actualizados en el catálogo.",
+      ue.success(isNewLine ? `Artículo ${updated.code} guardado en el catálogo` : `Cambios guardados en ${updated.code}`, {
+        description: isNewLine
+          ? "Creado con existencia 0; al subir la factura se sumará la cantidad comprada."
+          : "Mínimo, costo y precios actualizados en el catálogo.",
       });
     } catch (cause) {
       if (cause?.cancelled) return;
@@ -2394,22 +2418,34 @@ function PurchaseEntryForm({
                 </Button>
               ) : null;
             })()}
-            {onEditProduct && editableEntryProduct && (
+            {onEditProduct && (editableEntryProduct || (entry.code.trim() && !searchingMatches)) && (
               <Button
                 type="button"
                 variant="outline"
                 disabled={locked}
                 onClick={() => handleEditProduct(editableEntryProduct, {
+                  ...(!editableEntryProduct ? {
+                    code: entry.code.trim(),
+                    name: entry.name.trim(),
+                    category: entry.category,
+                    stock: "0",
+                  } : {}),
                   reference: entry.reference,
                   minStock: entry.minStock,
                   listPrice: entry.listPrice,
                   cost: (() => { try { return entry.cost ? cleanPurchaseDecimal(resolvePurchaseMoneyInput(entry.cost)) : ""; } catch { return ""; } })(),
-                })}
+                  ...(!editableEntryProduct && entrySuggested ? {
+                    p1: String(entrySuggested.p1 ?? ""),
+                    p2: String(entrySuggested.p2 ?? ""),
+                  } : {}),
+                }, { fromEntry: true, previousCode: entry.code.trim() })}
                 className="purchase-entry-edit h-10 rounded-xl bg-card"
-                title={`Editar producto ${editableEntryProduct.code} (código, referencia, precios…)`}
+                title={editableEntryProduct
+                  ? `Editar producto ${editableEntryProduct.code} (código, referencia, precios…)`
+                  : `Editar y guardar artículo nuevo ${entry.code.trim()} en el catálogo`}
               >
                 <Pencil className="h-4 w-4 text-primary" />
-                <span>{"Editar producto"}</span>
+                <span>{editableEntryProduct ? "Editar producto" : "Editar nuevo"}</span>
               </Button>
             )}
           </div>
@@ -3010,7 +3046,7 @@ function PurchaseEntryForm({
                       </td>
                       <td className="px-1.5 py-2.5">
                         <div className="inline-flex items-center gap-0.5">
-                          {onQuickSaveProduct && existing && l.catalogDirty && !l.error && (
+                          {onQuickSaveProduct && !l.error && ((existing && l.catalogDirty) || (!existing && l.code?.trim() && l.name?.trim())) && (
                             <Button
                               type="button"
                               variant="ghost"
@@ -3018,29 +3054,39 @@ function PurchaseEntryForm({
                               disabled={locked || Boolean(savingCatalogKey)}
                               className="purchase-quick-save-btn h-8 w-8 text-emerald-700 dark:text-emerald-400"
                               onClick={() => handleQuickSaveLine(l)}
-                              aria-label={`Guardar cambios del artículo ${existing.code}`}
-                              title="Guardar cambios de este artículo en el catálogo ahora (sin subir todavía la factura)"
+                              aria-label={existing ? `Guardar cambios del artículo ${existing.code}` : `Guardar artículo nuevo ${l.code}`}
+                              title={existing
+                                ? "Guardar cambios de este artículo en el catálogo ahora (sin subir todavía la factura)"
+                                : "Guardar artículo nuevo en el catálogo ahora con existencia 0 (la factura sumará la cantidad al subirla)"}
                             >
                               <Save className="h-4 w-4" />
                             </Button>
                           )}
-                          {onEditProduct && existing && (
+                          {onEditProduct && (existing || l.code?.trim()) && (
                             <Button
                               type="button"
                               variant="ghost"
                               size="icon"
                               disabled={locked}
                               className="h-8 w-8 text-muted-foreground hover:bg-accent hover:text-foreground"
-                              onClick={() => handleEditProduct(existing, {
+                              onClick={() => handleEditProduct(existing ?? null, {
+                                ...(!existing ? {
+                                  code: l.code ?? "",
+                                  name: l.name ?? "",
+                                  category: l.category ?? "",
+                                  stock: "0",
+                                } : {}),
                                 reference: l.reference ?? "",
                                 minStock: l.minStock ?? "",
                                 listPrice: l.listPrice ?? "",
                                 cost: (() => { try { return l.cost ? cleanPurchaseDecimal(resolvePurchaseMoneyInput(l.cost)) : ""; } catch { return ""; } })(),
                                 p1: l.prices?.p1 ?? "",
                                 p2: l.prices?.p2 ?? "",
-                              })}
-                              aria-label={`Editar producto ${existing.code}`}
-                              title="Editar producto (código, referencia, precios…)"
+                              }, { lineKey: l.key, previousCode: l.code })}
+                              aria-label={existing ? `Editar producto ${existing.code}` : `Editar artículo nuevo ${l.code}`}
+                              title={existing
+                                ? "Editar producto (código, referencia, precios…)"
+                                : "Editar artículo nuevo (nombre, código, referencia, categoría, precios…) y guardar en el catálogo"}
                             >
                               <Pencil className="h-4 w-4" />
                             </Button>

@@ -202,5 +202,73 @@ test('E2E v1.2.62 Compras 13": guardado rápido antes de facturar, Cantidad->Mí
   await editSheet.waitFor({ state: 'hidden' });
   assert.equal(await main2.getByLabel('Existencia mínima', { exact: true }).inputValue(), '10');
 
+  // 8. Artículo nuevo #1 en Compras (RAYO-180): debe ofrecer Guardar (verde) y Editar (lápiz) igual que un artículo existente
+  await main2.getByLabel('Código', { exact: true }).fill('RAYO-180');
+  await main2.getByLabel('Nombre', { exact: true }).fill('RAYO CATALINA 180 FEBO');
+  await main2.getByLabel('Cantidad', { exact: true }).fill('6');
+  await main2.getByLabel('Existencia mínima', { exact: true }).fill('1');
+  await main2.getByLabel('Precio de lista', { exact: true }).fill('335.34');
+  await main2.getByRole('button', { name: 'Agregar', exact: true }).click();
+  const newRow1 = main2.locator('tbody tr').filter({ hasText: 'RAYO-180' });
+  await newRow1.waitFor();
+  await newRow1.locator('input[data-row-field="p2"]').fill('340');
+  await newRow1.locator('input[data-row-field="p1"]').fill('455');
+  const saveNewBtn = newRow1.getByRole('button', { name: 'Guardar artículo nuevo RAYO-180' });
+  const editNewBtn = newRow1.getByRole('button', { name: 'Editar artículo nuevo RAYO-180' });
+  await saveNewBtn.waitFor();
+  await editNewBtn.waitFor();
+  await page2.waitForTimeout(150);
+  await page2.screenshot({ path: path.join(verifyDir, 'compras-articulo-nuevo-botones-1366-dark.png') });
+
+  // Guardar artículo nuevo #1 con el botón verde -> se crea con stock 0 en BD, conserva cantidad 6 en la compra y quita badge Nuevo
+  await saveNewBtn.click();
+  await page2.getByText(/Artículo RAYO-180 guardado en el catálogo/).waitFor();
+  const snapAfterNewSave = await readSnapshot(pool, 'Prueba v1.2.62');
+  const rayo180 = snapAfterNewSave.state.productos.find((p) => p.codigo === 'RAYO-180');
+  assert.ok(rayo180, 'RAYO-180 debe existir en catálogo tras guardar rápido');
+  assert.equal(rayo180.stock, 0, 'Guardar rápido de artículo nuevo no debe sumar el stock de la compra todavía');
+  assert.equal(rayo180.stockMinimo, 1);
+  assert.equal(rayo180.precio2, 340);
+  assert.equal(rayo180.precio1, 455);
+  assert.equal(await newRow1.locator('input[data-row-field="qty"]').inputValue(), '6');
+
+  // 9. Artículo nuevo #2 en Compras (RAYO-200): abrir el lápiz (Editar) precarga todos sus datos, permite corregir y guardar en catálogo
+  await main2.getByLabel('Código', { exact: true }).fill('RAYO-200');
+  await main2.getByLabel('Nombre', { exact: true }).fill('RAYO BORRADOR');
+  await main2.getByLabel('Cantidad', { exact: true }).fill('4');
+  await main2.getByLabel('Existencia mínima', { exact: true }).fill('2');
+  await main2.getByLabel('Costo unitario', { exact: true }).fill('200');
+  await main2.getByRole('button', { name: 'Agregar', exact: true }).click();
+  const newRow2 = main2.locator('tbody tr').filter({ hasText: 'RAYO-200' });
+  await newRow2.waitFor();
+  await newRow2.getByRole('button', { name: 'Editar artículo nuevo RAYO-200' }).click();
+  const newSheet = page2.getByRole('dialog');
+  await newSheet.waitFor();
+  assert.equal(await newSheet.getByLabel('Código', { exact: true }).inputValue(), 'RAYO-200');
+  assert.equal(await newSheet.getByLabel('Nombre', { exact: true }).inputValue(), 'RAYO BORRADOR');
+  assert.equal(await newSheet.getByLabel('Mínimo', { exact: true }).inputValue(), '2');
+  assert.equal(await newSheet.getByLabel('Existencia', { exact: true }).inputValue(), '0');
+  await newSheet.getByLabel('Nombre', { exact: true }).fill('RAYO CORREGIDO 200');
+  await newSheet.getByLabel('Referencia', { exact: true }).fill('REF-200');
+  await newSheet.getByLabel(/Precio 2/).fill('260');
+  await newSheet.getByLabel(/Precio 1/).fill('350');
+  await newSheet.getByRole('button', { name: 'Guardar artículo' }).click();
+  await newSheet.waitFor({ state: 'hidden' });
+  await newRow2.getByText('RAYO CORREGIDO 200').waitFor();
+  assert.equal(await newRow2.locator('input[data-row-field="qty"]').inputValue(), '4');
+
+  // 10. Subir la factura al inventario -> suma exactamente 6 a RAYO-180 y 4 a RAYO-200 sin duplicar artículos
+  await main2.locator('#purchase-invoice').fill('FAC-NUEVOS-01');
+  await main2.getByRole('button', { name: 'Subir factura al inventario' }).click();
+  await page2.getByText(/Compra FAC-NUEVOS-01 subida al inventario/).waitFor();
+  const snapFinal = await readSnapshot(pool, 'Prueba v1.2.62');
+  const final180 = snapFinal.state.productos.filter((p) => p.codigo === 'RAYO-180');
+  const final200 = snapFinal.state.productos.filter((p) => p.codigo === 'RAYO-200');
+  assert.equal(final180.length, 1, 'No debe duplicar RAYO-180 al subir la factura');
+  assert.equal(final200.length, 1, 'No debe duplicar RAYO-200 al subir la factura');
+  assert.equal(final180[0].stock, 6, 'RAYO-180 debe quedar con stock exacto 6');
+  assert.equal(final200[0].stock, 4, 'RAYO-200 debe quedar con stock exacto 4');
+  assert.equal(final200[0].referencia, 'REF-200');
+
   assert.deepEqual(pageErrors, []);
 });
