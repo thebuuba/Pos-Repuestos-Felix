@@ -100,7 +100,9 @@ function PurchasesHistoryTable({ purchases, suppliers, business, canVoid = false
                     <p className="truncate text-sm font-medium text-foreground">
                       {p.supplierName ?? supplierName(p.supplierId)}
                     </p>
-                    <p className="text-xs text-muted-foreground">{formatDate(p.date)}</p>
+                    <p className="text-xs text-muted-foreground tabular-nums">
+                      {formatDate(p.date)} · {p.lines.length} {p.lines.length === 1 ? "línea" : "líneas"}
+                    </p>
                   </div>
                   <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-2.5">
                     <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -124,6 +126,7 @@ function PurchasesHistoryTable({ purchases, suppliers, business, canVoid = false
                 <th className="px-3 py-2.5 font-medium">{"Fecha"}</th>
                 <th className="px-3 py-2.5 font-medium">{"Suplidor"}</th>
                 <th className="px-3 py-2.5 font-medium">{"Factura"}</th>
+                <th className="px-3 py-2.5 text-center font-medium">{"Líneas"}</th>
                 <th className="px-3 py-2.5 font-medium">{"Condición"}</th>
                 <th className="px-3 py-2.5 text-right font-medium">
                   {"Total"}
@@ -160,6 +163,9 @@ function PurchasesHistoryTable({ purchases, suppliers, business, canVoid = false
                     </td>
                     <td className="px-3 py-3 font-mono text-xs text-muted-foreground">
                       {p.supplierInvoice || "—"}
+                    </td>
+                    <td className="px-3 py-3 text-center text-xs font-medium tabular-nums text-muted-foreground">
+                      {p.lines.length}
                     </td>
                     <td className="px-3 py-3">
                       <span

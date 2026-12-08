@@ -12,6 +12,7 @@ import { CirclePause, RotateCcw, Lock, ChevronDown, LayoutGrid, Printer } from "
 import { Link, useSearchParams } from "react-router-dom";
 import { InvoiceSettingsCard } from "../components/pos/invoice-settings-card.jsx";
 import { formatTime } from "../lib/accounts.js";
+import { formatNumber } from "../lib/format.js";
 import { HeldSalesDialog } from "../components/pos/held-sales-dialog.jsx";
 import { SalesHistoryDialog } from "../components/pos/sales-history-dialog.jsx";
 import { SaleReturnDialog } from "../components/pos/sale-return-dialog.jsx";
@@ -568,7 +569,9 @@ export function OperationalPointOfSalePage() {
         if (event.repeat) return;
         const active = document.activeElement;
         if (active instanceof HTMLElement &&
-            (active.classList.contains("sale-cart-qty-input") || active.classList.contains("sale-cart-price-input"))) {
+            (active.classList.contains("sale-cart-qty-input") ||
+              active.classList.contains("sale-cart-add-qty-input") ||
+              active.classList.contains("sale-cart-price-input"))) {
           active.blur();
           window.setTimeout(() => checkoutRef.current(), 0);
           return;
@@ -828,7 +831,23 @@ export function OperationalPointOfSalePage() {
             onPriceLevelChange={setPriceLevel}
             cartQuantities={operationalCartQuantities}
             initialSearch={posInitialSearch}
-            onAdd={(p, qty) => editQuantity(p, priceLevel, qty)}
+            onAdd={(p, qty, meta) => {
+              const key = `${p.id}-${priceLevel}`;
+              const existing = items.find((row) => row.key === key);
+              const prevQty = existing ? Number(existing.quantity) : 0;
+              const ok = editQuantity(p, priceLevel, qty);
+              if (ok && existing && !meta?.fromScan) {
+                const added = Number(qty);
+                if (Number.isFinite(added) && added > 0) {
+                  const nextQty = (Math.round(prevQty * 100) + Math.round(added * 100)) / 100;
+                  ue.info(
+                    `${p.name}: ${formatNumber(prevQty)} + ${formatNumber(added)} = ${formatNumber(nextQty)} uds.`,
+                    { id: "sale-qty-sum", duration: 2800 },
+                  );
+                }
+              }
+              return ok;
+            }}
             onEmptyEnter={() => tryEnterCheckoutRef.current?.()}
           />
         }
@@ -836,9 +855,18 @@ export function OperationalPointOfSalePage() {
           <CartTable
             operational
             lines={lines}
-            onQuantityChange={(key, quantity) => {
+            onQuantityChange={(key, quantity, meta) => {
               const item = items.find((row) => row.key === key);
-              return item ? editQuantity(item.product, item.priceLevel, quantity, true) : false;
+              if (!item) return false;
+              const ok = editQuantity(item.product, item.priceLevel, quantity, true);
+              if (ok && meta?.addedDelta > 0) {
+                const nextQty = Number(quantity);
+                ue.info(
+                  `${item.product.name}: ${formatNumber(meta.previousQty)} + ${formatNumber(meta.addedDelta)} = ${formatNumber(nextQty)} uds.`,
+                  { id: "sale-qty-sum", duration: 2800 },
+                );
+              }
+              return ok;
             }}
             onPriceChange={(key, nextPrice) => editPrice(key, nextPrice)}
             onUpdateCatalogPriceChange={(key, checked) => setLineUpdateCatalogPrice(key, checked)}

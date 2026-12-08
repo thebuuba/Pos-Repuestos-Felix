@@ -133,7 +133,7 @@ export const HELP_ARTICLES = [
     title: 'Cambiar cantidades, cambiar de Detalle a Por mayor (F4) y editar el precio en una línea',
     summary: 'Ajusta cantidad con Tab, cambia toda la venta de nivel de precio o negocia un precio especial por línea.',
     steps: [
-      'Para cambiar cantidad: pulsa Tab (o F3) desde el buscador para saltar directo a la cantidad de la fila, escribe el número (admite decimales como 1.5) y pulsa Enter para volver al buscador.',
+      'Para cambiar cantidad: pulsa Tab (o F3) desde el buscador para saltar directo a la cantidad de la fila, escribe el número (admite decimales como 1.5) y pulsa Enter para volver al buscador. Para sumar más unidades sin calcular mentalmente, pulsa «+ Sumar» debajo de la cantidad o escribe «+36» directamente en la casilla (ej. 36 + 36 = 72).',
       'Para cambiar el nivel de precio de toda la factura: cambia el selector «Nivel de precio» o pulsa F4 (alterna entre Precio 1 · Detalle y Precio 2 · Por mayor y recalcula todas las líneas automáticamente).',
       'Para cambiar el precio de una sola línea: pulsa Tab desde la cantidad (o haz clic en el precio unitario de la fila), escribe el nuevo precio acordado y pulsa Enter.',
       'Si eres Dueño, debajo del precio editado aparece la casilla «Guardar P1/P2»: márcala si quieres que ese nuevo precio también quede guardado permanentemente en el catálogo al cobrar.',

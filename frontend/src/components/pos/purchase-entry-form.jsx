@@ -2675,6 +2675,14 @@ function PurchaseEntryForm({
                   <th className="purchase-col-article px-3 py-2 font-medium">
                     <div className="purchase-article-header">
                       <span>{"Artículo"}</span>
+                      <span
+                        data-purchase-lines-badge="true"
+                        className="inline-flex shrink-0 items-center rounded-full bg-accent px-2 py-0.5 text-[11px] font-semibold text-accent-foreground tabular-nums"
+                      >
+                        {(listFilter.trim() || onlyDuplicates)
+                          ? `${visibleLines.length} de ${lines.length} ${lines.length === 1 ? "línea" : "líneas"}`
+                          : `${lines.length} ${lines.length === 1 ? "línea" : "líneas"}`}
+                      </span>
                       <div className="purchase-list-search">
                         <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
                         <Input
@@ -2723,11 +2731,6 @@ function PurchaseEntryForm({
                           <AlertTriangle className="h-3 w-3" />
                           <span>{`Duplicados (${duplicateInfo.groups.length})`}</span>
                         </button>
-                      )}
-                      {(listFilter.trim() || onlyDuplicates) && (
-                        <span className="text-[11px] font-normal text-muted-foreground tabular-nums">
-                          {`${visibleLines.length} de ${pricedLines.length}`}
-                        </span>
                       )}
                     </div>
                   </th>
@@ -3219,8 +3222,8 @@ function PurchaseEntryForm({
           </div>
           <div className="space-y-2 text-sm">
             <div className="flex justify-between">
-              <span className="text-muted-foreground">{"Artículos"}</span>
-              <span className="font-medium">{lines.length}</span>
+              <span className="text-muted-foreground">{"Líneas"}</span>
+              <span data-purchase-summary-lines="true" className="font-medium tabular-nums">{lines.length}</span>
             </div>
             <div className="flex justify-between">
               <span className="text-muted-foreground">{"Unidades"}</span>

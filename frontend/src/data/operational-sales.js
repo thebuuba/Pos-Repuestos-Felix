@@ -4,6 +4,67 @@ import { saleDocumentTotals, saleLineAmounts } from '../../../src/domain/sale-pr
 const quantityOf = value => quantityUnits(value, 'la cantidad', 0.01);
 const levels = { p1: 'precio1', p2: 'precio2', p3: 'precio3' };
 
+/**
+ * Interpreta lo escrito en la casilla de cantidad de una línea del carrito:
+ * - "+36", "+ 36", "+.5": suma a la cantidad actual (modo "add")
+ * - "36+36", "1.5+0.5": suma ambos números (modo "add")
+ * - "36", ".5": reemplaza por esa cantidad exacta (modo "replace")
+ */
+export function parseCartQuantityExpression(raw, currentValue) {
+  const clean = String(raw ?? '').trim().replace(/,/g, '.');
+  if (!clean) return null;
+  const normalizePart = (part) => {
+    const trimmed = part.trim();
+    if (!trimmed || trimmed === '.') return null;
+    const normalized = trimmed.startsWith('.')
+      ? `0${trimmed}`
+      : trimmed.endsWith('.')
+        ? trimmed.slice(0, -1)
+        : trimmed;
+    if (!/^\d+(?:\.\d{1,2})?$/.test(normalized)) return null;
+    const num = Number(normalized);
+    if (!Number.isFinite(num) || num <= 0) return null;
+    return { num, hundredths: Math.round(num * 100) };
+  };
+
+  if (clean.startsWith('+')) {
+    const delta = normalizePart(clean.slice(1));
+    const baseNum = Number(currentValue);
+    if (!delta || !Number.isFinite(baseNum) || baseNum < 0) return null;
+    const nextNum = (Math.round(baseNum * 100) + delta.hundredths) / 100;
+    return {
+      mode: 'add',
+      base: baseNum,
+      delta: delta.num,
+      nextValue: String(nextNum),
+      numericNext: nextNum,
+    };
+  }
+
+  const plusIndex = clean.indexOf('+');
+  if (plusIndex > 0) {
+    const left = normalizePart(clean.slice(0, plusIndex));
+    const right = normalizePart(clean.slice(plusIndex + 1));
+    if (!left || !right) return null;
+    const nextNum = (left.hundredths + right.hundredths) / 100;
+    return {
+      mode: 'add',
+      base: left.num,
+      delta: right.num,
+      nextValue: String(nextNum),
+      numericNext: nextNum,
+    };
+  }
+
+  const plain = normalizePart(clean);
+  if (!plain) return null;
+  return {
+    mode: 'replace',
+    nextValue: String(plain.num),
+    numericNext: plain.num,
+  };
+}
+
 function unitPriceOf(item) {
   if (item.customPrice !== undefined && item.customPrice !== null) return item.customPrice;
   return (item.product.pricesExact ?? item.product.prices)[item.priceLevel];

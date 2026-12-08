@@ -227,7 +227,7 @@ export function PurchaseInvoiceDialog({
 
             <div className="flex flex-col gap-1.5 rounded-xl border border-border bg-card px-4 py-3 text-xs tabular-nums">
               <div className="flex justify-between text-muted-foreground">
-                <span>Artículos / unidades</span>
+                <span>Líneas / unidades</span>
                 <span>
                   {purchase.lines.length} {purchase.lines.length === 1 ? "línea" : "líneas"} ·{" "}
                   {formatNumber(totalUnits)} uds.

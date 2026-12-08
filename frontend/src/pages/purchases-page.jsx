@@ -297,7 +297,7 @@ function PurchasesPage() {
           const purchase = runtime ? result.state.compras.find(row => row.id === result.result.id) : result;
           const labelBatch = (input.lines || []).map(toBarcodeEntry);
           ue.success(`Compra ${runtime ? purchase.numero : purchase.number} subida al inventario`, {
-            description: `${input.lines.length} artículos · ${formatMoney(purchase.total)}`,
+            description: `${input.lines.length} ${input.lines.length === 1 ? "línea" : "líneas"} · ${formatMoney(purchase.total)}`,
             action: labelBatch.length > 0 ? {
               label: "Etiquetas",
               onClick: () => setBarcodeItems(labelBatch),

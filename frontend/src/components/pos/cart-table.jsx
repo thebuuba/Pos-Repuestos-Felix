@@ -1,14 +1,12 @@
 // Recovered from the approved Polymet reference; see docs/design/polymet-reference.json.
 import { useEffect, useRef, useState } from "react";
 import { Button } from "../ui/button.jsx";
-import { RotateCcw, Trash2 } from "lucide-react";
-import { PackageOpen } from "lucide-react";
-import { TriangleAlert } from "lucide-react";
-import { Minus } from "lucide-react";
+import { Check, Minus, PackageOpen, Plus, RotateCcw, Trash2, TriangleAlert, X } from "lucide-react";
 import { cn } from "../../lib/utils.js";
-import { Plus } from "lucide-react";
-import { formatMoney, formatUnitMoney } from "../../lib/format.js";
+import { formatMoney, formatNumber, formatUnitMoney } from "../../lib/format.js";
+import { parseCartQuantityExpression } from "../../data/operational-sales.js";
 import { focusFirstSelector, isTouchMobile } from "../../data/keyboard-shortcuts.js";
+const CART_QTY_SELECTOR = ".sale-cart-qty-input, .sale-cart-add-qty-input";
 var LEVEL_LABEL = {
   p1: "P1",
   p2: "P2",
@@ -89,7 +87,7 @@ function CartPriceInput({ value, priceEdited, label, onCommit }) {
         } else if (e.key === "Tab" && !e.ctrlKey && !e.altKey && !e.metaKey) {
           e.preventDefault();
           const allPrices = Array.from(document.querySelectorAll(".sale-cart-price-input"));
-          const allQtys = Array.from(document.querySelectorAll(".sale-cart-qty-input"));
+          const allQtys = Array.from(document.querySelectorAll(CART_QTY_SELECTOR));
           const idx = allPrices.indexOf(e.currentTarget);
           e.currentTarget.blur();
           if (!isTouchMobile()) {
@@ -127,14 +125,24 @@ function CartPriceInput({ value, priceEdited, label, onCommit }) {
     />
   );
 }
-function CartQuantityInput({ value, label, overStock, onCommit, onRemoveLine }) {
+function CartQuantityInput({ value, label, overStock, onCommit, onPreviewChange, onRemoveLine }) {
   const [draft, setDraft] = useState(String(value));
   const [editing, setEditing] = useState(false);
   const cancelledRef = useRef(false);
   useEffect(() => {
     if (!editing) setDraft(String(value));
   }, [value, editing]);
+  const updatePreview = (text) => {
+    if (!onPreviewChange) return;
+    if (!text.includes("+")) {
+      onPreviewChange(null);
+      return;
+    }
+    const parsed = parseCartQuantityExpression(text, value);
+    onPreviewChange(parsed && parsed.mode === "add" ? parsed : null);
+  };
   const commit = () => {
+    onPreviewChange?.(null);
     if (cancelledRef.current) {
       cancelledRef.current = false;
       setEditing(false);
@@ -142,26 +150,19 @@ function CartQuantityInput({ value, label, overStock, onCommit, onRemoveLine }) 
       return;
     }
     setEditing(false);
-    const clean = draft.trim().replace(",", ".");
-    if (!clean) {
+    const parsed = parseCartQuantityExpression(draft, value);
+    if (!parsed) {
       setDraft(String(value));
       return;
     }
-    const normalized = clean.startsWith(".")
-      ? "0" + clean
-      : clean.endsWith(".")
-        ? clean.slice(0, -1)
-        : clean;
-    const parsed = Number(normalized);
-    if (!Number.isFinite(parsed) || parsed <= 0) {
+    if (parsed.mode === "replace" && parsed.numericNext === value) {
       setDraft(String(value));
       return;
     }
-    if (parsed === value) {
-      setDraft(String(value));
-      return;
-    }
-    const ok = onCommit(normalized);
+    const meta = parsed.mode === "add"
+      ? { addedDelta: parsed.delta, previousQty: parsed.base }
+      : undefined;
+    const ok = onCommit(parsed.nextValue, meta);
     if (ok === false) setDraft(String(value));
   };
   return (
@@ -169,16 +170,24 @@ function CartQuantityInput({ value, label, overStock, onCommit, onRemoveLine }) 
       type="text"
       inputMode="decimal"
       aria-label={label}
+      title="Escribe la cantidad exacta, o +cantidad para sumar (ej. +36)"
       value={editing ? draft : String(value)}
       onFocus={(e) => {
         cancelledRef.current = false;
         setEditing(true);
         setDraft(String(value));
+        onPreviewChange?.(null);
         e.target.select();
       }}
       onChange={(e) => {
         const next = e.target.value;
-        if (/^[0-9]*[.,]?[0-9]{0,2}$/.test(next)) setDraft(next);
+        if (
+          /^\+?\s*[0-9]*[.,]?[0-9]{0,2}$/.test(next) ||
+          /^[0-9]*[.,]?[0-9]{0,2}\s*\+\s*[0-9]*[.,]?[0-9]{0,2}$/.test(next)
+        ) {
+          setDraft(next);
+          updatePreview(next);
+        }
       }}
       onBlur={commit}
       onKeyDown={(e) => {
@@ -188,7 +197,7 @@ function CartQuantityInput({ value, label, overStock, onCommit, onRemoveLine }) 
           if (!isTouchMobile()) focusFirstSelector("[data-sale-search]");
         } else if (e.key === "Tab" && !e.ctrlKey && !e.altKey && !e.metaKey) {
           e.preventDefault();
-          const allQtys = Array.from(document.querySelectorAll(".sale-cart-qty-input"));
+          const allQtys = Array.from(document.querySelectorAll(CART_QTY_SELECTOR));
           const allPrices = Array.from(document.querySelectorAll(".sale-cart-price-input"));
           const idx = allQtys.indexOf(e.currentTarget);
           e.currentTarget.blur();
@@ -206,12 +215,13 @@ function CartQuantityInput({ value, label, overStock, onCommit, onRemoveLine }) 
         } else if (e.key === "Escape") {
           e.preventDefault();
           cancelledRef.current = true;
+          onPreviewChange?.(null);
           setEditing(false);
           setDraft(String(value));
           e.currentTarget.blur();
           if (!isTouchMobile()) focusFirstSelector("[data-sale-search]");
         } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !e.altKey && !e.ctrlKey && !e.metaKey) {
-          const all = Array.from(document.querySelectorAll(".sale-cart-qty-input"));
+          const all = Array.from(document.querySelectorAll(CART_QTY_SELECTOR));
           const idx = all.indexOf(e.currentTarget);
           if (idx !== -1 && all.length > 1) {
             const nextIdx = Math.max(0, Math.min(all.length - 1, idx + (e.key === "ArrowDown" ? 1 : -1)));
@@ -223,6 +233,7 @@ function CartQuantityInput({ value, label, overStock, onCommit, onRemoveLine }) 
         } else if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === "Backspace" || e.key === "Delete") && onRemoveLine) {
           e.preventDefault();
           cancelledRef.current = true;
+          onPreviewChange?.(null);
           onRemoveLine();
           focusSaleSearch();
         }
@@ -232,6 +243,260 @@ function CartQuantityInput({ value, label, overStock, onCommit, onRemoveLine }) 
         overStock && "text-amber-600 dark:text-amber-400",
       )}
     />
+  );
+}
+function CartQuantityCell({ line, operational, overStock, onQuantityChange, onRemoveLine }) {
+  const [adding, setAdding] = useState(false);
+  const [addDraft, setAddDraft] = useState("");
+  const [editPreview, setEditPreview] = useState(null);
+  const addInputRef = useRef(null);
+  const addHandledRef = useRef(false);
+  const addCancelledRef = useRef(false);
+
+  const openAddMode = () => {
+    addHandledRef.current = false;
+    addCancelledRef.current = false;
+    setAddDraft("");
+    setEditPreview(null);
+    setAdding(true);
+    window.requestAnimationFrame(() => addInputRef.current?.focus());
+  };
+
+  const closeAddMode = () => {
+    setAdding(false);
+    setAddDraft("");
+  };
+
+  const cancelAddMode = () => {
+    addCancelledRef.current = true;
+    closeAddMode();
+    focusSaleSearch();
+  };
+
+  const commitAdd = ({ fromBlur = false, focusSearchAfter = false } = {}) => {
+    if (addCancelledRef.current) {
+      addCancelledRef.current = false;
+      closeAddMode();
+      return false;
+    }
+    if (addHandledRef.current) return false;
+    const parsed = parseCartQuantityExpression(`+${addDraft}`, line.quantity);
+    if (!parsed) {
+      if (fromBlur || !addDraft.trim()) closeAddMode();
+      return false;
+    }
+    addHandledRef.current = true;
+    const ok = onQuantityChange(line.key, parsed.nextValue, {
+      addedDelta: parsed.delta,
+      previousQty: parsed.base,
+    });
+    if (ok === false) {
+      addHandledRef.current = false;
+      if (fromBlur) closeAddMode();
+      else {
+        window.requestAnimationFrame(() => {
+          addInputRef.current?.focus();
+          addInputRef.current?.select();
+        });
+      }
+      return false;
+    }
+    closeAddMode();
+    if (focusSearchAfter) focusSaleSearch();
+    return true;
+  };
+
+  if (!operational) {
+    return (
+      <td className="sale-cart-quantity px-3 py-3">
+        <div className="sale-cart-qty-box mx-auto flex h-8 w-[104px] items-center overflow-hidden rounded-lg border border-border">
+          <button
+            type="button"
+            onClick={() =>
+              line.quantity > 1
+                ? onQuantityChange(line.key, (Math.round(line.quantity * 100) - 100) / 100)
+                : onRemoveLine()
+            }
+            className="sale-cart-qty-btn flex h-full w-8 shrink-0 items-center justify-center text-muted-foreground outline-none hover:text-foreground"
+            aria-label="Restar"
+          >
+            <Minus className="h-3.5 w-3.5" />
+          </button>
+          <span
+            className={cn(
+              "flex-1 text-center text-sm font-semibold tabular-nums",
+              overStock && "text-amber-600 dark:text-amber-400",
+            )}
+          >
+            {line.quantity}
+          </span>
+          <button
+            type="button"
+            onClick={() =>
+              onQuantityChange(line.key, (Math.round(line.quantity * 100) + 100) / 100)
+            }
+            className="sale-cart-qty-btn flex h-full w-8 shrink-0 items-center justify-center text-muted-foreground outline-none hover:text-foreground"
+            aria-label="Sumar"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </td>
+    );
+  }
+
+  const addParsed = adding ? parseCartQuantityExpression(`+${addDraft}`, line.quantity) : null;
+
+  return (
+    <td className="sale-cart-quantity px-3 py-3">
+      {adding ? (
+        <div className="sale-cart-qty-box sale-cart-qty-box-adding mx-auto flex h-8 w-[104px] items-center overflow-hidden rounded-lg border border-primary bg-card">
+          <span
+            aria-hidden="true"
+            className="sale-cart-qty-add-prefix flex h-full w-7 shrink-0 items-center justify-center bg-primary/10 text-sm font-bold text-primary"
+          >
+            {"+"}
+          </span>
+          <input
+            ref={addInputRef}
+            type="text"
+            inputMode="decimal"
+            autoComplete="off"
+            placeholder="0"
+            aria-label={`Sumar cantidad a ${line.product.name}`}
+            value={addDraft}
+            onChange={(e) => {
+              const next = e.target.value;
+              if (/^[0-9]*[.,]?[0-9]{0,2}$/.test(next)) setAddDraft(next);
+            }}
+            onBlur={() => commitAdd({ fromBlur: true })}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                commitAdd({ focusSearchAfter: true });
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                cancelAddMode();
+              } else if (e.key === "Tab" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+                e.preventDefault();
+                const allQtys = Array.from(document.querySelectorAll(CART_QTY_SELECTOR));
+                const allPrices = Array.from(document.querySelectorAll(".sale-cart-price-input"));
+                const idx = allQtys.indexOf(e.currentTarget);
+                commitAdd({ fromBlur: true });
+                if (!isTouchMobile()) {
+                  if (e.shiftKey) {
+                    const prevTarget = idx > 0 ? (allPrices[idx - 1] ?? allQtys[idx - 1]) : null;
+                    window.setTimeout(() => (prevTarget ? prevTarget.focus() : focusFirstSelector("[data-sale-search]")), 0);
+                  } else {
+                    const samePrice = idx >= 0 ? allPrices[idx] : null;
+                    const nextQty = idx >= 0 && idx + 1 < allQtys.length ? allQtys[idx + 1] : null;
+                    const nextTarget = samePrice ?? nextQty;
+                    window.setTimeout(() => (nextTarget ? nextTarget.focus() : focusFirstSelector("[data-sale-search]")), 0);
+                  }
+                }
+              } else if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === "Backspace" || e.key === "Delete")) {
+                e.preventDefault();
+                addCancelledRef.current = true;
+                closeAddMode();
+                onRemoveLine();
+                focusSaleSearch();
+              }
+            }}
+            className="sale-cart-add-qty-input h-full w-full min-w-0 flex-1 bg-transparent text-center text-sm font-semibold tabular-nums outline-none"
+          />
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => commitAdd({ focusSearchAfter: true })}
+            className="sale-cart-qty-btn sale-cart-qty-confirm flex h-full w-7 shrink-0 items-center justify-center text-emerald-700 outline-none hover:bg-emerald-500/10 dark:text-emerald-400"
+            aria-label={`Confirmar suma para ${line.product.name}`}
+            title="Sumar ahora (Enter)"
+          >
+            <Check className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      ) : (
+        <div className="sale-cart-qty-box mx-auto flex h-8 w-[104px] items-center overflow-hidden rounded-lg border border-border">
+          <button
+            type="button"
+            onClick={() =>
+              line.quantity > 1
+                ? onQuantityChange(line.key, (Math.round(line.quantity * 100) - 100) / 100)
+                : onRemoveLine()
+            }
+            className="sale-cart-qty-btn flex h-full w-8 shrink-0 items-center justify-center text-muted-foreground outline-none hover:text-foreground"
+            aria-label="Restar"
+          >
+            <Minus className="h-3.5 w-3.5" />
+          </button>
+          <CartQuantityInput
+            value={line.quantity}
+            label={`Cantidad de ${line.product.name}`}
+            overStock={overStock}
+            onPreviewChange={setEditPreview}
+            onCommit={(nextQty, meta) => onQuantityChange(line.key, nextQty, meta)}
+            onRemoveLine={onRemoveLine}
+          />
+          <button
+            type="button"
+            onClick={() =>
+              onQuantityChange(line.key, (Math.round(line.quantity * 100) + 100) / 100)
+            }
+            className="sale-cart-qty-btn flex h-full w-8 shrink-0 items-center justify-center text-muted-foreground outline-none hover:text-foreground"
+            aria-label="Sumar"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+      <div className="sale-cart-qty-meta">
+        {adding ? (
+          <>
+            <span
+              data-cart-qty-preview="true"
+              className={cn(
+                "sale-cart-qty-preview tabular-nums",
+                addParsed && addParsed.numericNext > line.product.stock && "sale-cart-qty-preview-warn",
+              )}
+            >
+              {addParsed
+                ? `${formatNumber(addParsed.base)} + ${formatNumber(addParsed.delta)} = ${formatNumber(addParsed.numericNext)}`
+                : `Sumar a ${formatNumber(line.quantity)}`}
+            </span>
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={cancelAddMode}
+              className="sale-cart-qty-cancel"
+              aria-label={`Cancelar suma de ${line.product.name}`}
+              title="Cancelar (Esc)"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </>
+        ) : editPreview ? (
+          <span
+            data-cart-qty-preview="true"
+            className={cn(
+              "sale-cart-qty-preview tabular-nums",
+              editPreview.numericNext > line.product.stock && "sale-cart-qty-preview-warn",
+            )}
+          >
+            {`${formatNumber(editPreview.base)} + ${formatNumber(editPreview.delta)} = ${formatNumber(editPreview.numericNext)}`}
+          </span>
+        ) : (
+          <button
+            type="button"
+            onClick={openAddMode}
+            className="sale-cart-qty-add-trigger"
+            aria-label={`Sumar más cantidad a ${line.product.name}`}
+            title={`Sumar más unidades a las ${formatNumber(line.quantity)} actuales (o escribe +cant. en la casilla)`}
+          >
+            {"+ Sumar"}
+          </button>
+        )}
+      </div>
+    </td>
   );
 }
 function CartTable({
@@ -361,50 +626,13 @@ function CartTable({
                         )}
                       </div>
                     </td>
-                    <td className="sale-cart-quantity px-3 py-3">
-                      <div className="mx-auto flex h-8 w-[104px] items-center overflow-hidden rounded-lg border border-border">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            line.quantity > 1
-                              ? onQuantityChange(line.key, (Math.round(line.quantity * 100) - 100) / 100)
-                              : removeLine(line.key)
-                          }
-                          className="sale-cart-qty-btn flex h-full w-8 shrink-0 items-center justify-center text-muted-foreground outline-none hover:text-foreground"
-                          aria-label="Restar"
-                        >
-                          <Minus className="h-3.5 w-3.5" />
-                        </button>
-                        {operational ? (
-                          <CartQuantityInput
-                            value={line.quantity}
-                            label={`Cantidad de ${line.product.name}`}
-                            overStock={overStock}
-                            onCommit={(nextQty) => onQuantityChange(line.key, nextQty)}
-                            onRemoveLine={() => removeLine(line.key)}
-                          />
-                        ) : (
-                          <span
-                            className={cn(
-                              "flex-1 text-center text-sm font-semibold tabular-nums",
-                              overStock && "text-amber-600 dark:text-amber-400",
-                            )}
-                          >
-                            {line.quantity}
-                          </span>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onQuantityChange(line.key, (Math.round(line.quantity * 100) + 100) / 100)
-                          }
-                          className="sale-cart-qty-btn flex h-full w-8 shrink-0 items-center justify-center text-muted-foreground outline-none hover:text-foreground"
-                          aria-label="Sumar"
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </td>
+                    <CartQuantityCell
+                      line={line}
+                      operational={operational}
+                      overStock={overStock}
+                      onQuantityChange={onQuantityChange}
+                      onRemoveLine={() => removeLine(line.key)}
+                    />
                     <td className="sale-cart-price px-3 py-3 text-right tabular-nums text-muted-foreground" data-label="Precio">
                       {operational && onPriceChange ? (
                         <div className="sale-cart-price-wrap">

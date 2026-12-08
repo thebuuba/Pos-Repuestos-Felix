@@ -161,11 +161,11 @@ function ProductSearchBar({
     if (!open || !results.length) return;
     optionRefs.current[highlight]?.scrollIntoView?.({ block: "nearest" });
   }, [highlight, open, results.length]);
-  const commit = (product) => {
+  const commit = (product, meta = undefined) => {
     if (disabled) return false;
     const target = product ?? results[highlight] ?? results[0];
     if (!target) return false;
-    if (onAdd(target, operational ? quantity : Math.max(1, quantity)) === false) return false;
+    if (onAdd(target, operational ? quantity : Math.max(1, quantity), meta) === false) return false;
     setQuery("");
     setQuantity(1);
     setHighlight(0);
@@ -183,7 +183,7 @@ function ProductSearchBar({
     dismissScan();
     try {
       const product = productForBarcode(products, code, format);
-      if (commit(product)) {
+      if (commit(product, { fromScan: true })) {
         feedback = confirmScan(product, quantity);
       }
     } catch (failure) {
