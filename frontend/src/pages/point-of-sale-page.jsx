@@ -353,6 +353,8 @@ function PointOfSalePage() {
             onDiscountChange={setDiscountPct}
             paymentMethod={paymentMethod}
             onPaymentMethodChange={setPaymentMethod}
+            paymentReference={paymentReference}
+            onPaymentReferenceChange={setPaymentReference}
             received={received}
             onReceivedChange={setReceived}
             onCheckout={checkout}
@@ -388,7 +390,7 @@ export function OperationalPointOfSalePage() {
   const { sales, voidSale, returnSale } = usePosStore();
   const { products, customers, settings, cashSession, runtime, cashCustomer,
     customerId, setCustomerId, comprobante, setComprobante, condition, setCondition,
-    paymentMethod, setPaymentMethod, discountMode, setDiscountMode, discountValue, setDiscountValue, discountError,
+    paymentMethod, setPaymentMethod, paymentReference, setPaymentReference, discountMode, setDiscountMode, discountValue, setDiscountValue, discountError,
     discountPercent, setDiscountPercent, received, setReceived, priceLevel, setPriceLevel,
     items, setItems, heldSales, activeHoldId, activeHoldLabel, holdBusy, holdSyncState, holdLastSavedAt, holdCurrentSale, resumeHeldSale, renameHeldSale, removeHeldSale, openQuote,
     receipt, failure, sending, customer, lines, totals,
@@ -517,8 +519,8 @@ export function OperationalPointOfSalePage() {
   useEffect(() => {
     const LEVEL_ORDER = ["p1", "p2"];
     const LEVEL_NAMES = { p1: "Precio 1 · Detalle", p2: "Precio 2 · Por mayor" };
-    const METHOD_ORDER = ["efectivo", "tarjeta", "transferencia"];
-    const METHOD_NAMES = { efectivo: "Efectivo", tarjeta: "Tarjeta", transferencia: "Transferencia" };
+    const METHOD_ORDER = ["efectivo", "tarjeta", "transferencia", "cheque"];
+    const METHOD_NAMES = { efectivo: "Efectivo", tarjeta: "Tarjeta", transferencia: "Transferencia", cheque: "Cheque" };
     const COMP_ORDER = ["B02", "B01", "B14"];
     const COMP_NAMES = { B02: "B02 · Consumo final", B01: "B01 · Crédito fiscal", B14: "B14 · Regímenes especiales" };
     let paymentKeyTimer = null;
@@ -543,6 +545,10 @@ export function OperationalPointOfSalePage() {
       } else if (letter === "b") {
         st.setPaymentMethod("transferencia");
         ue("Método de pago: Transferencia");
+      } else if (letter === "h") {
+        st.setPaymentMethod("cheque");
+        ue("Método de pago: Cheque");
+        window.requestAnimationFrame(() => focusFirstSelector("[data-sale-cheque-ref]"));
       }
     };
 
@@ -582,7 +588,7 @@ export function OperationalPointOfSalePage() {
       if (st.locked) return;
 
       const lowerKey = event.key.length === 1 ? event.key.toLowerCase() : "";
-      if (nonEditable && noMods && !event.repeat && (lowerKey === "e" || lowerKey === "t" || lowerKey === "b") &&
+      if (nonEditable && noMods && !event.repeat && (lowerKey === "e" || lowerKey === "t" || lowerKey === "b" || lowerKey === "h") &&
           !hasOpenMenuOrListbox() && st.lines.length > 0) {
         const inPaymentArea = event.target instanceof Element && Boolean(event.target.closest(".sale-payment-content, .sale-summary"));
         if (inPaymentArea) {
@@ -941,6 +947,8 @@ export function OperationalPointOfSalePage() {
             discountError={discountError}
             paymentMethod={paymentMethod}
             onPaymentMethodChange={setPaymentMethod}
+            paymentReference={paymentReference}
+            onPaymentReferenceChange={setPaymentReference}
             received={received}
             onReceivedChange={setReceived}
             itbisRate={settings.itbisRate}

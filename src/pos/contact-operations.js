@@ -3,6 +3,7 @@ import { OperationError, cents, fail, id, integer, money, text } from './operati
 import { isOwner } from './roles.js';
 import { hasPinColumn, hashEditPin, verifyEditPin } from './audit-pin.js';
 import { normalizeOptionalOpeningBills } from './cash-operations.js';
+import { hasPurchaseReturnsTables } from './account-operations.js';
 
 const optionalText = value => text(value, 'el texto', false);
 const nullable = validate => value => value === null ? null : validate(value);
@@ -129,9 +130,14 @@ async function refuseUsedRecord(client, table, recordId) {
     if (workshop.rowCount) fail('El cliente tiene una cuenta de taller abierta.', 409);
   }
   if (table === 'suplidores') {
+    const withPurchaseReturns = await hasPurchaseReturnsTables(client);
+    const returnCreditSubquery = withPurchaseReturns
+      ? "- COALESCE((SELECT sum(d.total) FROM devoluciones_compra d JOIN compras c ON c.id=d.compra_id WHERE c.suplidor_id=s.id AND c.condicion='Credito' AND c.estado='activa' AND d.metodo_reembolso='credito'),0)"
+      : '';
     const result = await client.query(`SELECT 1 FROM suplidores s WHERE s.id=$1 AND
       COALESCE((SELECT sum(c.total) FROM compras c WHERE c.suplidor_id=s.id AND c.condicion='Credito' AND c.estado='activa'),0)
-      - COALESCE((SELECT sum(a.monto) FROM abonos_cuentas a JOIN compras c ON c.id=a.compra_id WHERE c.suplidor_id=s.id AND c.condicion='Credito' AND c.estado='activa'),0)<>0`, [recordId]);
+      - COALESCE((SELECT sum(a.monto) FROM abonos_cuentas a JOIN compras c ON c.id=a.compra_id WHERE c.suplidor_id=s.id AND c.condicion='Credito' AND c.estado='activa'),0)
+      ${returnCreditSubquery}<>0`, [recordId]);
     if (result.rowCount) fail('El suplidor tiene saldo pendiente.', 409);
   }
   if (table === 'formulas_precios') {

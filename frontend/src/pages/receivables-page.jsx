@@ -1,21 +1,50 @@
 // Recovered from the approved Polymet reference; see docs/design/polymet-reference.json.
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { usePosStore } from "../data/pos-context.jsx";
 import { PageHeader } from "../components/pos/page-header.jsx";
 import { AccountsView } from "../components/pos/accounts-view.jsx";
 import { ReceiptDialog } from "../components/pos/receipt-dialog.jsx";
+import { SaleDetailDialog } from "../components/pos/sale-detail-dialog.jsx";
+import { SaleReturnDialog } from "../components/pos/sale-return-dialog.jsx";
+import { PaymentReceiptDialog } from "../components/pos/account-payments-dialog.jsx";
 import { receiptFromStoredSale } from "../data/operational-sales.js";
 import { balanceOf } from "../lib/accounts.js";
 import { formatMoney } from "../lib/format.js";
 import { Button } from "../components/ui/button.jsx";
+
 function ReceivablesPage() {
-  const { runtime, sales, receivables, customers, settings, cashSession, payReceivable, recordReceivablePayment } = usePosStore();
+  const {
+    runtime,
+    sales,
+    receivables,
+    customers,
+    settings,
+    cashSession,
+    payReceivable,
+    recordReceivablePayment,
+    returnSale,
+  } = usePosStore();
+  const [detailSaleId, setDetailSaleId] = useState(null);
   const [reprintSale, setReprintSale] = useState(null);
+  const [returningSaleId, setReturningSaleId] = useState(null);
+  const [externalPayDocId, setExternalPayDocId] = useState(null);
+  const [paymentReceipt, setPaymentReceipt] = useState(null);
   const [params] = useSearchParams();
   const initial = params.get("cliente") ?? undefined;
   const initialBucket = params.get("filtro") === "vencidas" ? "overdue" : "all";
   const isOperational = Boolean(runtime);
+  const canReturn = Boolean(runtime?.isOwner && returnSale);
+
+  const detailSale = useMemo(
+    () => (detailSaleId != null ? (sales.find((s) => s.id === detailSaleId) ?? null) : null),
+    [sales, detailSaleId],
+  );
+  const returningSale = useMemo(
+    () => (returningSaleId != null ? (sales.find((s) => s.id === returningSaleId) ?? null) : null),
+    [sales, returningSaleId],
+  );
+
   const openingSummary = useMemo(() => {
     if (!isOperational) return { count: 0, total: 0 };
     const invoiceDebtByCustomer = new Map();
@@ -37,17 +66,21 @@ function ReceivablesPage() {
     }
     return { count, total };
   }, [isOperational, receivables, customers]);
+
   const parties = useMemo(
     () => customers.filter((c) => (isOperational ? !c.isCashCustomer : c.id !== "c-000")),
     [customers, isOperational],
   );
+
+  const clearExternalPay = useCallback(() => setExternalPayDocId(null), []);
+
   return (
     <div className="space-y-6">
       <PageHeader
         title="Cuentas x cobrar"
         description={
           runtime
-            ? "Facturas a crédito de tus clientes. Los cobros en efectivo entran solos a la caja abierta; haz clic en Abonado para ver el historial y recibos."
+            ? "Facturas a crédito de tus clientes. Marca varias para cobrarlas juntas, haz clic en cualquier factura para ver su desglose completo o registra una devolución."
             : "Facturas a crédito de tus clientes. Los cobros en efectivo entran solos a la caja."
         }
       />
@@ -77,14 +110,21 @@ function ReceivablesPage() {
         initialBucket={initialBucket}
         operational={Boolean(runtime)}
         cashOpen={Boolean(cashSession?.open)}
+        canReturn={canReturn}
         business={settings.business}
         printFormat={settings.printer ?? "Térmica 80 mm"}
         ticketFooter={settings.ticketFooter}
+        externalPayDocId={externalPayDocId}
+        onExternalPayHandled={clearExternalPay}
         onViewDocument={(doc) => {
           const found = sales.find((s) => s.id === doc.id);
-          if (found) setReprintSale(found);
+          if (found) setDetailSaleId(found.id);
         }}
-        onPay={async (doc, amount, method, note) => {
+        onReturnDocument={canReturn ? (doc) => {
+          const found = sales.find((s) => s.id === doc.id);
+          if (found) setReturningSaleId(found.id);
+        } : undefined}
+        onPay={async (doc, amount, method, note, extras = {}) => {
           if (runtime) {
             await recordReceivablePayment({
               databaseId: doc.databaseId,
@@ -93,13 +133,97 @@ function ReceivablesPage() {
               amount,
               method,
               cashSessionId: method === "efectivo" ? cashSession?.id : undefined,
+              centsAdjustment: extras.centsAdjustment ?? 0,
+              reference: extras.reference ?? "",
               note: note ?? "",
             });
           } else {
             await payReceivable(doc.id, amount, method, note);
           }
         }}
+        onPayBatch={runtime ? async ({ allocations, method, centsAdjustment, reference, note, batchId }) => {
+          await recordReceivablePayment({
+            databaseId: allocations[0].doc.databaseId,
+            documents: allocations.map((entry) => ({
+              saleId: entry.doc.id,
+              version: entry.doc.version,
+              amount: entry.amount,
+            })),
+            method,
+            cashSessionId: method === "efectivo" ? cashSession?.id : undefined,
+            centsAdjustment: centsAdjustment ?? 0,
+            batchId: batchId ?? "",
+            reference: reference ?? "",
+            note: note ?? "",
+          });
+        } : undefined}
         key={`${initial ?? "all"}:${initialBucket}`}
+      />
+      <SaleDetailDialog
+        sale={detailSale}
+        business={settings.business}
+        open={Boolean(detailSale)}
+        onOpenChange={(open) => { if (!open) setDetailSaleId(null); }}
+        canReturn={canReturn}
+        onPrint={(sale) => {
+          setDetailSaleId(null);
+          setReprintSale(sale);
+        }}
+        onReturn={canReturn ? (sale) => {
+          setDetailSaleId(null);
+          setReturningSaleId(sale.id);
+        } : undefined}
+        onPay={(sale) => {
+          setDetailSaleId(null);
+          setExternalPayDocId(sale.id);
+        }}
+        onPrintPayment={(sale, payment) => {
+          const totalNet = Math.max(0, Math.round((sale.total - (sale.returnedCredit ?? 0)) * 100) / 100);
+          const chronological = [...(sale.payments ?? [])].sort(
+            (a, b) => (a.date > b.date ? 1 : a.date < b.date ? -1 : (a.id ?? 0) - (b.id ?? 0)),
+          );
+          let paidBefore = 0;
+          for (const p of chronological) {
+            if (p.id === payment.id) break;
+            paidBefore = Math.round((paidBefore + Number(p.amount ?? 0)) * 100) / 100;
+          }
+          const previousBalance = Math.max(0, Math.round((totalNet - paidBefore) * 100) / 100);
+          const remainingAfter = Math.max(0, Math.round((previousBalance - Number(payment.amount ?? 0)) * 100) / 100);
+          setDetailSaleId(null);
+          setPaymentReceipt({
+            verb: "Cobrar",
+            partyLabel: "Cliente",
+            partyName: sale.customerName,
+            document: sale.ncf || sale.number,
+            paymentId: payment.id ?? null,
+            date: payment.date,
+            method: payment.method,
+            reference: payment.reference || "",
+            note: payment.note || "",
+            amount: payment.amount,
+            centsAdjustment: payment.centsAdjustment ?? 0,
+            docAmount: sale.total,
+            previousBalance,
+            remainingAfter,
+          });
+        }}
+      />
+      <SaleReturnDialog
+        sale={returningSale}
+        open={Boolean(returningSale)}
+        onOpenChange={(open) => { if (!open) setReturningSaleId(null); }}
+        cashSession={cashSession}
+        onConfirm={async ({ sale, reason, refundMethod, cashSessionId, items }) => {
+          await returnSale({
+            databaseId: sale.databaseId,
+            saleId: sale.id,
+            version: sale.version,
+            reason,
+            refundMethod,
+            cashSessionId,
+            items,
+          });
+        }}
       />
       <ReceiptDialog
         sale={receiptFromStoredSale(reprintSale)}
@@ -110,6 +234,14 @@ function ReceivablesPage() {
         printFormat={settings.printer ?? "Térmica 80 mm"}
         footer={settings.ticketFooter}
         isReprint
+      />
+      <PaymentReceiptDialog
+        receipt={paymentReceipt}
+        business={settings.business}
+        printFormat={settings.printer ?? "Térmica 80 mm"}
+        footer={settings.ticketFooter}
+        open={Boolean(paymentReceipt)}
+        onOpenChange={(open) => { if (!open) setPaymentReceipt(null); }}
       />
     </div>
   );

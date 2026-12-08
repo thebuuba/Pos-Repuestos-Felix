@@ -95,7 +95,8 @@ function restoreDraftState(saved, products, customers, cashCustomer, defaultPric
     customerId,
     comprobante: ['B01', 'B02', 'B14'].includes(saved.comprobante) ? saved.comprobante : 'B02',
     condition: saved.condition === 'credito' ? 'credito' : 'contado',
-    paymentMethod: ['efectivo', 'tarjeta', 'transferencia'].includes(saved.paymentMethod) ? saved.paymentMethod : 'efectivo',
+    paymentMethod: ['efectivo', 'tarjeta', 'transferencia', 'cheque'].includes(saved.paymentMethod) ? saved.paymentMethod : 'efectivo',
+    paymentReference: typeof saved.paymentReference === 'string' ? saved.paymentReference : '',
     discountMode: ['percent', 'amount', 'target'].includes(saved.discountMode) ? saved.discountMode : 'percent',
     discountValue: typeof saved.discountValue === 'string' ? saved.discountValue : '',
     received: typeof saved.received === 'string' ? saved.received : '',
@@ -126,6 +127,7 @@ export function SaleDraftProvider({ children }) {
   const [comprobante, setComprobante] = useState(() => initialDraft.current?.comprobante ?? "B02");
   const [condition, setCondition] = useState(() => initialDraft.current?.condition ?? "contado");
   const [paymentMethod, setPaymentMethod] = useState(() => initialDraft.current?.paymentMethod ?? "efectivo");
+  const [paymentReference, setPaymentReference] = useState(() => initialDraft.current?.paymentReference ?? "");
   const [discountMode, setDiscountMode] = useState(() => initialDraft.current?.discountMode ?? "percent");
   const [discountValue, setDiscountValue] = useState(() => initialDraft.current?.discountValue ?? "");
   const discount = useMemo(
@@ -546,6 +548,7 @@ export function SaleDraftProvider({ children }) {
     setComprobante("B02");
     setCondition("contado");
     setPaymentMethod("efectivo");
+    setPaymentReference("");
     setDiscountMode("percent");
     setDiscountValue("");
     setReceived("");
@@ -567,6 +570,7 @@ export function SaleDraftProvider({ children }) {
       comprobante,
       condition,
       paymentMethod,
+      paymentReference,
       discountMode,
       discountValue,
       received,
@@ -582,7 +586,7 @@ export function SaleDraftProvider({ children }) {
         ...(item.customPrice != null ? { customPrice: item.customPrice, updateCatalogPrice: Boolean(item.updateCatalogPrice) } : {}),
       })),
     });
-  }, [draftDatabase, runtime.databaseId, items, customerId, comprobante, condition, paymentMethod, discountMode, discountValue, received, priceLevel, activeHoldId, activeHoldVersion, activeHoldLabel]);
+  }, [draftDatabase, runtime.databaseId, items, customerId, comprobante, condition, paymentMethod, paymentReference, discountMode, discountValue, received, priceLevel, activeHoldId, activeHoldVersion, activeHoldLabel]);
   function showReceipt(snapshot, cashReceived) {
     const config = snapshot.state.configuracion;
     const baseSale = receiptFromConfirmation(snapshot);
@@ -804,6 +808,7 @@ export function SaleDraftProvider({ children }) {
     setComprobante(entry.comprobante || "B02");
     setCondition(entry.condition || "contado");
     setPaymentMethod(entry.paymentMethod || "efectivo");
+    setPaymentReference("");
     if (entry.discountMode === "amount" || entry.discountMode === "percent") {
       setDiscountMode(entry.discountMode);
       setDiscountValue(entry.discountValue ?? "");
@@ -1011,7 +1016,7 @@ export function SaleDraftProvider({ children }) {
         const snapshot = retry
           ? await failure.retry()
           : await registerSale(
-              saleRequest(items, settings, customerId, condition, comprobante, cashSession, paymentMethod, discount, null, holdRef, creditInitialPayment, authPin),
+              saleRequest(items, settings, customerId, condition, comprobante, cashSession, paymentMethod, discount, null, holdRef, creditInitialPayment, authPin, paymentMethod === 'cheque' ? paymentReference : ''),
             );
         if (requestDatabase !== currentDatabase.current) return;
         resolved.current = snapshot.confirmation.operationId;
@@ -1115,7 +1120,7 @@ export function SaleDraftProvider({ children }) {
   }
   return <SaleDraftContext.Provider value={{ products, customers, settings, cashSession, runtime, cashCustomer,
     customerId, setCustomerId, comprobante, setComprobante, condition, setCondition,
-    paymentMethod, setPaymentMethod, discountMode, setDiscountMode, discountValue, setDiscountValue, discountError,
+    paymentMethod, setPaymentMethod, paymentReference, setPaymentReference, discountMode, setDiscountMode, discountValue, setDiscountValue, discountError,
     discountPercent, setDiscountPercent, received, setReceived, priceLevel, setPriceLevel,
     items, setItems, heldSales, activeHoldId, activeHoldLabel, setActiveHoldLabel, holdBusy, holdSyncState, holdLastSavedAt, holdCurrentSale, resumeHeldSale, renameHeldSale, removeHeldSale, openQuote,
     showReceipt, showSaleDocument, lastCashChange, clearLastCashChange,

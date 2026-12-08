@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { Barcode, CircleAlert, Printer, ReceiptText, XCircle } from "lucide-react";
-import { formatDate } from "../../lib/accounts.js";
+import { Barcode, CircleAlert, CreditCard, Printer, ReceiptText, RotateCcw, XCircle } from "lucide-react";
+import { formatDate, formatDateTime } from "../../lib/accounts.js";
 import { formatBusinessDateTime } from "../../lib/dates.js";
 import { formatMoney, formatNumber, formatUnitMoney } from "../../lib/format.js";
 import { cn } from "../../lib/utils.js";
@@ -16,6 +16,14 @@ import {
 } from "../ui/dialog.jsx";
 import { printBrowserDocument } from "../../data/cash-drawer.js";
 
+const REFUND_LABELS = {
+  credito: "Nota de crédito (CxP)",
+  efectivo: "Efectivo",
+  transferencia: "Transferencia",
+  tarjeta: "Tarjeta",
+  cheque: "Cheque",
+};
+
 export function PurchaseInvoiceDialog({
   purchase,
   supplier,
@@ -23,7 +31,10 @@ export function PurchaseInvoiceDialog({
   open,
   onOpenChange,
   canVoid = false,
+  canReturn = false,
   onVoid,
+  onReturn,
+  onPay,
   onPrintBarcodes,
 }) {
   const [voiding, setVoiding] = useState(false);
@@ -46,7 +57,13 @@ export function PurchaseInvoiceDialog({
 
   const isVoided = purchase.status === "anulada";
   const hasPayments = (purchase.paid ?? 0) > 0;
-  const pendingBalance = Math.max(0, Math.round(((purchase.total ?? 0) - (purchase.paid ?? 0)) * 100) / 100);
+  const returnedCredit = Number(purchase.returnedCredit ?? 0) || 0;
+  const returnsList = [...(purchase.returns ?? [])].reverse();
+  const hasReturns = returnsList.length > 0;
+  const hasReturnableItems = !isVoided && (purchase.lines ?? []).some(
+    (line) => (Number(line.quantity || 0) - Number(line.returned || 0)) > 0,
+  );
+  const pendingBalance = Math.max(0, Math.round(((purchase.total ?? 0) - (purchase.paid ?? 0) - returnedCredit) * 100) / 100);
   const totalUnits = purchase.lines.reduce((sum, line) => sum + Number(line.quantity || 0), 0);
   const supplierName = purchase.supplierName || supplier?.name || "—";
   const supplierRnc = supplier?.rnc || "";
@@ -192,7 +209,12 @@ export function PurchaseInvoiceDialog({
                         <p className="font-mono text-[11px] text-muted-foreground">{line.code}</p>
                       </td>
                       <td className="px-2.5 py-2.5 text-center font-medium tabular-nums">
-                        {formatNumber(line.quantity)}
+                        <span>{formatNumber(line.quantity)}</span>
+                        {(line.returned ?? 0) > 0 && (
+                          <p className="text-[11px] text-amber-700 dark:text-amber-400">
+                            {`−${formatNumber(line.returned)} dev.`}
+                          </p>
+                        )}
                       </td>
                       <td className="px-2.5 py-2.5 text-right tabular-nums">
                         {formatUnitMoney(line.costExact ?? line.cost)}
@@ -263,6 +285,12 @@ export function PurchaseInvoiceDialog({
                     <span>Pagado</span>
                     <span>{formatMoney(purchase.paid ?? 0)}</span>
                   </div>
+                  {returnedCredit > 0 && (
+                    <div className="flex justify-between text-amber-700 dark:text-amber-400">
+                      <span>Devoluciones a crédito</span>
+                      <span>{`− ${formatMoney(returnedCredit)}`}</span>
+                    </div>
+                  )}
                   <div className="flex justify-between font-semibold text-foreground">
                     <span>Saldo pendiente</span>
                     <span>{formatMoney(pendingBalance)}</span>
@@ -271,6 +299,37 @@ export function PurchaseInvoiceDialog({
               )}
             </div>
           </div>
+
+          {returnsList.length > 0 && (
+            <div className="pos-receipt-no-print space-y-2">
+              <p className="text-xs font-semibold text-foreground">
+                {`Devoluciones al suplidor (${returnsList.length})`}
+              </p>
+              <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+                {returnsList.map((ret) => (
+                  <div key={ret.id} className="space-y-1 px-3.5 py-2.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-medium text-foreground">
+                          {REFUND_LABELS[ret.metodoReembolso] ?? ret.metodoReembolso}
+                        </span>
+                        <span className="text-muted-foreground">{`· ${formatDateTime(ret.creadoEn)}`}</span>
+                      </div>
+                      <span className="font-semibold text-amber-700 tabular-nums dark:text-amber-400">
+                        {`− ${formatMoney(ret.total)}`}
+                      </span>
+                    </div>
+                    {ret.motivo && <p className="text-[11px] text-muted-foreground">{`Motivo: ${ret.motivo}`}</p>}
+                    {Array.isArray(ret.items) && ret.items.length > 0 && (
+                      <p className="text-[11px] text-muted-foreground">
+                        {ret.items.map((it) => `${formatNumber(it.cant)}× ${it.nombre}`).join(" · ")}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Inline void confirmation panel */}
           {voiding && !isVoided && (
@@ -285,10 +344,14 @@ export function PurchaseInvoiceDialog({
                 </p>
               </div>
 
-              {hasPayments ? (
+              {hasPayments || hasReturns ? (
                 <p role="alert" className="flex items-center gap-2 text-xs font-medium text-destructive">
                   <CircleAlert className="h-4 w-4 shrink-0" />
-                  <span>Esta compra ya tiene pagos registrados y no puede anularse.</span>
+                  <span>
+                    {hasReturns
+                      ? "Esta compra tiene devoluciones registradas y no puede anularse."
+                      : "Esta compra ya tiene pagos registrados y no puede anularse."}
+                  </span>
                 </p>
               ) : (
                 <div className="space-y-1.5">
@@ -315,7 +378,7 @@ export function PurchaseInvoiceDialog({
               )}
 
               <div className="flex flex-wrap gap-2">
-                {!hasPayments && (
+                {!hasPayments && !hasReturns && (
                   <Button
                     type="submit"
                     variant="destructive"
@@ -359,6 +422,27 @@ export function PurchaseInvoiceDialog({
               >
                 <Barcode className="h-4 w-4" />
                 <span>Etiquetas</span>
+              </Button>
+            )}
+            {canReturn && hasReturnableItems && onReturn && !voiding && (
+              <Button
+                type="button"
+                variant="outline"
+                className="h-11 rounded-xl bg-card"
+                onClick={() => onReturn(purchase)}
+              >
+                <RotateCcw className="h-4 w-4" />
+                <span>Devolver artículos</span>
+              </Button>
+            )}
+            {purchase.condition === "credito" && !isVoided && pendingBalance > 0 && onPay && !voiding && (
+              <Button
+                type="button"
+                className="h-11 rounded-xl"
+                onClick={() => onPay(purchase)}
+              >
+                <CreditCard className="h-4 w-4" />
+                <span>Pagar</span>
               </Button>
             )}
             {canVoid && !isVoided && !voiding && onVoid && (

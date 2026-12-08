@@ -158,7 +158,7 @@ function CashRegisterPage() {
     (m) => runtime ? m.sessionId === cashSession.id : m.date >= cashSession.openedAt,
   );
   const totalSales =
-    s.cashSales + s.cardSales + s.transferSales + s.creditSales;
+    (s.cashSales ?? 0) + (s.cardSales ?? 0) + (s.transferSales ?? 0) + (s.chequeSales ?? 0) + (s.creditSales ?? 0);
   async function submit(kind, args, retry = false) {
     if (inFlight.current || (runtime && !retry && disabled)) return;
     inFlight.current = true;
@@ -474,7 +474,7 @@ function CashRegisterPage() {
                 value={formatCashMoney(s.creditSales)}
                 hint="Pasan a Cuentas x cobrar"
               />
-              <div className="flex items-center justify-between rounded-2xl border border-border bg-card p-4 sm:col-span-2">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card p-4 sm:col-span-2">
                 <div>
                   <p className="text-xs text-muted-foreground">
                     {"Total vendido en el turno"}
@@ -482,6 +482,11 @@ function CashRegisterPage() {
                   <p className="text-2xl font-semibold tabular-nums">
                     {formatCashMoney(totalSales)}
                   </p>
+                  {(s.chequeSales ?? 0) > 0 && (
+                    <p className="mt-1 text-xs text-muted-foreground tabular-nums">
+                      {`Incluye cheques: ${formatMoney(s.chequeSales)} (no entra a efectivo de caja)`}
+                    </p>
+                  )}
                 </div>
                 <div className="text-right">
                   <p className="text-xs text-muted-foreground">{"Facturas"}</p>

@@ -15,7 +15,20 @@ import {
   validateCashRestore,
 } from './cash-operations.js';
 import { isOwner, MAX_CASHIER_DISCOUNT_BPS } from './roles.js';
-import { accountPayment, addDaysIso, addMonthsIso, ncfSequenceOperation, nextNcfIfActive, returnSaleItems, voidPurchase, voidSale } from './account-operations.js';
+import {
+  accountPayment,
+  addDaysIso,
+  addMonthsIso,
+  hasAccountV18Columns,
+  hasPurchaseReturnsTables,
+  hasSalePaymentReferenceColumn,
+  ncfSequenceOperation,
+  nextNcfIfActive,
+  returnPurchaseItems,
+  returnSaleItems,
+  voidPurchase,
+  voidSale,
+} from './account-operations.js';
 import {
   billWorkshopAccount, cancelWorkshopAccount, dispatchWorkshopItems,
   openWorkshopAccount, presentWorkshopAccount, returnWorkshopItem,
@@ -92,7 +105,8 @@ function presentNcf(rows) {
 function presentSale(v, items) {
   return {
     id: number(v.id), version: number(v.version), cajaId: v.caja_id === null ? null : number(v.caja_id),
-    metodoPago: v.metodo_pago, clienteId: number(v.cliente_id), cliente: v.cliente_nombre, clienteRnc: v.cliente_rnc,
+    metodoPago: v.metodo_pago, referenciaPago: v.referencia_pago ?? '',
+    clienteId: number(v.cliente_id), cliente: v.cliente_nombre, clienteRnc: v.cliente_rnc,
     ncf: v.ncf, tipoComprobante: v.tipo_comprobante, fecha: displayDate(v.fecha), fechaISO: date(v.fecha),
     creadoEn: v.creado_en ? iso(v.creado_en) : null,
     vencimiento: v.vencimiento ? date(v.vencimiento) : null, condicion: v.condicion,
@@ -119,6 +133,12 @@ function presentPurchase(c, items) {
     condicion: c.condicion, vencimiento: c.vencimiento ? date(c.vencimiento) : null,
     subtotal, ajuste, notaAjuste: c.nota_ajuste ?? '',
     total, pagado: Number(c.pagado ?? 0),
+    devuelto: Number(c.devuelto ?? 0),
+    devueltoCredito: Number(c.devuelto_credito ?? 0),
+    devoluciones: (c.devoluciones ?? []).map(d => ({
+      ...d,
+      creadoEn: d.creadoEn ? iso(d.creadoEn) : null,
+    })),
     estado: c.estado ?? 'activa',
     anuladaEn: c.anulada_en ? iso(c.anulada_en) : null,
     anuladaPor: c.anulada_por ?? null,
@@ -139,7 +159,10 @@ function presentAbono(a) {
     ventaId: a.venta_id === null ? null : number(a.venta_id),
     compraId: a.compra_id === null ? null : number(a.compra_id),
     cajaId: a.caja_id === null ? null : number(a.caja_id),
-    metodoPago: a.metodo_pago, monto: Number(a.monto), referencia: a.referencia, nota: a.nota,
+    metodoPago: a.metodo_pago, monto: Number(a.monto),
+    ajusteCentavos: Number(a.ajuste_centavos ?? 0),
+    loteId: a.lote_id ?? '',
+    referencia: a.referencia, nota: a.nota,
     usuario: a.usuario, creadoEn: iso(a.creado_en),
   };
 }
@@ -195,9 +218,87 @@ export async function snapshot(client, databaseLabel, { compact = false } = {}) 
   const withPin = await hasPinColumn(client);
   const withAudit = await hasAuditTable(client);
   const withHeldPurchases = await hasHeldPurchaseTables(client);
+  const withAccountV18 = await hasAccountV18Columns(client);
+  const withPurchaseReturns = await hasPurchaseReturnsTables(client);
+  const withSalePayRef = await hasSalePaymentReferenceColumn(client);
   const purchaseSelect = withAdj
     ? `'subtotal', c.subtotal::text, 'ajuste', c.ajuste::text, 'nota_ajuste', c.nota_ajuste,`
     : `'subtotal', c.total::text, 'ajuste', '0.00', 'nota_ajuste', '',`;
+  const salePayRefSelect = withSalePayRef ? `'referencia_pago', v.referencia_pago,` : `'referencia_pago', '',`;
+  const abonoExtraSelect = withAccountV18
+    ? `'ajuste_centavos', ajuste_centavos::text, 'lote_id', lote_id,`
+    : `'ajuste_centavos', '0.00', 'lote_id', '',`;
+  const purchaseReturnCtes = withPurchaseReturns
+    ? `,
+    purchase_returns AS (
+      SELECT compra_id,
+        sum(total) AS devuelto,
+        sum(CASE WHEN metodo_reembolso='credito' THEN total ELSE 0 END) AS devuelto_credito
+      FROM public.devoluciones_compra GROUP BY compra_id
+    ),
+    purchase_return_items AS (
+      SELECT devolucion_id, json_agg(json_build_object(
+        'id', id, 'compraDetalleId', compra_detalle_id, 'productoId', producto_id,
+        'codigo', codigo, 'nombre', nombre, 'cant', cantidad::double precision,
+        'costo', costo::double precision, 'costoExacto', costo::text,
+        'subtotal', total::double precision
+      ) ORDER BY id) AS items
+      FROM public.devoluciones_compra_items GROUP BY devolucion_id
+    ),
+    purchase_return_list AS (
+      SELECT d.compra_id, json_agg(json_build_object(
+        'id', d.id, 'cajaId', d.caja_id, 'metodoReembolso', d.metodo_reembolso,
+        'motivo', d.motivo, 'total', d.total::double precision, 'usuario', d.usuario,
+        'creadoEn', d.creado_en, 'items', COALESCE(ri.items, '[]'::json)
+      ) ORDER BY d.id) AS devoluciones
+      FROM public.devoluciones_compra d
+      LEFT JOIN purchase_return_items ri ON ri.devolucion_id=d.id
+      GROUP BY d.compra_id
+    ),
+    purchase_detail_returned AS (
+      SELECT compra_detalle_id, sum(cantidad) AS cant
+      FROM public.devoluciones_compra_items GROUP BY compra_detalle_id
+    ),
+    supplier_returned_credit AS (
+      SELECT c.suplidor_id, sum(d.total) AS devuelto
+      FROM public.devoluciones_compra d JOIN public.compras c ON c.id=d.compra_id
+      WHERE c.condicion='Credito' AND c.estado='activa' AND d.metodo_reembolso='credito'
+      GROUP BY c.suplidor_id
+    )`
+    : '';
+  const purchaseLinesQuery = withPurchaseReturns
+    ? `SELECT cd.compra_id, json_agg(json_build_object(
+        'id', cd.id, 'productoId', cd.producto_id, 'codigo', cd.codigo, 'nombre', cd.nombre,
+        'cant', cd.cantidad::double precision,
+        'devuelto', COALESCE(pdr.cant, 0)::double precision,
+        'subtotal', cd.total::double precision,
+        'costo', cd.costo::double precision, 'costoExacto', cd.costo::text,
+        'preciosExactos', json_build_object('p1', cd.precio1::text, 'p2', cd.precio2::text, 'p3', cd.precio3::text),
+        'p1', cd.precio1::double precision, 'p2', cd.precio2::double precision, 'p3', cd.precio3::double precision
+      ) ORDER BY cd.id) AS items
+      FROM public.compra_detalles cd
+      LEFT JOIN purchase_detail_returned pdr ON pdr.compra_detalle_id=cd.id
+      GROUP BY cd.compra_id`
+    : `SELECT compra_id, json_agg(json_build_object(
+        'id', id, 'productoId', producto_id, 'codigo', codigo, 'nombre', nombre,
+        'cant', cantidad::double precision, 'devuelto', 0, 'subtotal', total::double precision,
+        'costo', costo::double precision, 'costoExacto', costo::text,
+        'preciosExactos', json_build_object('p1', precio1::text, 'p2', precio2::text, 'p3', precio3::text),
+        'p1', precio1::double precision, 'p2', precio2::double precision, 'p3', precio3::double precision
+      ) ORDER BY id) AS items
+      FROM public.compra_detalles GROUP BY compra_id`;
+  const supplierDebtExpr = withPurchaseReturns
+    ? '(COALESCE(sb.total, 0) - COALESCE(spp.pagado, 0) - COALESCE(src.devuelto, 0))::double precision'
+    : '(COALESCE(sb.total, 0) - COALESCE(spp.pagado, 0))::double precision';
+  const supplierReturnJoin = withPurchaseReturns
+    ? 'LEFT JOIN supplier_returned_credit src ON src.suplidor_id=sp.id'
+    : '';
+  const purchaseReturnFields = withPurchaseReturns
+    ? `'devuelto', COALESCE(pr.devuelto, 0)::double precision, 'devuelto_credito', COALESCE(pr.devuelto_credito, 0)::double precision, 'devoluciones', COALESCE(prl.devoluciones, '[]'::json),`
+    : `'devuelto', 0, 'devuelto_credito', 0, 'devoluciones', '[]'::json,`;
+  const purchaseReturnJoins = withPurchaseReturns
+    ? 'LEFT JOIN purchase_returns pr ON pr.compra_id=c.id LEFT JOIN purchase_return_list prl ON prl.compra_id=c.id'
+    : '';
   const configPinSelect = withPin ? ',pin_edicion_hash' : '';
   const auditSelect = withAudit
     ? `COALESCE((SELECT json_agg(b ORDER BY b.creado_en DESC, b.id DESC) FROM (SELECT id,usuario_id,usuario_nombre,usuario_rol,modulo,accion,severidad,entidad,entidad_id,resumen,detalle,creado_en FROM public.bitacora_actividad ORDER BY creado_en DESC, id DESC LIMIT 40) b), '[]'::json)`
@@ -268,7 +369,7 @@ export async function snapshot(client, databaseLabel, { compact = false } = {}) 
     ),
     purchase_paid AS (
       SELECT compra_id, sum(monto) AS pagado FROM public.abonos_cuentas WHERE compra_id IS NOT NULL GROUP BY compra_id
-    ),
+    )${purchaseReturnCtes},
     customer_sales AS (
       SELECT cliente_id, sum(total) AS total FROM public.ventas WHERE condicion='Credito' AND estado='activa' GROUP BY cliente_id
     ),
@@ -307,14 +408,7 @@ export async function snapshot(client, databaseLabel, { compact = false } = {}) 
       GROUP BY vd.venta_id
     ),
     purchase_lines AS (
-      SELECT compra_id, json_agg(json_build_object(
-        'id', id, 'productoId', producto_id, 'codigo', codigo, 'nombre', nombre,
-        'cant', cantidad::double precision, 'subtotal', total::double precision,
-        'costo', costo::double precision, 'costoExacto', costo::text,
-        'preciosExactos', json_build_object('p1', precio1::text, 'p2', precio2::text, 'p3', precio3::text),
-        'p1', precio1::double precision, 'p2', precio2::double precision, 'p3', precio3::double precision
-      ) ORDER BY id) AS items
-      FROM public.compra_detalles GROUP BY compra_id
+      ${purchaseLinesQuery}
     ),
     workshop_lines AS (
       SELECT cuenta_id, json_agg(json_build_object(
@@ -355,10 +449,11 @@ export async function snapshot(client, databaseLabel, { compact = false } = {}) 
         'id', sp.id, 'version', sp.version, 'nombre', sp.nombre, 'rnc', sp.rnc, 'tel', sp.tel,
         'correo', sp.correo, 'contacto', sp.contacto, 'diasCredito', sp.dias_credito,
         'formulaId', sp.formula_id,
-        'deuda', (COALESCE(sb.total, 0) - COALESCE(spp.pagado, 0))::double precision
-      ) ORDER BY sp.id) FROM public.suplidores sp LEFT JOIN supplier_buys sb ON sb.suplidor_id=sp.id LEFT JOIN supplier_paid spp ON spp.suplidor_id=sp.id WHERE sp.activo), '[]'::json),
+        'deuda', ${supplierDebtExpr}
+      ) ORDER BY sp.id) FROM public.suplidores sp LEFT JOIN supplier_buys sb ON sb.suplidor_id=sp.id LEFT JOIN supplier_paid spp ON spp.suplidor_id=sp.id ${supplierReturnJoin} WHERE sp.activo), '[]'::json),
       'ventas', COALESCE((SELECT json_agg(json_build_object(
         'id', v.id, 'version', v.version, 'caja_id', v.caja_id, 'metodo_pago', v.metodo_pago,
+        ${salePayRefSelect}
         'cliente_id', v.cliente_id, 'cliente_nombre', v.cliente_nombre, 'cliente_rnc', v.cliente_rnc,
         'ncf', v.ncf, 'tipo_comprobante', v.tipo_comprobante, 'fecha', v.fecha::text, 'creado_en', v.creado_en,
         'vencimiento', v.vencimiento::text, 'condicion', v.condicion,
@@ -376,12 +471,13 @@ export async function snapshot(client, databaseLabel, { compact = false } = {}) 
         'numero', c.numero, 'fecha', c.fecha::text, 'condicion', c.condicion, 'vencimiento', c.vencimiento::text,
         ${purchaseSelect}
         'total', c.total::text, 'pagado', COALESCE(pp.pagado, 0)::double precision,
+        ${purchaseReturnFields}
         'estado', c.estado, 'anulada_en', c.anulada_en, 'anulada_por', c.anulada_por, 'motivo_anulacion', c.motivo_anulacion,
         'items', COALESCE(pl.items, '[]'::json)
-      ) ORDER BY c.id) FROM public.compras c LEFT JOIN purchase_paid pp ON pp.compra_id=c.id LEFT JOIN purchase_lines pl ON pl.compra_id=c.id), '[]'::json),
+      ) ORDER BY c.id) FROM public.compras c LEFT JOIN purchase_paid pp ON pp.compra_id=c.id ${purchaseReturnJoins} LEFT JOIN purchase_lines pl ON pl.compra_id=c.id), '[]'::json),
       'abonos_cuentas', COALESCE((SELECT json_agg(json_build_object(
         'id', id, 'tipo', tipo, 'venta_id', venta_id, 'compra_id', compra_id, 'caja_id', caja_id,
-        'metodo_pago', metodo_pago, 'monto', monto::text, 'referencia', referencia, 'nota', nota,
+        'metodo_pago', metodo_pago, 'monto', monto::text, ${abonoExtraSelect} 'referencia', referencia, 'nota', nota,
         'usuario', usuario, 'creado_en', creado_en
       ) ORDER BY id) FROM public.abonos_cuentas), '[]'::json),
       'turnos_caja', COALESCE((SELECT json_agg(json_build_object(
@@ -455,6 +551,8 @@ export async function snapshot(client, databaseLabel, { compact = false } = {}) 
 }
 
 async function fetchCashSlice(client) {
+  const withV18 = await hasAccountV18Columns(client);
+  const abonoAdjField = withV18 ? `'ajuste_centavos', ajuste_centavos::text,` : `'ajuste_centavos', '0.00',`;
   const row = (await client.query(`
     WITH active_turn AS (SELECT id FROM public.turnos_caja WHERE cerrado_en IS NULL LIMIT 1)
     SELECT json_build_object(
@@ -466,7 +564,7 @@ async function fetchCashSlice(client) {
         'id', id, 'caja_id', caja_id, 'tipo', tipo, 'monto', monto::text, 'concepto', concepto, 'creado_en', creado_en
       ) ORDER BY id) FROM public.movimientos_caja WHERE caja_id IN (SELECT id FROM active_turn)), '[]'::json),
       'abonos_cuentas', COALESCE((SELECT json_agg(json_build_object(
-        'id', id, 'tipo', tipo, 'caja_id', caja_id, 'metodo_pago', metodo_pago, 'monto', monto::text, 'creado_en', creado_en
+        'id', id, 'tipo', tipo, 'caja_id', caja_id, 'metodo_pago', metodo_pago, 'monto', monto::text, ${abonoAdjField} 'creado_en', creado_en
       ) ORDER BY id) FROM public.abonos_cuentas WHERE caja_id IN (SELECT id FROM active_turn)), '[]'::json),
       'ventas', COALESCE((SELECT json_agg(json_build_object(
         'id', id, 'caja_id', caja_id, 'metodo_pago', metodo_pago, 'total', total::text, 'estado', estado
@@ -514,6 +612,10 @@ async function fetchCustomersSlice(client, ids) {
 
 async function fetchSuppliersSlice(client, ids) {
   if (!ids.length) return [];
+  const withPurchaseReturns = await hasPurchaseReturnsTables(client);
+  const returnCreditSql = withPurchaseReturns
+    ? "- COALESCE((SELECT sum(d.total) FROM public.devoluciones_compra d JOIN public.compras c ON c.id=d.compra_id WHERE c.suplidor_id=s.id AND c.condicion='Credito' AND c.estado='activa' AND d.metodo_reembolso='credito'), 0)"
+    : '';
   return (await client.query(`
     SELECT COALESCE(json_agg(json_build_object(
       'id', s.id, 'version', s.version, 'nombre', s.nombre, 'rnc', s.rnc, 'tel', s.tel,
@@ -521,6 +623,7 @@ async function fetchSuppliersSlice(client, ids) {
       'deuda', (
         COALESCE((SELECT sum(c.total) FROM public.compras c WHERE c.suplidor_id=s.id AND c.condicion='Credito' AND c.estado='activa'), 0)
         - COALESCE((SELECT sum(a.monto) FROM public.abonos_cuentas a JOIN public.compras c ON c.id=a.compra_id WHERE c.suplidor_id=s.id AND c.condicion='Credito' AND c.estado='activa'), 0)
+        ${returnCreditSql}
       )::double precision
     ) ORDER BY s.id), '[]'::json) AS rows
     FROM public.suplidores s WHERE s.id = ANY($1::bigint[]) AND s.activo
@@ -529,9 +632,12 @@ async function fetchSuppliersSlice(client, ids) {
 
 async function fetchSalesSlice(client, ids) {
   if (!ids.length) return [];
+  const withSalePayRef = await hasSalePaymentReferenceColumn(client);
+  const salePayRefSelect = withSalePayRef ? `'referencia_pago', v.referencia_pago,` : `'referencia_pago', '',`;
   const list = (await client.query(`
     SELECT COALESCE(json_agg(json_build_object(
       'id', v.id, 'version', v.version, 'caja_id', v.caja_id, 'metodo_pago', v.metodo_pago,
+      ${salePayRefSelect}
       'cliente_id', v.cliente_id, 'cliente_nombre', v.cliente_nombre, 'cliente_rnc', v.cliente_rnc,
       'ncf', v.ncf, 'tipo_comprobante', v.tipo_comprobante, 'fecha', v.fecha::text, 'creado_en', v.creado_en,
       'vencimiento', v.vencimiento::text, 'condicion', v.condicion,
@@ -571,9 +677,28 @@ async function fetchSalesSlice(client, ids) {
 async function fetchPurchasesSlice(client, ids) {
   if (!ids.length) return [];
   const withAdj = await hasPurchaseAdjustmentColumns(client);
+  const withPurchaseReturns = await hasPurchaseReturnsTables(client);
   const purchaseSelect = withAdj
     ? `'subtotal', c.subtotal::text, 'ajuste', c.ajuste::text, 'nota_ajuste', c.nota_ajuste,`
     : `'subtotal', c.total::text, 'ajuste', '0.00', 'nota_ajuste', '',`;
+  const returnFields = withPurchaseReturns
+    ? `'devuelto', COALESCE((SELECT sum(dc.total) FROM public.devoluciones_compra dc WHERE dc.compra_id=c.id), 0)::double precision,
+       'devuelto_credito', COALESCE((SELECT sum(dc.total) FROM public.devoluciones_compra dc WHERE dc.compra_id=c.id AND dc.metodo_reembolso='credito'), 0)::double precision,
+       'devoluciones', COALESCE((SELECT json_agg(json_build_object(
+         'id', dc.id, 'cajaId', dc.caja_id, 'metodoReembolso', dc.metodo_reembolso,
+         'motivo', dc.motivo, 'total', dc.total::double precision, 'usuario', dc.usuario,
+         'creadoEn', dc.creado_en,
+         'items', COALESCE((SELECT json_agg(json_build_object(
+           'id', di.id, 'compraDetalleId', di.compra_detalle_id, 'productoId', di.producto_id,
+           'codigo', di.codigo, 'nombre', di.nombre, 'cant', di.cantidad::double precision,
+           'costo', di.costo::double precision, 'costoExacto', di.costo::text,
+           'subtotal', di.total::double precision
+         ) ORDER BY di.id) FROM public.devoluciones_compra_items di WHERE di.devolucion_id=dc.id), '[]'::json)
+       ) ORDER BY dc.id) FROM public.devoluciones_compra dc WHERE dc.compra_id=c.id), '[]'::json),`
+    : `'devuelto', 0, 'devuelto_credito', 0, 'devoluciones', '[]'::json,`;
+  const detailReturnedField = withPurchaseReturns
+    ? `'devuelto', COALESCE((SELECT sum(di.cantidad) FROM public.devoluciones_compra_items di WHERE di.compra_detalle_id=d.id), 0)::double precision,`
+    : `'devuelto', 0,`;
   const list = (await client.query(`
     SELECT COALESCE(json_agg(json_build_object(
       'id', c.id, 'version', c.version, 'suplidor_id', c.suplidor_id, 'suplidor_nombre', c.suplidor_nombre,
@@ -581,10 +706,13 @@ async function fetchPurchasesSlice(client, ids) {
       ${purchaseSelect}
       'total', c.total::text,
       'pagado', COALESCE((SELECT sum(a.monto) FROM public.abonos_cuentas a WHERE a.compra_id=c.id), 0)::double precision,
+      ${returnFields}
       'estado', c.estado, 'anulada_en', c.anulada_en, 'anulada_por', c.anulada_por, 'motivo_anulacion', c.motivo_anulacion,
       'items', COALESCE((SELECT json_agg(json_build_object(
         'id', d.id, 'productoId', d.producto_id, 'codigo', d.codigo, 'nombre', d.nombre,
-        'cant', d.cantidad::double precision, 'subtotal', d.total::double precision,
+        'cant', d.cantidad::double precision,
+        ${detailReturnedField}
+        'subtotal', d.total::double precision,
         'costo', d.costo::double precision, 'costoExacto', d.costo::text,
         'preciosExactos', json_build_object('p1', d.precio1::text, 'p2', d.precio2::text, 'p3', d.precio3::text),
         'p1', d.precio1::double precision, 'p2', d.precio2::double precision, 'p3', d.precio3::double precision
@@ -708,23 +836,51 @@ async function buildDelta(client, method, path, body, result, databaseLabel, bas
   } else if (method === 'POST' && ['/api/caja/abrir', '/api/caja/cerrar', '/api/caja/movimiento'].includes(path)) {
     changes.caja = await fetchCashSlice(client);
   } else if (method === 'POST' && path === '/api/cuentas/cobros') {
-    const [saleRow] = await fetchSalesSlice(client, [Number(body.ventaId)]);
+    const withV18 = await hasAccountV18Columns(client);
+    const saleIds = Array.isArray(body.documentos)
+      ? [...new Set(body.documentos.map(d => Number(d.ventaId)))]
+      : [Number(body.ventaId)];
+    const saleRows = await fetchSalesSlice(client, saleIds);
     if (body.metodoPago === 'efectivo') changes.caja = await fetchCashSlice(client);
-    if (saleRow) {
-      changes.facturasUpsert = [saleRow];
-      changes.clientesUpsert = await fetchCustomersSlice(client, [saleRow.clienteId]);
+    if (saleRows.length) {
+      changes.facturasUpsert = saleRows;
+      const customerIds = [...new Set(saleRows.map(r => Number(r.clienteId)))];
+      changes.clientesUpsert = await fetchCustomersSlice(client, customerIds);
     }
-    const abonoRows = (await client.query('SELECT id,tipo,venta_id,compra_id,caja_id,metodo_pago,monto::text AS monto,referencia,nota,usuario,creado_en FROM public.abonos_cuentas WHERE id=$1', [result.id])).rows;
+    const abonoIds = Array.isArray(result.ids) && result.ids.length ? result.ids : [result.id];
+    const abonoSelectCols = withV18
+      ? 'id,tipo,venta_id,compra_id,caja_id,metodo_pago,monto::text AS monto,ajuste_centavos::text AS ajuste_centavos,lote_id,referencia,nota,usuario,creado_en'
+      : 'id,tipo,venta_id,compra_id,caja_id,metodo_pago,monto::text AS monto,referencia,nota,usuario,creado_en';
+    const abonoRows = (await client.query(`SELECT ${abonoSelectCols} FROM public.abonos_cuentas WHERE id=ANY($1::bigint[]) ORDER BY id`, [abonoIds])).rows;
     changes.abonosUpsert = abonoRows.map(presentAbono);
   } else if (method === 'POST' && path === '/api/cuentas/pagos') {
-    const [buyRow] = await fetchPurchasesSlice(client, [Number(body.compraId)]);
+    const withV18 = await hasAccountV18Columns(client);
+    const purchaseIds = Array.isArray(body.documentos)
+      ? [...new Set(body.documentos.map(d => Number(d.compraId)))]
+      : [Number(body.compraId)];
+    const buyRows = await fetchPurchasesSlice(client, purchaseIds);
     if (body.metodoPago === 'efectivo') changes.caja = await fetchCashSlice(client);
-    if (buyRow) {
-      changes.comprasUpsert = [buyRow];
-      changes.suplidoresUpsert = await fetchSuppliersSlice(client, [buyRow.suplidorId]);
+    if (buyRows.length) {
+      changes.comprasUpsert = buyRows;
+      const supplierIds = [...new Set(buyRows.map(r => Number(r.suplidorId)))];
+      changes.suplidoresUpsert = await fetchSuppliersSlice(client, supplierIds);
     }
-    const abonoRows = (await client.query('SELECT id,tipo,venta_id,compra_id,caja_id,metodo_pago,monto::text AS monto,referencia,nota,usuario,creado_en FROM public.abonos_cuentas WHERE id=$1', [result.id])).rows;
+    const abonoIds = Array.isArray(result.ids) && result.ids.length ? result.ids : [result.id];
+    const abonoSelectCols = withV18
+      ? 'id,tipo,venta_id,compra_id,caja_id,metodo_pago,monto::text AS monto,ajuste_centavos::text AS ajuste_centavos,lote_id,referencia,nota,usuario,creado_en'
+      : 'id,tipo,venta_id,compra_id,caja_id,metodo_pago,monto::text AS monto,referencia,nota,usuario,creado_en';
+    const abonoRows = (await client.query(`SELECT ${abonoSelectCols} FROM public.abonos_cuentas WHERE id=ANY($1::bigint[]) ORDER BY id`, [abonoIds])).rows;
     changes.abonosUpsert = abonoRows.map(presentAbono);
+  } else if (method === 'POST' && /^\/api\/compras\/\d+\/devolver$/.test(path)) {
+    const [buyRow] = await fetchPurchasesSlice(client, [result.compraId]);
+    const productIds = [...new Set((buyRow?.items ?? []).map(i => Number(i.productoId)))];
+    if (body.metodoReembolso === 'efectivo') changes.caja = await fetchCashSlice(client);
+    changes.productosUpsert = await fetchProductsSlice(client, productIds);
+    if (buyRow) {
+      changes.suplidoresUpsert = await fetchSuppliersSlice(client, [buyRow.suplidorId]);
+      changes.comprasUpsert = [buyRow];
+    }
+    if (priorMovementId !== null) changes.movimientosUpsert = await fetchMovementsSince(client, priorMovementId);
   } else if (method === 'POST' && path === '/api/compras') {
     const [buyRow] = await fetchPurchasesSlice(client, [result.id]);
     const productIds = [...new Set((buyRow?.items ?? []).map(i => Number(i.productoId)))];
@@ -1087,6 +1243,7 @@ export async function readCashClosureDetail(pool, closureId, { role = 'dueno' } 
     )).rows[0];
     if (!turn) fail('El cierre de caja no existe.', 404);
     const withAudit = await hasAuditTable(client);
+    const withAccountV18 = await hasAccountV18Columns(client);
     const hasReturns = Boolean((await client.query(`
       SELECT 1 FROM information_schema.tables
       WHERE table_schema='public' AND table_name='devoluciones_venta'
@@ -1103,6 +1260,7 @@ export async function readCashClosureDetail(pool, closureId, { role = 'dueno' } 
       ),
       client.query(
         `SELECT a.id, a.tipo, a.venta_id, a.compra_id, a.metodo_pago, a.monto::text AS monto,
+                ${withAccountV18 ? "a.ajuste_centavos::text AS ajuste_centavos," : "'0.00'::text AS ajuste_centavos,"}
                 a.referencia, a.nota, a.usuario, a.creado_en,
                 v.cliente_nombre,
                 CASE WHEN $2 THEN c.suplidor_nombre ELSE NULL END AS suplidor_nombre,
@@ -1174,12 +1332,15 @@ export async function readCashClosureDetail(pool, closureId, { role = 'dueno' } 
             : owner && a.suplidor_nombre
               ? `Pago · ${a.suplidor_nombre}${a.compra_numero ? ` (${a.compra_numero})` : ''}`
               : 'Pago a suplidor';
-          const extra = isCobro || owner ? [a.referencia, a.nota].filter(Boolean).join(' · ') : '';
+          const adjCents = signedCents(a.ajuste_centavos ?? '0', 'el ajuste de centavos');
+          const cashVal = Number(decimalUnits(cents(a.monto) + adjCents, 2));
+          const adjLabel = adjCents !== 0n ? `aj. centavos ${adjCents > 0n ? '+' : ''}${decimalUnits(adjCents, 2)}` : '';
+          const extra = isCobro || owner ? [a.referencia, a.nota, adjLabel].filter(Boolean).join(' · ') : '';
           return {
             id: `abono-${a.id}`,
             source: 'abono',
             type: a.tipo,
-            amount: Number(a.monto),
+            amount: cashVal,
             description: extra ? `${who} — ${extra}` : who,
             date: iso(a.creado_en),
           };
@@ -1202,7 +1363,9 @@ export async function readCashClosureDetail(pool, closureId, { role = 'dueno' } 
         expected: expectedVal,
         counted: countedVal,
         difference: diffVal,
-        sales: turn.cerrado_en ? Number(turn.ventas) : calc.summary.cashSales + calc.summary.cardSales + calc.summary.transferSales + calc.summary.creditSales,
+        sales: turn.cerrado_en
+          ? Number(turn.ventas)
+          : calc.summary.cashSales + calc.summary.cardSales + calc.summary.transferSales + (calc.summary.chequeSales ?? 0) + calc.summary.creditSales,
       },
       summary: {
         ...calc.summary,
@@ -1228,7 +1391,10 @@ export async function readCashClosureDetail(pool, closureId, { role = 'dueno' } 
 }
 async function sale(client, body, occurredAt, allowNcf = true, actor = null) {
   const turn = await lockCash(client, body.cajaId, undefined, occurredAt);
-  if (body.condicion === 'Credito' ? body.metodoPago !== 'credito' : !['efectivo','tarjeta','transferencia'].includes(body.metodoPago)) fail('Selecciona un método de pago válido para la venta.');
+  if (body.condicion === 'Credito' ? body.metodoPago !== 'credito' : !['efectivo','tarjeta','transferencia','cheque'].includes(body.metodoPago)) fail('Selecciona un método de pago válido para la venta.');
+  const paymentReference = text(body.referenciaPago ?? '', 'la referencia de pago', false).slice(0, 200);
+  const withSalePayRef = await hasSalePaymentReferenceColumn(client);
+  if (body.metodoPago === 'cheque' && !withSalePayRef) fail('La forma de pago Cheque requiere aplicar la migración de base de datos pendiente.', 503);
   const customer = (await client.query('SELECT * FROM clientes WHERE id=$1 AND activo FOR UPDATE', [id(body.clienteId)])).rows[0];
   if (!customer) fail('Selecciona un cliente activo.');
   if (!['Contado', 'Credito'].includes(body.condicion) || !['B01', 'B02', 'B14'].includes(body.tipoComprobante)) fail('Condición o tipo de comprobante inválido.');
@@ -1248,8 +1414,11 @@ async function sale(client, body, occurredAt, allowNcf = true, actor = null) {
   if (hasInitialPayment) {
     if (body.condicion !== 'Credito') fail('Solo las ventas a crédito admiten un abono inicial.');
     initialPaymentMethod = body.metodoAbono;
-    if (!['efectivo', 'tarjeta', 'transferencia'].includes(initialPaymentMethod)) {
+    if (!['efectivo', 'tarjeta', 'transferencia', 'cheque'].includes(initialPaymentMethod)) {
       fail('Selecciona el método de pago del abono inicial.');
+    }
+    if (initialPaymentMethod === 'cheque' && !withSalePayRef) {
+      fail('La forma de pago Cheque requiere aplicar la migración de base de datos pendiente.', 503);
     }
     initialPaymentCents = initialPaymentMethod === 'efectivo'
       ? wholePesos(body.abonoInicial, 'el abono inicial en efectivo')
@@ -1355,9 +1524,13 @@ async function sale(client, body, occurredAt, allowNcf = true, actor = null) {
   const dueDate = body.condicion === 'Credito' ? (requestedDue ?? addDaysIso(saleDate, 15)) : null;
   if (dueDate && dueDate < saleDate) fail('La fecha de vencimiento no puede ser anterior a la fecha de la factura.');
   const ncf = allowNcf && !occurredAt ? await nextNcfIfActive(client, body.tipoComprobante, saleDate) : null;
-  const header = (await client.query(`INSERT INTO ventas(cliente_id,cliente_nombre,cliente_rnc,condicion,tipo_comprobante,ncf,descuento_porcentaje,descuento,base,itbis,total,caja_id,metodo_pago,vencimiento,creado_en,fecha)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,COALESCE($15::timestamptz,clock_timestamp()),$16::date) RETURNING id`,
-    [customer.id, customer.nombre, customer.rnc, body.condicion, body.tipoComprobante, ncf, money(totals.discountBps), money(totals.discount), money(totals.base), money(totals.tax), money(totals.total), turn.id, body.metodoPago, dueDate, occurredAt ?? null, saleDate])).rows[0];
+  const header = withSalePayRef
+    ? (await client.query(`INSERT INTO ventas(cliente_id,cliente_nombre,cliente_rnc,condicion,tipo_comprobante,ncf,descuento_porcentaje,descuento,base,itbis,total,caja_id,metodo_pago,referencia_pago,vencimiento,creado_en,fecha)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,COALESCE($16::timestamptz,clock_timestamp()),$17::date) RETURNING id`,
+        [customer.id, customer.nombre, customer.rnc, body.condicion, body.tipoComprobante, ncf, money(totals.discountBps), money(totals.discount), money(totals.base), money(totals.tax), money(totals.total), turn.id, body.metodoPago, paymentReference, dueDate, occurredAt ?? null, saleDate])).rows[0]
+    : (await client.query(`INSERT INTO ventas(cliente_id,cliente_nombre,cliente_rnc,condicion,tipo_comprobante,ncf,descuento_porcentaje,descuento,base,itbis,total,caja_id,metodo_pago,vencimiento,creado_en,fecha)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,COALESCE($15::timestamptz,clock_timestamp()),$16::date) RETURNING id`,
+        [customer.id, customer.nombre, customer.rnc, body.condicion, body.tipoComprobante, ncf, money(totals.discountBps), money(totals.discount), money(totals.base), money(totals.tax), money(totals.total), turn.id, body.metodoPago, dueDate, occurredAt ?? null, saleDate])).rows[0];
   for (const line of lines) {
     const { item, p } = line;
     const unitCost = decimalUnits(costUnits(p.costo, 'el costo'), 4);
@@ -1380,8 +1553,8 @@ async function sale(client, body, occurredAt, allowNcf = true, actor = null) {
     const paymentUser = text(actor?.name || actor?.id || 'Sistema', 'el usuario');
     const paymentRow = (await client.query(
       `INSERT INTO abonos_cuentas(tipo,venta_id,compra_id,caja_id,metodo_pago,monto,referencia,nota,usuario,creado_en)
-       VALUES('cobro',$1,NULL,$2,$3,$4,'','Abono inicial en factura',$5,COALESCE($6::timestamptz,clock_timestamp())) RETURNING id`,
-      [header.id, initialPaymentMethod === 'efectivo' ? turn.id : null, initialPaymentMethod, money(initialPaymentCents), paymentUser, occurredAt ?? null],
+       VALUES('cobro',$1,NULL,$2,$3,$4,$5,'Abono',$6,COALESCE($7::timestamptz,clock_timestamp())) RETURNING id`,
+      [header.id, initialPaymentMethod === 'efectivo' ? turn.id : null, initialPaymentMethod, money(initialPaymentCents), paymentReference, paymentUser, occurredAt ?? null],
     )).rows[0];
     initialPaymentId = number(paymentRow.id);
   }
@@ -1518,10 +1691,15 @@ async function restore(client, body, context = {}) {
   const withPin = await hasPinColumn(client);
   const withAudit = await hasAuditTable(client);
   const withHeldPurchases = await hasHeldPurchaseTables(client);
+  const withPurchaseReturns = await hasPurchaseReturnsTables(client);
+  const withAccountV18 = await hasAccountV18Columns(client);
+  const withSalePayRef = await hasSalePaymentReferenceColumn(client);
   const isHeldPurchaseTable = table => table === 'compras_espera' || table === 'compras_espera_items';
+  const isPurchaseReturnTable = table => table === 'devoluciones_compra' || table === 'devoluciones_compra_items';
   for (const table of Object.keys(tables).reverse()) {
     if (table === 'bitacora_actividad' && !withAudit) continue;
     if (isHeldPurchaseTable(table) && !withHeldPurchases) continue;
+    if (isPurchaseReturnTable(table) && !withPurchaseReturns) continue;
     await client.query(`DELETE FROM public.${table}`);
   }
   if (legacy) await client.query('SELECT pos_privado.importar_estado_legacy($1::jsonb)', [legacy]);
@@ -1529,11 +1707,13 @@ async function restore(client, body, context = {}) {
     for (const [table, columns] of Object.entries(layout)) {
       if (table === 'bitacora_actividad' && !withAudit) continue;
       if (isHeldPurchaseTable(table) && !withHeldPurchases) continue;
+      if (isPurchaseReturnTable(table) && !withPurchaseReturns) continue;
       const rows = backup.tables[table];
       if (!rows.length) continue;
-      const filteredColumns = table === 'configuracion' && !withPin
-        ? columns.filter(col => col !== 'pin_edicion_hash')
-        : columns;
+      let filteredColumns = columns;
+      if (table === 'configuracion' && !withPin) filteredColumns = filteredColumns.filter(col => col !== 'pin_edicion_hash');
+      if (table === 'ventas' && !withSalePayRef) filteredColumns = filteredColumns.filter(col => col !== 'referencia_pago');
+      if (table === 'abonos_cuentas' && !withAccountV18) filteredColumns = filteredColumns.filter(col => col !== 'ajuste_centavos' && col !== 'lote_id');
       const injectPurchaseDefaults = table === 'compras' && withAdj && !filteredColumns.includes('subtotal');
       const insertColumns = injectPurchaseDefaults ? [...filteredColumns, 'subtotal', 'ajuste', 'nota_ajuste'] : filteredColumns;
       const chunkSize = Math.max(1, Math.floor(2000 / insertColumns.length));
@@ -1594,10 +1774,23 @@ async function restore(client, body, context = {}) {
         COALESCE((SELECT sum(a.monto) FROM abonos_cuentas a WHERE a.venta_id=v.id),0)
         + COALESCE((SELECT sum(d.total) FROM devoluciones_venta d WHERE d.venta_id=v.id AND d.metodo_reembolso='credito'),0)
       ) > v.total
+      ${withPurchaseReturns ? `
+      UNION ALL SELECT 1 FROM devoluciones_compra d LEFT JOIN devoluciones_compra_items i ON i.devolucion_id=d.id GROUP BY d.id HAVING count(i.id)=0 OR d.total<>sum(i.total)
+      UNION ALL SELECT 1 FROM devoluciones_compra_items i JOIN devoluciones_compra d ON d.id=i.devolucion_id JOIN compra_detalles cd ON cd.id=i.compra_detalle_id WHERE cd.compra_id<>d.compra_id OR i.producto_id<>cd.producto_id
+      UNION ALL SELECT 1 FROM devoluciones_compra_items GROUP BY devolucion_id, compra_detalle_id HAVING count(*)>1
+      UNION ALL SELECT 1 FROM devoluciones_compra_items i JOIN compra_detalles cd ON cd.id=i.compra_detalle_id GROUP BY cd.id, cd.cantidad HAVING sum(i.cantidad)>cd.cantidad
+      UNION ALL SELECT 1 FROM devoluciones_compra d JOIN compras c ON c.id=d.compra_id WHERE d.metodo_reembolso='credito' AND c.condicion<>'Credito'
+      UNION ALL SELECT 1 FROM devoluciones_compra d LEFT JOIN movimientos_caja m ON m.id=d.movimiento_caja_id WHERE d.metodo_reembolso='efectivo' AND (m.id IS NULL OR m.caja_id<>d.caja_id OR m.tipo<>'entrada' OR m.monto<>d.total)
+      UNION ALL SELECT 1 FROM devoluciones_compra WHERE movimiento_caja_id IS NOT NULL GROUP BY movimiento_caja_id HAVING count(*)>1
+      UNION ALL SELECT 1 FROM compras c JOIN (SELECT compra_id, sum(total) AS dev FROM devoluciones_compra GROUP BY compra_id) d ON d.compra_id=c.id WHERE c.estado<>'activa' OR d.dev>c.total
+      UNION ALL SELECT 1 FROM compras c WHERE c.condicion='Credito' AND c.estado='activa' AND (
+        COALESCE((SELECT sum(a.monto) FROM abonos_cuentas a WHERE a.compra_id=c.id),0)
+        + COALESCE((SELECT sum(d.total) FROM devoluciones_compra d WHERE d.compra_id=c.id AND d.metodo_reembolso='credito'),0)
+      ) > c.total` : ''}
       LIMIT 1`);
     if (invalid.rowCount) fail('El respaldo contiene totales o movimientos inconsistentes.');
     await validateCashRestore(client);
-    for (const table of Object.keys(tables).filter(table => table !== 'configuracion' && (table !== 'bitacora_actividad' || withAudit) && (!isHeldPurchaseTable(table) || withHeldPurchases))) await client.query(`SELECT setval(pg_get_serial_sequence('public.${table}','id'),COALESCE((SELECT max(id) FROM public.${table}),1),(SELECT count(*)>0 FROM public.${table}))`);
+    for (const table of Object.keys(tables).filter(table => table !== 'configuracion' && (table !== 'bitacora_actividad' || withAudit) && (!isHeldPurchaseTable(table) || withHeldPurchases) && (!isPurchaseReturnTable(table) || withPurchaseReturns))) await client.query(`SELECT setval(pg_get_serial_sequence('public.${table}','id'),COALESCE((SELECT max(id) FROM public.${table}),1),(SELECT count(*)>0 FROM public.${table}))`);
   }
   const databaseId = randomUUID();
   if (legacy || backup.version < 4) await client.query('SELECT pos_privado.marcar_contado_historico($1::jsonb)', [legacy ? backup : null]);
@@ -1716,6 +1909,8 @@ async function execute(client, method, path, body, actor, occurredAt, context) {
   if (method === 'POST' && returnMatch) return returnSaleItems(client, id(Number(returnMatch[1]), 'la factura'), body, actor, occurredAt, context);
   const voidPurchaseMatch = path.match(/^\/api\/compras\/(\d+)\/anular$/);
   if (method === 'POST' && voidPurchaseMatch) return voidPurchase(client, id(Number(voidPurchaseMatch[1]), 'la compra'), body, actor, occurredAt, context);
+  const returnPurchaseMatch = path.match(/^\/api\/compras\/(\d+)\/devolver$/);
+  if (method === 'POST' && returnPurchaseMatch) return returnPurchaseItems(client, id(Number(returnPurchaseMatch[1]), 'la compra'), body, actor, occurredAt, context);
   if (method === 'POST' && path === '/api/taller') return openWorkshopAccount(client, body, actor, occurredAt, context);
   const workshopMatch = path.match(/^\/api\/taller\/(\d+)\/(despachar|devolver|cancelar|facturar)$/);
   if (method === 'POST' && workshopMatch) {
@@ -1789,7 +1984,7 @@ export async function writeOperation(pool, method, path, body, key, databaseLabe
     } else {
       if (body.databaseId !== system.database_id) fail('La base cambió. Actualiza los datos antes de guardar.', 409);
       if (Number.isSafeInteger(context.deltaBaseRevision) && !context.versionOnly && !context.represent &&
-          (path === '/api/ventas' || path === '/api/compras' || /^\/api\/ventas\/\d+\/(anular|devolver)$/.test(path) || /^\/api\/compras\/\d+\/anular$/.test(path) || /^\/api\/productos(?:\/\d+)?$/.test(path) ||
+          (path === '/api/ventas' || path === '/api/compras' || /^\/api\/ventas\/\d+\/(anular|devolver)$/.test(path) || /^\/api\/compras\/\d+\/(anular|devolver)$/.test(path) || /^\/api\/productos(?:\/\d+)?$/.test(path) ||
            path === '/api/taller' || /^\/api\/taller\/\d+\/(despachar|devolver|cancelar)$/.test(path))) {
         priorMovementId = Number((await client.query('SELECT COALESCE(max(id),0) AS id FROM public.movimientos_inventario')).rows[0].id);
       }

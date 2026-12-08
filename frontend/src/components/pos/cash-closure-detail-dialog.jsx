@@ -71,6 +71,7 @@ function buildFallbackDetail(closure, fallbackMovements = []) {
       cashSales: closure.sales ?? 0,
       cardSales: 0,
       transferSales: 0,
+      chequeSales: 0,
       creditSales: 0,
       entradas: sumMove("entrada"),
       salidas: sumMove("salida"),
@@ -143,7 +144,7 @@ export function CashClosureDetailDialog({
   const totalPieces = activeRows ? activeRows.reduce((sum, r) => sum + r.qty, 0) : 0;
   const activeTotal = breakdownTab === "opening" ? (info?.opening ?? 0) : (info?.counted ?? 0);
   const totalSales = summary
-    ? summary.cashSales + summary.cardSales + summary.transferSales + summary.creditSales
+    ? (summary.cashSales ?? 0) + (summary.cardSales ?? 0) + (summary.transferSales ?? 0) + (summary.chequeSales ?? 0) + (summary.creditSales ?? 0)
     : (info?.sales ?? 0);
   const movements = detail?.movements ?? [];
   const refunds = detail?.refunds ?? [];
@@ -379,7 +380,7 @@ export function CashClosureDetailDialog({
                   </div>
                   <p className="text-sm font-semibold text-foreground">{"Resumen del turno"}</p>
                 </div>
-                <div className="space-y-1.5 text-xs">
+                <div className="space-y-1 text-xs">
                   {[
                     ["Fondo inicial", summary.opening, "+"],
                     ["Ventas en efectivo", summary.cashSales, "+"],
@@ -414,7 +415,7 @@ export function CashClosureDetailDialog({
                   </div>
                 </div>
 
-                <div className="flex flex-1 flex-col gap-1.5 border-t border-border pt-3 text-xs">
+                <div className="flex flex-1 flex-col gap-1 border-t border-border pt-2.5 text-xs">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold text-foreground">{"Ventas por forma de pago"}</span>
                     <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums">
@@ -425,6 +426,7 @@ export function CashClosureDetailDialog({
                     ["Efectivo", summary.cashSales],
                     ["Tarjeta", summary.cardSales],
                     ["Transferencia", summary.transferSales],
+                    ...((summary.chequeSales ?? 0) > 0 ? [["Cheque", summary.chequeSales]] : []),
                     ["Crédito", summary.creditSales],
                   ].map(([label, value]) => (
                     <div key={label} className="flex items-center justify-between gap-2">

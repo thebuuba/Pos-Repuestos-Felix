@@ -53,4 +53,8 @@ export const PAYMENT_METHODS = [
     value: "transferencia",
     label: "Transferencia",
   },
+  {
+    value: "cheque",
+    label: "Cheque",
+  },
 ];

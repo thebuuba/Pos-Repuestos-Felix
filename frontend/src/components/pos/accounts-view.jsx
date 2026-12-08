@@ -2,9 +2,9 @@
 import { AGING_BUCKETS, agingBucket, agingSummary, balanceOf, bucketFromDays, daysOverdue, documentaryDate, formatDate } from "../../lib/accounts.js";
 import { businessTodayIso } from "../../lib/dates.js";
 import { MoneyDisplay } from "./money-display.jsx";
-import { formatMoney } from "../../lib/format.js";
+import { formatCashMoney, formatMoney } from "../../lib/format.js";
 import { cn } from "../../lib/utils.js";
-import { CircleCheck, History, Printer, Search } from "lucide-react";
+import { Check, CircleCheck, FileText, History, Layers, Minus, RotateCcw, Search, X } from "lucide-react";
 import { Input } from "../ui/input.jsx";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.jsx";
 import { Switch } from "../ui/switch.jsx";
@@ -39,11 +39,13 @@ var BUCKET_STYLE = {
     dot: "bg-primary",
   },
 };
+
 function AccountsView({
   readOnly = false,
   unavailable = false,
   operational = false,
   cashOpen = true,
+  canReturn = false,
   docs,
   parties,
   partyLabel,
@@ -51,7 +53,11 @@ function AccountsView({
   initialPartyId,
   initialBucket = "all",
   onPay,
+  onPayBatch,
   onViewDocument,
+  onReturnDocument,
+  externalPayDocId = null,
+  onExternalPayHandled,
   business,
   printFormat = "Térmica 80 mm",
   ticketFooter = "¡Gracias por su pago!",
@@ -60,12 +66,16 @@ function AccountsView({
   const [bucket, setBucket] = useState(initialBucket ?? "all");
   const [query, setQuery] = useState("");
   const [showPaid, setShowPaid] = useState(false);
-  const [paying, setPaying] = useState(null);
+  const [payingDocIds, setPayingDocIds] = useState([]);
+  const [selectedIds, setSelectedIds] = useState(() => new Set());
   const [historyDocId, setHistoryDocId] = useState(null);
   const [paymentReceipt, setPaymentReceipt] = useState(null);
   const [page, setPage] = useState(1);
+
   const partyNames = useMemo(() => new Map(parties.map((p) => [p.id, p.name])), [parties]);
   const partyName = (id) => partyNames.get(id) ?? "—";
+  const docsById = useMemo(() => new Map(docs.map((d) => [d.id, d])), [docs]);
+
   const { open, aging, totalOpen, overdue } = useMemo(() => {
     const openDocs = docs.filter((d) => balanceOf(d) > 0);
     const ag = agingSummary(openDocs.filter((d) => d.dueDate));
@@ -73,6 +83,31 @@ function AccountsView({
     const ov = Object.values(ag).reduce((s, v) => s + v, 0) - ag.corriente;
     return { open: openDocs, aging: ag, totalOpen: total, overdue: ov };
   }, [docs]);
+
+  // Keep selectedIds pruned to still-open documents
+  useEffect(() => {
+    setSelectedIds((prev) => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const next = new Set();
+      for (const id of prev) {
+        const found = docsById.get(id);
+        if (found && balanceOf(found) > 0) next.add(id);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [docsById]);
+
+  useEffect(() => {
+    if (externalPayDocId == null) return;
+    const found = docsById.get(externalPayDocId);
+    if (found && balanceOf(found) > 0) {
+      setPayingDocIds([found.id]);
+    }
+    onExternalPayHandled?.();
+  }, [externalPayDocId, docsById, onExternalPayHandled]);
+
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
     const now = new Date();
@@ -96,9 +131,10 @@ function AccountsView({
       .sort((a, b) => {
         const ka = a.dueDate ?? a.date ?? "";
         const kb = b.dueDate ?? b.date ?? "";
-        return ka < kb ? -1 : ka > kb ? 1 : 0;
+        return ka < kb ? -1 : ka > kb ? 1 : a.id - b.id;
       });
   }, [docs, showPaid, partyId, bucket, query, partyNames]);
+
   useEffect(() => { setPage(1); }, [query, partyId, bucket, showPaid]);
   const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -107,10 +143,67 @@ function AccountsView({
     [rows, safePage],
   );
   const filteredBalance = useMemo(() => rows.reduce((s, d) => s + balanceOf(d), 0), [rows]);
-  const activePaying = paying ? (docs.find((d) => d.id === paying.id) ?? paying) : null;
-  const activeHistoryDoc = historyDocId != null ? (docs.find((d) => d.id === historyDocId) ?? null) : null;
+
+  const selectableVisible = useMemo(
+    () => visibleRows.filter((d) => balanceOf(d) > 0),
+    [visibleRows],
+  );
+  const allVisibleSelected = selectableVisible.length > 0 && selectableVisible.every((d) => selectedIds.has(d.id));
+  const someVisibleSelected = selectableVisible.some((d) => selectedIds.has(d.id));
+
+  const selectedDocs = useMemo(() => {
+    if (selectedIds.size === 0) return [];
+    const list = [];
+    for (const d of rows) {
+      if (selectedIds.has(d.id) && balanceOf(d) > 0) list.push(d);
+    }
+    for (const id of selectedIds) {
+      if (!list.some((d) => d.id === id)) {
+        const found = docsById.get(id);
+        if (found && balanceOf(found) > 0) list.push(found);
+      }
+    }
+    return list;
+  }, [selectedIds, rows, docsById]);
+
+  const selectedTotalBalance = useMemo(
+    () => Math.round(selectedDocs.reduce((sum, d) => sum + balanceOf(d), 0) * 100) / 100,
+    [selectedDocs],
+  );
+
+  const activePayingDocs = useMemo(() => {
+    if (!payingDocIds.length) return [];
+    return payingDocIds
+      .map((id) => docsById.get(id))
+      .filter((d) => Boolean(d) && balanceOf(d) > 0);
+  }, [payingDocIds, docsById]);
+
+  const activeHistoryDoc = historyDocId != null ? (docsById.get(historyDocId) ?? null) : null;
   const renderNow = new Date();
   const renderToday = documentaryDate(businessTodayIso(renderNow));
+  const canMultiSelect = !readOnly && !unavailable;
+
+  function toggleRowSelection(docId) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(docId)) next.delete(docId);
+      else next.add(docId);
+      return next;
+    });
+  }
+
+  function toggleAllVisible() {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        for (const d of selectableVisible) next.delete(d.id);
+      } else {
+        for (const d of selectableVisible) next.add(d.id);
+      }
+      return next;
+    });
+  }
+
   return (
     <div className="space-y-6">
       {(readOnly || unavailable) && <p role="status" className="rounded-xl border border-border bg-card p-4 text-sm">{unavailable ? "Los saldos de suplidores están pendientes de conciliación con los históricos importados." : "Consulta de ventas a crédito. El registro de abonos y los vencimientos están pendientes de habilitación."}</p>}
@@ -197,6 +290,7 @@ function AccountsView({
           </div>
         </div>
       </div>
+
       <section className="overflow-hidden rounded-2xl border border-border bg-card">
         <div className="flex flex-col gap-3 p-5 md:flex-row md:items-center">
           <div className="relative flex-1">
@@ -230,6 +324,52 @@ function AccountsView({
             {"Ver saldadas"}
           </label>
         </div>
+
+        {canMultiSelect && selectedDocs.length > 0 && (
+          <div
+            role="region"
+            aria-label="Acciones de pago múltiple"
+            className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-accent/60 px-5 py-3 text-sm"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+                <Layers className="h-3.5 w-3.5" />
+              </span>
+              <span className="font-semibold text-foreground tabular-nums">
+                {selectedDocs.length}{" "}
+                {selectedDocs.length === 1 ? "factura seleccionada" : "facturas seleccionadas"}
+              </span>
+              <span className="text-muted-foreground">{"·"}</span>
+              <span className="text-muted-foreground">
+                {"Total: "}
+                <strong className="font-semibold text-primary tabular-nums">
+                  {formatMoney(selectedTotalBalance)}
+                </strong>
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-9 rounded-xl bg-card"
+                onClick={() => setSelectedIds(new Set())}
+              >
+                <X className="h-3.5 w-3.5" />
+                {"Limpiar"}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                className="h-9 rounded-xl font-semibold shadow-sm"
+                onClick={() => setPayingDocIds(selectedDocs.map((d) => d.id))}
+              >
+                {`${verb} ${selectedDocs.length} ${selectedDocs.length === 1 ? "factura" : "facturas"} (${formatMoney(selectedTotalBalance)})`}
+              </Button>
+            </div>
+          </div>
+        )}
+
         {rows.length === 0 ? (
           <EmptyState
             icon={CircleCheck}
@@ -238,10 +378,37 @@ function AccountsView({
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[900px] text-sm">
+            <table className="w-full min-w-[940px] text-sm">
               <thead>
                 <tr className="border-y border-border bg-muted/50 text-left text-xs text-muted-foreground">
-                  <th className="px-5 py-2.5 font-medium">{"Documento"}</th>
+                  {canMultiSelect && (
+                    <th className="w-12 py-2.5 pl-4 pr-2 text-center align-middle">
+                      <div className="flex items-center justify-center">
+                        <button
+                          type="button"
+                          role="checkbox"
+                          aria-checked={allVisibleSelected ? true : someVisibleSelected ? "mixed" : false}
+                          disabled={selectableVisible.length === 0}
+                          onClick={toggleAllVisible}
+                          aria-label="Seleccionar todas las facturas pendientes visibles"
+                          style={{ borderRadius: 5 }}
+                          className={cn(
+                            "flex h-[18px] w-[18px] items-center justify-center border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40",
+                            allVisibleSelected || someVisibleSelected
+                              ? "border-primary bg-primary text-primary-foreground shadow-sm"
+                              : "border-input bg-card hover:border-foreground/40",
+                          )}
+                        >
+                          {allVisibleSelected ? (
+                            <Check className="h-3.5 w-3.5 stroke-[2.5]" />
+                          ) : someVisibleSelected ? (
+                            <Minus className="h-3.5 w-3.5 stroke-[2.5]" />
+                          ) : null}
+                        </button>
+                      </div>
+                    </th>
+                  )}
+                  <th className={cn("py-2.5 font-medium", canMultiSelect ? "px-2" : "px-5")}>{"Documento"}</th>
                   <th className="px-3 py-2.5 font-medium">{partyLabel}</th>
                   <th className="px-3 py-2.5 font-medium">{"Vence"}</th>
                   <th className="px-3 py-2.5 font-medium">{"Estado"}</th>
@@ -262,19 +429,54 @@ function AccountsView({
                   const bal = balanceOf(d);
                   const days = d.dueDate ? daysOverdue(d, renderNow, renderToday) : 0;
                   const b = bucketFromDays(days);
+                  const isSelected = selectedIds.has(d.id);
                   return (
                     <tr
-                      className="border-b border-border last:border-0 hover:bg-muted/30"
+                      className={cn(
+                        "border-b border-border last:border-0 hover:bg-muted/30",
+                        isSelected && "bg-accent/40 hover:bg-accent/55",
+                      )}
                       key={d.id}
                     >
-                      <td className="px-5 py-3">
+                      {canMultiSelect && (
+                        <td className="w-12 py-3 pl-4 pr-2 text-center align-middle">
+                          <div className="flex items-center justify-center">
+                            {bal > 0 ? (
+                              <button
+                                type="button"
+                                role="checkbox"
+                                aria-checked={isSelected}
+                                onClick={() => toggleRowSelection(d.id)}
+                                aria-label={`Seleccionar factura ${d.document}`}
+                                style={{ borderRadius: 5 }}
+                                className={cn(
+                                  "flex h-[18px] w-[18px] items-center justify-center border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                  isSelected
+                                    ? "border-primary bg-primary text-primary-foreground shadow-sm"
+                                    : "border-input bg-card hover:border-foreground/40",
+                                )}
+                              >
+                                {isSelected && <Check className="h-3.5 w-3.5 stroke-[2.5]" />}
+                              </button>
+                            ) : (
+                              <span className="inline-block h-[18px] w-[18px]" />
+                            )}
+                          </div>
+                        </td>
+                      )}
+                      <td className={cn("py-3 align-middle", canMultiSelect ? "px-2" : "px-5")}>
                         {onViewDocument ? (
                           <button
                             type="button"
-                            className="text-left hover:underline"
+                            className="group text-left"
                             onClick={() => onViewDocument(d)}
+                            title={`Ver desglose completo de ${d.document}`}
+                            aria-label={`Ver detalle de factura ${d.document}`}
                           >
-                            <p className="font-medium">{d.document}</p>
+                            <p className="inline-flex items-center gap-1 font-semibold text-primary group-hover:underline">
+                              <span>{d.document}</span>
+                              <FileText className="h-3.5 w-3.5 opacity-70 group-hover:opacity-100" />
+                            </p>
                             <p className="text-xs text-muted-foreground">
                               {"Emitida "}
                               {formatDate(d.date)}
@@ -333,6 +535,11 @@ function AccountsView({
                               : `Incl. aj. +${formatMoney(d.adjustment)}`}
                           </p>
                         )}
+                        {(d.returnedCredit ?? 0) > 0 && (
+                          <p className="text-[11px] text-amber-700 dark:text-amber-400">
+                            {`Dev. −${formatMoney(d.returnedCredit)}`}
+                          </p>
+                        )}
                       </td>
                       <td className="px-3 py-3 text-right tabular-nums text-muted-foreground">
                         {(d.payments?.length ?? 0) > 0 ? (
@@ -369,17 +576,17 @@ function AccountsView({
                               <History className="h-4 w-4" />
                             </Button>
                           )}
-                          {onViewDocument && (
+                          {canReturn && onReturnDocument && d.hasReturnableItems !== false && (
                             <Button
                               type="button"
                               variant="ghost"
                               size="icon"
                               className="h-8 w-8 text-muted-foreground hover:bg-muted hover:text-foreground"
-                              onClick={() => onViewDocument(d)}
-                              title={verb === "Cobrar" ? `Reimprimir ${d.document}` : `Ver factura ${d.document}`}
-                              aria-label={verb === "Cobrar" ? `Reimprimir ${d.document}` : `Ver factura ${d.document}`}
+                              onClick={() => onReturnDocument(d)}
+                              title={`Devolver artículos de ${d.document}`}
+                              aria-label={`Devolver artículos de ${d.document}`}
                             >
-                              <Printer className="h-4 w-4" />
+                              <RotateCcw className="h-4 w-4" />
                             </Button>
                           )}
                           {bal > 0 && (
@@ -388,7 +595,7 @@ function AccountsView({
                               data-row-primary-action
                               className="rounded-lg"
                               disabled={readOnly || unavailable}
-                              onClick={() => setPaying(d)}
+                              onClick={() => setPayingDocIds([d.id])}
                             >
                               {verb}
                             </Button>
@@ -428,47 +635,126 @@ function AccountsView({
           </div>
         </div>
       </section>
+
       <PaymentDialog
-        doc={activePaying}
-        partyName={activePaying ? partyName(activePaying.partyId) : ""}
+        docs={activePayingDocs}
+        partyName={activePayingDocs.length === 1 ? partyName(activePayingDocs[0].partyId) : ""}
+        partyNameForDoc={(d) => partyName(d.partyId)}
+        partyLabel={partyLabel}
         verb={verb}
         operational={operational}
         cashOpen={cashOpen}
-        onOpenChange={(o) => !o && setPaying(null)}
-        onConfirm={async (amount, method, note, retryAction, recordedPreviousBalance) => {
-          if (!activePaying) return;
-          const previousBalance = recordedPreviousBalance ?? balanceOf(activePaying);
+        canReturn={canReturn}
+        onRequestReturn={onReturnDocument}
+        onOpenChange={(o) => !o && setPayingDocIds([])}
+        onConfirm={async ({
+          amount,
+          cashAmount,
+          centsAdjustment,
+          method,
+          reference,
+          note,
+          allocations,
+          isMulti,
+          retryAction,
+          recordedPreviousBalance,
+        }) => {
+          if (!allocations.length) return;
+          const previousBalance = recordedPreviousBalance ?? allocations.reduce((s, a) => s + a.previousBalance, 0);
           const remainingAfter = Math.max(0, Math.round((previousBalance - amount) * 100) / 100);
-          const confirmedParty = partyName(activePaying.partyId);
+          const distinctParties = [...new Set(allocations.map((a) => partyName(a.doc.partyId)))];
+          const confirmedParty = distinctParties.length === 1
+            ? distinctParties[0]
+            : `${distinctParties.length} ${partyLabel.toLowerCase() === "suplidor" ? "suplidores" : `${partyLabel.toLowerCase()}s`}`;
+          const batchId = isMulti ? `LOTE-${crypto.randomUUID().slice(0, 8).toUpperCase()}` : "";
+
           const receiptData = {
             verb,
             partyLabel,
             partyName: confirmedParty,
-            document: activePaying.document,
+            document: isMulti
+              ? `${allocations.length} facturas`
+              : allocations[0].doc.document,
             date: new Date().toISOString(),
             method,
+            reference: reference || "",
             note: note || "",
             amount,
-            docAmount: activePaying.amount,
+            centsAdjustment: centsAdjustment || 0,
+            docAmount: isMulti ? undefined : allocations[0].doc.amount,
             previousBalance,
             remainingAfter,
+            ...(isMulti
+              ? {
+                  items: allocations.map((a) => ({
+                    id: a.doc.id,
+                    document: a.doc.document,
+                    amount: a.amount,
+                    previousBalance: a.previousBalance,
+                    remainingAfter: a.remainingAfter,
+                  })),
+                }
+              : {}),
           };
-          if (retryAction) await retryAction();
-          else await onPay(activePaying, amount, method, note);
-          if (verb === "Cobrar") maybeAutoOpenDrawer();
+
+          if (retryAction) {
+            await retryAction();
+          } else if (isMulti && onPayBatch) {
+            await onPayBatch({
+              allocations,
+              method,
+              centsAdjustment,
+              reference,
+              note,
+              batchId,
+            });
+          } else if (isMulti) {
+            for (const entry of allocations) {
+              await onPay(entry.doc, entry.amount, method, note, { centsAdjustment: 0, reference });
+            }
+          } else {
+            await onPay(allocations[0].doc, allocations[0].amount, method, note, {
+              centsAdjustment,
+              reference,
+            });
+          }
+
+          if (verb === "Cobrar") {
+            maybeAutoOpenDrawer();
+          }
+
+          const paidIds = new Set(allocations.map((a) => a.doc.id));
+          setSelectedIds((prev) => {
+            if (prev.size === 0) return prev;
+            const next = new Set(prev);
+            for (const id of paidIds) next.delete(id);
+            return next;
+          });
+
+          const cashSummary = method === "efectivo" && centsAdjustment !== 0
+            ? ` · efectivo ${formatCashMoney(cashAmount)}`
+            : method === "efectivo"
+              ? " · reflejado en caja"
+              : method === "cheque" && reference
+                ? ` · Cheque ${reference}`
+                : "";
+
           ue.success(
-            verb === "Cobrar" ? "Cobro registrado" : "Pago registrado",
+            isMulti
+              ? (verb === "Cobrar" ? `Cobro múltiple registrado (${allocations.length} facturas)` : `Pago múltiple registrado (${allocations.length} facturas)`)
+              : (verb === "Cobrar" ? "Cobro registrado" : "Pago registrado"),
             {
-              description: `${activePaying.document} · ${formatMoney(amount)}${method === "efectivo" ? " · reflejado en caja" : ""}`,
+              description: `${isMulti ? `${allocations.length} facturas` : allocations[0].doc.document} · ${formatMoney(amount)}${cashSummary}`,
               action: {
                 label: "Ver recibo",
                 onClick: () => setPaymentReceipt(receiptData),
               },
             },
           );
-          setPaying(null);
+          setPayingDocIds([]);
         }}
       />
+
       <AccountPaymentsDialog
         doc={activeHistoryDoc}
         partyName={activeHistoryDoc ? partyName(activeHistoryDoc.partyId) : ""}
@@ -488,8 +774,10 @@ function AccountsView({
             paymentId: payment.id ?? null,
             date: payment.date,
             method: payment.method,
-            note: [payment.reference, payment.note].filter(Boolean).join(" · "),
+            reference: payment.reference || "",
+            note: payment.note || "",
             amount: payment.amount,
+            centsAdjustment: payment.centsAdjustment ?? 0,
             docAmount: doc.amount,
             previousBalance: payment.previousBalance,
             remainingAfter: payment.remainingAfter,

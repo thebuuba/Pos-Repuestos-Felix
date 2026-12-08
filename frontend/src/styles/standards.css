@@ -507,7 +507,9 @@ label {
 }
 .pos-sale .sale-payment-tabs button {
   height: clamp(30px, calc(4.2vh), 38px);
-  font-size: clamp(12px, calc(0.8vh + 6px), 13.5px);
+  padding-inline: 4px;
+  gap: 3px;
+  font-size: clamp(11px, calc(0.75vh + 5.5px), 12.5px);
 }
 .pos-sale .sale-cash-box > :not([hidden]) ~ :not([hidden]) {
   margin-top: clamp(6px, calc(2.6vh - 13px), 11px);

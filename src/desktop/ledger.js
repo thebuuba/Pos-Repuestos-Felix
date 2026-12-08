@@ -27,8 +27,13 @@ const columnDefaults = {
   ventas: {
     descuento_porcentaje: '0.00',
     descuento: '0.00',
+    referencia_pago: '',
     estado: 'activa',
     version: '1',
+  },
+  abonos_cuentas: {
+    ajuste_centavos: '0.00',
+    lote_id: '',
   },
   compras: {
     ajuste: '0.00',
@@ -85,9 +90,12 @@ const columnDefaults = {
 const legacyEffectDefaults = (method, path) => {
   if (method === 'POST' && path === '/api/ventas') {
     return {
-      descuento_porcentaje: '0.00', descuento: '0.00', estado: 'activa',
+      descuento_porcentaje: '0.00', descuento: '0.00', referencia_pago: '', estado: 'activa',
       anulada_en: null, anulada_por: null, motivo_anulacion: null, vencimiento: null,
     };
+  }
+  if (method === 'POST' && (path === '/api/cuentas/cobros' || path === '/api/cuentas/pagos')) {
+    return { ajuste_centavos: '0.00' };
   }
   if (method === 'POST' && path === '/api/compras') {
     return { ajuste: '0.00', nota_ajuste: '', condicion: 'Contado', vencimiento: null, estado: 'activa', anulada_en: null, anulada_por: null, motivo_anulacion: null };
@@ -119,6 +127,8 @@ export const references = {
   compras_espera_items: { espera_id: 'compras_espera', producto_id: 'productos' },
   devoluciones_venta: { venta_id: 'ventas', caja_id: 'turnos_caja', movimiento_caja_id: 'movimientos_caja' },
   devoluciones_venta_items: { devolucion_id: 'devoluciones_venta', venta_detalle_id: 'venta_detalles', producto_id: 'productos' },
+  devoluciones_compra: { compra_id: 'compras', caja_id: 'turnos_caja', movimiento_caja_id: 'movimientos_caja' },
+  devoluciones_compra_items: { devolucion_id: 'devoluciones_compra', compra_detalle_id: 'compra_detalles', producto_id: 'productos' },
 };
 const encoded = value => typeof value === 'boolean' ? Number(value) : value;
 

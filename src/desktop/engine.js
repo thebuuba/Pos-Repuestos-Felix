@@ -19,6 +19,8 @@ function inferWireBackupVersion(envelope) {
   const effect = envelope?.expected?.effect;
   if (effect && typeof effect === 'object') {
     if (/^\/api\/productos(?:\/\d+)?$/.test(envelope.path) && !Object.hasOwn(effect, 'referencia')) return 9;
+    if (envelope.method === 'POST' && envelope.path === '/api/ventas' && !Object.hasOwn(effect, 'referencia_pago')) return 17;
+    if (envelope.method === 'POST' && (envelope.path === '/api/cuentas/cobros' || envelope.path === '/api/cuentas/pagos') && !Object.hasOwn(effect, 'ajuste_centavos')) return 17;
   }
   return CURRENT_BACKUP_VERSION;
 }
@@ -294,6 +296,8 @@ export class DesktopEngine {
     if (returnMatch) path = `/api/ventas/${map('ventas', returnMatch[1])}/devolver`;
     const voidPurchaseMatch = path.match(/^\/api\/compras\/(\d+)\/anular$/);
     if (voidPurchaseMatch) path = `/api/compras/${map('compras', voidPurchaseMatch[1])}/anular`;
+    const returnPurchaseMatch = path.match(/^\/api\/compras\/(\d+)\/devolver$/);
+    if (returnPurchaseMatch) path = `/api/compras/${map('compras', returnPurchaseMatch[1])}/devolver`;
     const workshopMatch = path.match(/^\/api\/taller\/(\d+)\/(despachar|devolver|cancelar|facturar)$/);
     if (workshopMatch) path = `/api/taller/${map('cuentas_taller', workshopMatch[1])}/${workshopMatch[2]}`;
     const resource = path.match(/^\/api\/(productos|clientes|suplidores|formulas|recordatorios|espera|compras-espera)\/(\d+)$/);
@@ -306,6 +310,11 @@ export class DesktopEngine {
     for (const item of body.items || []) {
       if (item.productoId !== null && item.productoId !== undefined && item.productoId !== '') item.productoId = map('productos', item.productoId);
       if (item.ventaDetalleId !== null && item.ventaDetalleId !== undefined) item.ventaDetalleId = map('venta_detalles', item.ventaDetalleId);
+      if (item.compraDetalleId !== null && item.compraDetalleId !== undefined) item.compraDetalleId = map('compra_detalles', item.compraDetalleId);
+    }
+    for (const doc of body.documentos || []) {
+      if (doc.ventaId !== null && doc.ventaId !== undefined && doc.ventaId !== '') doc.ventaId = map('ventas', doc.ventaId);
+      if (doc.compraId !== null && doc.compraId !== undefined && doc.compraId !== '') doc.compraId = map('compras', doc.compraId);
     }
     const expected = structuredClone(record.expected);
     if (expected.cashHead?.id !== null && expected.cashHead?.id !== undefined) expected.cashHead.id = map('turnos_caja', expected.cashHead.id);

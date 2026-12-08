@@ -2,6 +2,7 @@ import { cents, costUnits, fail, integer, productCode, quantityUnits, signedCent
 import { formulaValues, settingValue } from './contact-operations.js';
 import { hasAuditTable, hasPinColumn } from './audit-pin.js';
 import { hasHeldPurchaseTables } from './held-purchase-operations.js';
+import { hasAccountV18Columns, hasPurchaseReturnsTables, hasSalePaymentReferenceColumn } from './account-operations.js';
 
 // Fixed column lists are shared by export/import; no names come from uploaded SQL.
 const v3 = {
@@ -109,8 +110,7 @@ const v16 = {
     'severidad', 'entidad', 'entidad_id', 'resumen', 'detalle', 'creado_en',
   ],
 };
-// Parent rows precede children; reverse order is safe for transactional restore.
-export const tables = {
+const v17 = {
   ...v16,
   compras_espera: [
     'id', 'etiqueta', 'suplidor_id', 'suplidor_nombre', 'numero_factura', 'fecha_factura',
@@ -123,9 +123,23 @@ export const tables = {
     'precio1', 'precio2', 'precio3',
   ],
 };
-export const CURRENT_BACKUP_VERSION = 17;
+// Parent rows precede children; reverse order is safe for transactional restore.
+export const tables = {
+  ...v17,
+  ventas: [...v17.ventas, 'referencia_pago'],
+  abonos_cuentas: [...v17.abonos_cuentas, 'ajuste_centavos', 'lote_id'],
+  devoluciones_compra: [
+    'id', 'compra_id', 'caja_id', 'movimiento_caja_id', 'metodo_reembolso',
+    'motivo', 'total', 'usuario', 'creado_en',
+  ],
+  devoluciones_compra_items: [
+    'id', 'devolucion_id', 'compra_detalle_id', 'producto_id', 'codigo',
+    'nombre', 'cantidad', 'costo', 'total',
+  ],
+};
+export const CURRENT_BACKUP_VERSION = 18;
 export const LEGACY_SYNC_BACKUP_VERSION = 9;
-const versionLayouts = { 2: v2, 3: v3, 4: v4, 5: v5, 6: v6, 7: v7, 8: v8, 9: v9, 10: v10, 11: v11, 12: v12, 13: v13, 14: v14, 15: v15, 16: v16, 17: tables };
+const versionLayouts = { 2: v2, 3: v3, 4: v4, 5: v5, 6: v6, 7: v7, 8: v8, 9: v9, 10: v10, 11: v11, 12: v12, 13: v13, 14: v14, 15: v15, 16: v16, 17: v17, 18: tables };
 export function layoutForVersion(version) {
   return versionLayouts[version] ?? null;
 }
@@ -142,7 +156,7 @@ function validIsoDate(value, label = 'Fecha documental inválida.') {
 const preferenceFields = { redondeo: 'redondeo', nivel_precio_predeterminado: 'nivelPrecioPredeterminado',
   formato_impresion: 'formatoImpresion', permitir_stock_negativo: 'permitirStockNegativo' };
 const moneyColumns = new Set(['costo', 'costo_unitario', 'precio', 'precio1', 'precio2', 'precio3', 'base', 'itbis', 'subtotal', 'total','fondo','esperado','contado','ventas','monto','descuento']);
-const optionalTextColumns = new Set(['rnc', 'tel', 'cliente_rnc', 'motivo', 'nota_ajuste', 'correo', 'direccion', 'contacto', 'pie_ticket', 'marca', 'categoria', 'ubicacion', 'referencia', 'nota', 'mecanico', 'vehiculo', 'retirado_por', 'hora_limite', 'creado_por', 'completado_por', 'descuento_valor', 'pin_edicion_hash', 'usuario_id', 'entidad', 'detalle', 'suplidor_nombre', 'numero_factura', 'total_papel', 'precio_lista']);
+const optionalTextColumns = new Set(['rnc', 'tel', 'cliente_rnc', 'motivo', 'nota_ajuste', 'correo', 'direccion', 'contacto', 'pie_ticket', 'marca', 'categoria', 'ubicacion', 'referencia', 'referencia_pago', 'lote_id', 'nota', 'mecanico', 'vehiculo', 'retirado_por', 'hora_limite', 'creado_por', 'completado_por', 'descuento_valor', 'pin_edicion_hash', 'usuario_id', 'entidad', 'detalle', 'suplidor_nombre', 'numero_factura', 'total_papel', 'precio_lista']);
 function validateBackupRow(table, row, columns, version) {
   if (!exactKeys(row, columns)) fail(`Fila inválida en ${table}.`);
   if (table === 'formulas_precios') formulaValues(row.factor_costo, row.recargo1, row.recargo2, row.recargo3);
@@ -161,10 +175,13 @@ function validateBackupRow(table, row, columns, version) {
       (table === 'compras_espera' && ['suplidor_id', 'fecha_factura', 'vencimiento'].includes(key)) ||
       (table === 'compras_espera_items' && key === 'producto_id') ||
       (table === 'devoluciones_venta' && ['caja_id', 'movimiento_caja_id'].includes(key)) ||
+      (table === 'devoluciones_compra' && ['caja_id', 'movimiento_caja_id'].includes(key)) ||
       (table === 'bitacora_actividad' && key === 'entidad_id'))) continue;
-    if (key === 'id' || key === 'version' || (key.endsWith('_id') && key !== 'usuario_id')) {
+    if (key === 'id' || key === 'version' || (key.endsWith('_id') && key !== 'usuario_id' && key !== 'lote_id')) {
       if (value === null && ['venta_detalle_id', 'compra_detalle_id', 'formula_id'].includes(key)) continue;
       if (!['number', 'string'].includes(typeof value) || !/^[1-9]\d*$/.test(String(value)) || !Number.isSafeInteger(Number(value))) fail(`Identificador inválido en ${table}.`);
+    } else if (key === 'lote_id') {
+      if (typeof value !== 'string' || value.length > 80) fail('Identificador de lote inválido.');
     } else if (table === 'formulas_precios' && ['factor_costo', 'recargo1', 'recargo2', 'recargo3'].includes(key)) continue;
     else if (table === 'compras_espera' && key === 'ajuste') text(value, key, false);
     else if (table === 'compras_espera_items' && ['codigo', 'nombre', 'costo', 'precio1', 'precio2', 'precio3'].includes(key)) text(value, key, false);
@@ -180,6 +197,10 @@ function validateBackupRow(table, row, columns, version) {
     } else if (key === 'codigo' && version >= 5) productCode(value);
     else if (version >= 5 && ['costo','costo_unitario','precio','precio1','precio2','precio3'].includes(key)) costUnits(value, key);
     else if (key === 'ajuste') signedCents(value, key);
+    else if (key === 'ajuste_centavos') {
+      const adj = signedCents(value, key);
+      if (adj < -99n || adj > 99n) fail('Ajuste de centavos inválido.');
+    }
     else if (moneyColumns.has(key)) cents(value, key);
     else if (key === 'saldo_apertura') {
       if (!['string', 'number'].includes(typeof value)) fail('Saldo de apertura inválido.');
@@ -209,13 +230,13 @@ function validateBackupRow(table, row, columns, version) {
     } else if ((table === 'ventas_espera' || table === 'compras_espera') && key === 'condicion') {
       if (!['contado', 'credito'].includes(value)) fail(`Condición inválida en ${table}.`);
     } else if (table === 'ventas_espera' && key === 'metodo_pago') {
-      if (!['efectivo', 'tarjeta', 'transferencia'].includes(value)) fail('Método de pago inválido en ventas_espera.');
+      if (!['efectivo', 'tarjeta', 'transferencia', 'cheque'].includes(value)) fail('Método de pago inválido en ventas_espera.');
     } else if (table === 'ventas_espera' && key === 'descuento_modo') {
       if (!['percent', 'amount'].includes(value)) fail('Modo de descuento inválido en ventas_espera.');
     } else if (table === 'ventas_espera_items' && key === 'nivel_precio') {
       if (!['p1', 'p2', 'p3'].includes(value)) fail('Nivel de precio inválido en ventas_espera_items.');
-    } else if (table === 'devoluciones_venta' && key === 'metodo_reembolso') {
-      if (!['efectivo', 'tarjeta', 'transferencia', 'credito'].includes(value)) fail('Método de reembolso inválido en devoluciones_venta.');
+    } else if ((table === 'devoluciones_venta' || table === 'devoluciones_compra') && key === 'metodo_reembolso') {
+      if (!['efectivo', 'tarjeta', 'transferencia', 'cheque', 'credito'].includes(value)) fail(`Método de reembolso inválido en ${table}.`);
     } else if (table === 'bitacora_actividad' && key === 'usuario_rol') {
       if (!['dueno', 'cajero', 'sistema'].includes(value)) fail('Rol inválido en bitacora_actividad.');
     } else if (table === 'bitacora_actividad' && key === 'severidad') {
@@ -237,6 +258,14 @@ export async function rows(client, table, preciseDates = false, filter, columnLi
 }
 export async function exportBackup(client, version = CURRENT_BACKUP_VERSION) {
   let targetVersion = Number.isInteger(version) && versionLayouts[version] ? version : CURRENT_BACKUP_VERSION;
+  if (targetVersion >= 18) {
+    const [withAccountV18, withPurchaseReturns, withSalePayRef] = await Promise.all([
+      hasAccountV18Columns(client),
+      hasPurchaseReturnsTables(client),
+      hasSalePaymentReferenceColumn(client),
+    ]);
+    if (!withAccountV18 || !withPurchaseReturns || !withSalePayRef) targetVersion = 17;
+  }
   if (targetVersion >= 17) {
     const withHeldPurchases = await hasHeldPurchaseTables(client);
     if (!withHeldPurchases) targetVersion = 16;

@@ -94,7 +94,7 @@ test('redondeo de 5 en 5 en ventas (42.49->40, 42.50->45), fórmulas y respaldo 
 
   const backup = await readSnapshot(pool, 'Prueba', true);
   assert.equal(backup.version, CURRENT_BACKUP_VERSION);
-  assert.equal(backup.version, 17);
+  assert.ok(backup.version >= 17);
   const latestSnap = await readSnapshot(pool, 'Prueba');
   const restored = await writeOperation(pool, 'POST', '/api/restore', {
     databaseId: latestSnap.databaseId, revision: latestSnap.revision, backup,

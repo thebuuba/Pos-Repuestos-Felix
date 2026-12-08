@@ -343,7 +343,7 @@ export function quoteSale(items, percent, discount = 0) {
   };
 }
 
-export function saleRequest(items, settings, customerId, condition, comprobante, cashSession, paymentMethod, discount = 0, dueDate = null, hold = null, initialPayment = null, authPin = null) {
+export function saleRequest(items, settings, customerId, condition, comprobante, cashSession, paymentMethod, discount = 0, dueDate = null, hold = null, initialPayment = null, authPin = null, paymentReference = '') {
   if (!items.length || items.some(item => item.product.databaseId !== settings.databaseId)) {
     throw new Error('Revisa la base y los artículos de la venta.');
   }
@@ -376,8 +376,10 @@ export function saleRequest(items, settings, customerId, condition, comprobante,
   const initialPaymentFields = condition === 'credito' && initialPayment && Number(initialPayment.amount) > 0
     ? { abonoInicial: String(initialPayment.amount), metodoAbono: initialPayment.method }
     : {};
+  const cleanPaymentReference = typeof paymentReference === 'string' ? paymentReference.trim() : '';
   return { databaseId: settings.databaseId, clienteId: customerId,
     ...(cashSession ? { cajaId: cashSession.id, metodoPago: condition === 'credito' ? 'credito' : paymentMethod } : {}),
+    ...(condition !== 'credito' && cleanPaymentReference ? { referenciaPago: cleanPaymentReference } : {}),
     condicion: condition === 'credito' ? 'Credito' : 'Contado', tipoComprobante: comprobante,
     ...discountField,
     ...initialPaymentFields,
@@ -552,7 +554,8 @@ export function receiptFromConfirmation(snapshot) {
     customerName: doc.cliente, customerRnc: doc.clienteRnc, ncf: localReference ? null : doc.ncf,
     comprobante: doc.tipoComprobante, itbisRate: null,
     conditionLabel: doc.condicion === 'Credito' ? 'Crédito' : 'Contado',
-    paymentLabel: { efectivo: 'Efectivo', tarjeta: 'Tarjeta', transferencia: 'Transferencia', credito: 'Crédito' }[doc.metodoPago],
+    paymentLabel: STORED_PAYMENT_LABELS[doc.metodoPago],
+    paymentReference: doc.referenciaPago || '',
     totals: {
       subtotal: doc.base,
       ...((doc.descuento ?? 0) > 0 ? { grossTotal: Math.round((doc.total + doc.descuento) * 100) / 100 } : {}),
@@ -569,6 +572,7 @@ const STORED_PAYMENT_LABELS = {
   efectivo: 'Efectivo',
   tarjeta: 'Tarjeta',
   transferencia: 'Transferencia',
+  cheque: 'Cheque',
   credito: 'Crédito',
 };
 
@@ -599,6 +603,7 @@ export function receiptFromStoredSale(sale) {
     itbisRate: null,
     conditionLabel: sale.condition === 'credito' ? 'Crédito' : 'Contado',
     paymentLabel,
+    paymentReference: sale.paymentReference || '',
     voided: sale.status === 'anulada',
     voidReason: sale.voidReason || null,
     voidedAt: sale.voidedAt || null,

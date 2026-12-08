@@ -261,7 +261,7 @@ export async function billWorkshopAccount(client, accountId, body, actor, occurr
   // Orden global de bloqueos: caja primero, luego cuenta, cliente e ítems.
   const turn = await lockCash(client, body.cajaId, undefined, occurredAt);
   const expectedVersion = id(body.version, 'la versión de la cuenta de taller');
-  if (body.condicion === 'Credito' ? body.metodoPago !== 'credito' : !['efectivo', 'tarjeta', 'transferencia'].includes(body.metodoPago)) {
+  if (body.condicion === 'Credito' ? body.metodoPago !== 'credito' : !['efectivo', 'tarjeta', 'transferencia', 'cheque'].includes(body.metodoPago)) {
     fail('Selecciona un método de pago válido para cobrar la cuenta.');
   }
   if (!['Contado', 'Credito'].includes(body.condicion) || !['B01', 'B02', 'B14'].includes(body.tipoComprobante)) {

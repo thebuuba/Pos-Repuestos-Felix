@@ -48,6 +48,7 @@ const METHOD_LABELS = {
   efectivo: 'Efectivo',
   tarjeta: 'Tarjeta',
   transferencia: 'Transferencia',
+  cheque: 'Cheque',
 };
 
 /**
@@ -316,6 +317,12 @@ export function buildSaleReceiptEscPos({
   b.pair('TOTAL', formatMoney(totals.total ?? 0));
   b.raw(CMD_SIZE_NORMAL).raw(CMD_BOLD_OFF);
 
+  if (sale?.paymentLabel && !isQuote) {
+    b.kv('Forma de pago', sale.paymentLabel);
+  }
+  if (sale?.paymentReference && !isQuote) {
+    b.kv('Ref. / Cheque', sale.paymentReference);
+  }
   if (isQuote && sale?.paymentLabel) {
     b.wrapped(sale.paymentLabel, 'center');
   }
@@ -351,25 +358,49 @@ export function buildPaymentReceiptEscPos({
   b.header(business);
 
   const isReceivable = receipt?.verb === 'Cobrar';
-  const banner = isReceivable ? '--- RECIBO DE ABONO ---' : '--- COMPROBANTE DE PAGO ---';
+  const isBatch = Array.isArray(receipt?.items) && receipt.items.length > 1;
+  const banner = isReceivable
+    ? (isBatch ? '--- RECIBO DE COBRO MULTIPLE ---' : '--- RECIBO DE ABONO ---')
+    : (isBatch ? '--- COMPROBANTE PAGO MULTIPLE ---' : '--- COMPROBANTE DE PAGO ---');
   b.raw(CMD_ALIGN_CENTER).raw(CMD_BOLD_ON).line(banner).raw(CMD_BOLD_OFF).raw(CMD_ALIGN_LEFT);
 
   b.rule();
   if (receipt?.paymentId != null) {
     b.kv('Recibo', `AB-${String(receipt.paymentId).padStart(6, '0')}`);
   }
-  b.kv('Documento', receipt?.document || '-');
+  if (!isBatch) {
+    b.kv('Documento', receipt?.document || '-');
+  } else {
+    b.kv('Facturas', `${receipt.items.length} documentos`);
+  }
   b.kv('Fecha', formatIsoDateTime(receipt?.date));
   b.kv(receipt?.partyLabel || 'Cliente', receipt?.partyName || '-');
   b.kv('Forma de pago', METHOD_LABELS[receipt?.method] ?? receipt?.method ?? '-');
-  if (receipt?.note) b.kv('Nota', receipt.note);
+  if (receipt?.reference) b.kv(receipt?.method === 'cheque' ? 'No. cheque' : 'Referencia', receipt.reference);
+  if (receipt?.note) b.kv('Concepto', receipt.note);
+
+  if (isBatch) {
+    b.rule();
+    for (const item of receipt.items) {
+      b.pair(item.document || '-', formatMoney(item.amount ?? 0));
+    }
+  }
 
   b.rule();
-  b.pair('Total factura', formatMoney(receipt?.docAmount ?? 0));
+  if (!isBatch) {
+    b.pair('Total factura', formatMoney(receipt?.docAmount ?? 0));
+  }
   b.pair('Balance anterior', formatMoney(receipt?.previousBalance ?? 0));
   b.raw(CMD_BOLD_ON).raw(CMD_SIZE_TALL);
-  b.pair('MONTO ABONADO', formatMoney(receipt?.amount ?? 0));
+  b.pair(isBatch ? 'TOTAL APLICADO' : 'MONTO ABONADO', formatMoney(receipt?.amount ?? 0));
   b.raw(CMD_SIZE_NORMAL);
+  const centsAdj = Number(receipt?.centsAdjustment ?? 0) || 0;
+  if (receipt?.method === 'efectivo' && centsAdj !== 0) {
+    const cashPaid = Math.round(((Number(receipt?.amount) || 0) + centsAdj) * 100) / 100;
+    b.raw(CMD_BOLD_OFF);
+    b.pair('Ajuste centavos', `${centsAdj > 0 ? '+' : '-'}${formatMoney(Math.abs(centsAdj))}`);
+    b.raw(CMD_BOLD_ON).pair(isReceivable ? 'Efectivo recibido' : 'Efectivo pagado', formatMoney(cashPaid));
+  }
   b.pair('Balance pendiente', formatMoney(receipt?.remainingAfter ?? 0));
   b.raw(CMD_BOLD_OFF);
 

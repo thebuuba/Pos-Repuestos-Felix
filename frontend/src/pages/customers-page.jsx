@@ -27,6 +27,9 @@ import { Phone } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { formatDate } from "../lib/accounts.js";
 import { ConfirmDialog } from "../components/pos/confirm-dialog.jsx";
+import { SaleDetailDialog } from "../components/pos/sale-detail-dialog.jsx";
+import { ReceiptDialog } from "../components/pos/receipt-dialog.jsx";
+import { receiptFromStoredSale } from "../data/operational-sales.js";
 import { Fragment, useEffect, useMemo, useState } from "react";
 var FIELDS = [
   {
@@ -76,7 +79,7 @@ function initials(name) {
     .toUpperCase();
 }
 function CustomersPage() {
-  const { runtime, customers, sales, receivables, saveCustomer, deleteCustomer, restoreDeleted } =
+  const { runtime, settings, customers, sales, receivables, saveCustomer, deleteCustomer, restoreDeleted } =
     usePosStore();
   const [params] = useSearchParams();
   const urlQuery = params.get("buscar") ?? "";
@@ -89,6 +92,8 @@ function CustomersPage() {
   const [creationDatabaseId, setCreationDatabaseId] = useState(null);
   const [editing, setEditing] = useState(null);
   const [detail, setDetail] = useState(null);
+  const [selectedSaleId, setSelectedSaleId] = useState(null);
+  const [reprintSale, setReprintSale] = useState(null);
   const [toDelete, setToDelete] = useState(null);
   const stats = useMemo(() => {
     const map = {};
@@ -467,7 +472,13 @@ function CustomersPage() {
                         key={d.id}
                       >
                         <span>
-                          <span className="font-medium">{d.document}</span>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedSaleId(d.id)}
+                            className="font-semibold text-primary hover:underline"
+                          >
+                            {d.document}
+                          </button>
                           {d.dueDate && (
                             <span className="ml-2 text-xs text-muted-foreground">
                               {"vence "}
@@ -499,7 +510,13 @@ function CustomersPage() {
                         key={s.id}
                       >
                         <span>
-                          <span className="font-medium">{s.number}</span>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedSaleId(s.id)}
+                            className="font-semibold text-primary hover:underline"
+                          >
+                            {s.number}
+                          </button>
                           <span className="ml-2 text-xs text-muted-foreground">
                             {formatDate(s.date)}
                           </span>
@@ -516,6 +533,26 @@ function CustomersPage() {
           )}
         </SheetContent>
       </Sheet>
+      <SaleDetailDialog
+        sale={selectedSaleId != null ? (sales.find((s) => s.id === selectedSaleId) ?? null) : null}
+        business={settings?.business}
+        open={selectedSaleId != null}
+        onOpenChange={(open) => { if (!open) setSelectedSaleId(null); }}
+        onPrint={(sale) => {
+          setSelectedSaleId(null);
+          setReprintSale(sale);
+        }}
+      />
+      <ReceiptDialog
+        sale={receiptFromStoredSale(reprintSale)}
+        open={Boolean(reprintSale)}
+        onOpenChange={(open) => { if (!open) setReprintSale(null); }}
+        onNewSale={() => setReprintSale(null)}
+        business={settings?.business}
+        printFormat={settings?.printer ?? "Térmica 80 mm"}
+        footer={settings?.ticketFooter}
+        isReprint
+      />
       <ConfirmDialog
         open={Boolean(toDelete)}
         onOpenChange={(o) => !o && setToDelete(null)}

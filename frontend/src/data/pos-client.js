@@ -106,6 +106,8 @@ function checkTarget(method, path) {
   if (method === 'POST' && returnMatch && id(Number(returnMatch[1]))) return { resource: 'ventas/devolver', target: Number(returnMatch[1]) };
   const voidPurchaseMatch = typeof path === 'string' && /^\/api\/compras\/([1-9]\d*)\/anular$/.exec(path);
   if (method === 'POST' && voidPurchaseMatch && id(Number(voidPurchaseMatch[1]))) return { resource: 'compras/anular', target: Number(voidPurchaseMatch[1]) };
+  const returnPurchaseMatch = typeof path === 'string' && /^\/api\/compras\/([1-9]\d*)\/devolver$/.exec(path);
+  if (method === 'POST' && returnPurchaseMatch && id(Number(returnPurchaseMatch[1]))) return { resource: 'compras/devolver', target: Number(returnPurchaseMatch[1]) };
   if (method === 'POST' && path === '/api/taller') return { resource: 'taller', target: null };
   const workshopMatch = typeof path === 'string' && /^\/api\/taller\/([1-9]\d*)\/(despachar|devolver|cancelar|facturar)$/.exec(path);
   if (method === 'POST' && workshopMatch && id(Number(workshopMatch[1]))) return { resource: 'taller/' + workshopMatch[2], target: Number(workshopMatch[1]) };
@@ -135,11 +137,13 @@ function checkPayload(method, resource, payload) {
     if (Object.keys(payload).length !== 2 || !complete(payload, fields)) invalid();
     return;
   }
-  if (resource === 'ventas/devolver') {
+  if (resource === 'ventas/devolver' || resource === 'compras/devolver') {
+    const isSaleReturn = resource === 'ventas/devolver';
+    const detailKey = isSaleReturn ? 'ventaDetalleId' : 'compraDetalleId';
     const allowed = {
       version: id,
       motivo: name,
-      metodoReembolso: oneOf('efectivo', 'tarjeta', 'transferencia', 'credito'),
+      metodoReembolso: oneOf('efectivo', 'tarjeta', 'transferencia', 'cheque', 'credito'),
       cajaId: id,
       items: value => Array.isArray(value) && value.length >= 1 && value.length <= 1000,
     };
@@ -149,7 +153,7 @@ function checkPayload(method, resource, payload) {
     if (payload.metodoReembolso !== 'efectivo' && Object.hasOwn(payload, 'cajaId')) invalid();
     for (const row of payload.items) {
       if (!row || typeof row !== 'object' || Array.isArray(row) ||
-          Object.keys(row).length !== 2 || !id(row.ventaDetalleId) ||
+          Object.keys(row).length !== 2 || !id(row[detailKey]) ||
           !decimalQuantity(row.cantidad) || Number(row.cantidad) <= 0) invalid();
     }
     return;
@@ -196,7 +200,7 @@ function checkPayload(method, resource, payload) {
       version: id, clienteId: id, cajaId: id,
       condicion: oneOf('Contado', 'Credito'),
       tipoComprobante: oneOf('B01', 'B02', 'B14'),
-      metodoPago: oneOf('efectivo', 'tarjeta', 'transferencia', 'credito'),
+      metodoPago: oneOf('efectivo', 'tarjeta', 'transferencia', 'cheque', 'credito'),
       versionConfiguracion: id,
       descuentoPorcentaje: value => amount(value) && Number(value) <= 100,
       descuentoMonto: amount,
@@ -210,18 +214,34 @@ function checkPayload(method, resource, payload) {
   }
   if (resource === 'cuentas/cobros' || resource === 'cuentas/pagos') {
     const isCobro = resource === 'cuentas/cobros';
+    const docKey = isCobro ? 'ventaId' : 'compraId';
+    const centAdjust = value => signedAmount(value) && Math.abs(Number(value)) <= 0.99;
+    const isBatch = Array.isArray(payload.documentos);
     const allowed = {
-      [isCobro ? 'ventaId' : 'compraId']: id,
-      version: id,
-      monto: value => amount(value) && Number(value) > 0,
-      metodoPago: oneOf('efectivo', 'tarjeta', 'transferencia'),
+      ...(isBatch
+        ? { documentos: value => Array.isArray(value) && value.length >= 1 && value.length <= 200 }
+        : { [docKey]: id, version: id, monto: value => amount(value) && Number(value) > 0 }),
+      metodoPago: oneOf('efectivo', 'tarjeta', 'transferencia', 'cheque'),
       cajaId: nullable(id),
+      ajusteCentavos: centAdjust,
+      loteId: value => typeof value === 'string' && value.length <= 80,
       referencia: text,
       nota: text,
     };
-    const req = [isCobro ? 'ventaId' : 'compraId', 'version', 'monto', 'metodoPago'];
+    const req = isBatch ? ['documentos', 'metodoPago'] : [docKey, 'version', 'monto', 'metodoPago'];
     if (Object.entries(payload).some(([key, value]) => !allowed[key] || !allowed[key](value)) ||
         req.some(key => !Object.hasOwn(payload, key))) invalid();
+    if (isBatch) {
+      const seen = new Set();
+      for (const doc of payload.documentos) {
+        if (!doc || typeof doc !== 'object' || Array.isArray(doc) ||
+            Object.keys(doc).some(k => ![docKey, 'version', 'monto'].includes(k)) ||
+            !id(doc[docKey]) || !id(doc.version) || !amount(doc.monto) || Number(doc.monto) <= 0 ||
+            seen.has(doc[docKey])) invalid();
+        seen.add(doc[docKey]);
+      }
+    }
+    if (payload.ajusteCentavos !== undefined && Number(payload.ajusteCentavos) !== 0 && payload.metodoPago !== 'efectivo') invalid();
     if (payload.metodoPago === 'efectivo' && !id(payload.cajaId)) invalid();
     if (payload.metodoPago !== 'efectivo' && payload.cajaId != null) invalid();
     return;
@@ -267,7 +287,7 @@ function checkPayload(method, resource, payload) {
       clienteId: nullable(id),
       comprobante: oneOf('B01', 'B02', 'B14'),
       condicion: oneOf('contado', 'credito'),
-      metodoPago: oneOf('efectivo', 'tarjeta', 'transferencia'),
+      metodoPago: oneOf('efectivo', 'tarjeta', 'transferencia', 'cheque'),
       descuentoModo: oneOf('percent', 'amount'),
       descuentoValor: value => value === '' || amount(value),
       items: value => Array.isArray(value) && value.length >= 1 && value.length <= 1000,
@@ -342,11 +362,12 @@ function checkPayload(method, resource, payload) {
   if (resource === 'ventas' || resource === 'compras') {
     const sale = resource === 'ventas';
     const header = sale ? { clienteId: id, condicion: oneOf('Contado','Credito'), tipoComprobante: oneOf('B01','B02','B14'),
-      versionConfiguracion: id, cajaId: id, metodoPago: oneOf('efectivo','tarjeta','transferencia','credito'),
+      versionConfiguracion: id, cajaId: id, metodoPago: oneOf('efectivo','tarjeta','transferencia','cheque','credito'),
+      referenciaPago: value => typeof value === 'string' && value.length <= 200,
       descuentoPorcentaje: value => amount(value) && Number(value) <= 100,
       descuentoMonto: amount,
       abonoInicial: value => amount(value) && Number(value) > 0,
-      metodoAbono: oneOf('efectivo','tarjeta','transferencia'),
+      metodoAbono: oneOf('efectivo','tarjeta','transferencia','cheque'),
       pinAutorizacion: pinCode,
       vencimiento: nullable(documentDate),
       esperaId: id,
@@ -354,7 +375,7 @@ function checkPayload(method, resource, payload) {
       : { suplidorId: id, numero: name, fecha: nullable(documentDate), condicion: oneOf('Contado','Credito'), vencimiento: nullable(documentDate),
         ajuste: signedAmount, notaAjuste: value => text(value) && value.length <= 200,
         esperaCompraId: id, versionEsperaCompra: id };
-    const optionalHeader = sale ? ['cajaId','metodoPago','descuentoPorcentaje','descuentoMonto','abonoInicial','metodoAbono','pinAutorizacion','vencimiento','esperaId','versionEspera']
+    const optionalHeader = sale ? ['cajaId','metodoPago','referenciaPago','descuentoPorcentaje','descuentoMonto','abonoInicial','metodoAbono','pinAutorizacion','vencimiento','esperaId','versionEspera']
       : ['fecha','condicion','vencimiento','ajuste','notaAjuste','esperaCompraId','versionEsperaCompra'];
     const fields = sale ? { productoId: id, cantidad: v => decimalQuantity(v) && Number(v) > 0,
       nivelPrecio: oneOf('precio1','precio2','precio3'), versionProducto: id,
@@ -485,7 +506,7 @@ function validHeldSale(row) {
     clienteNombre: text,
     comprobante: oneOf('B01', 'B02', 'B14'),
     condicion: oneOf('contado', 'credito'),
-    metodoPago: oneOf('efectivo', 'tarjeta', 'transferencia'),
+    metodoPago: oneOf('efectivo', 'tarjeta', 'transferencia', 'cheque'),
     descuentoModo: oneOf('percent', 'amount'),
     descuentoValor: value => value === '' || amount(value),
     creadoPor: text,
@@ -557,7 +578,7 @@ function validCash(cash) {
     : cash.session.id === null) && complete(cash.summary, {
       opening: money, cashSales: money, cardSales: money, transferSales: money, creditSales: money,
       entradas: money, salidas: money, cobros: money, pagos: money, expected: money, invoices: integerQuantity,
-    }) && records(cash.movements, row => complete(row, { sessionId: id, type: oneOf('entrada','salida'), amount: money, description: name, date: instant })) &&
+    }) && (!Object.hasOwn(cash.summary, 'chequeSales') || money(cash.summary.chequeSales)) && records(cash.movements, row => complete(row, { sessionId: id, type: oneOf('entrada','salida'), amount: money, description: name, date: instant })) &&
     records(cash.closures, row => complete(row, { openedAt: instant, closedAt: instant, cashier: name, opening: money, expected: money, counted: money, sales: money }));
 }
 
@@ -798,10 +819,11 @@ function matchesPacket(proof, packet) {
 function checkConfirmation(snapshot, packet, resource, expected, payload, { newerRevisionFallback = false } = {}) {
   const proof = snapshot.confirmation;
   const target = snapshot.result?.id;
-  const isReturn = resource === 'ventas/devolver';
+  const isSaleReturn = resource === 'ventas/devolver';
+  const isPurchaseReturn = resource === 'compras/devolver';
   const allowSubsequentState = Boolean(proof?.replayed || newerRevisionFallback);
   if (!matchesPacket(proof, packet) || typeof proof.replayed !== 'boolean' ||
-      !id(target) || (expected !== null && (isReturn ? snapshot.result?.ventaId !== expected : target !== expected))) throw new Error(unconfirmed);
+      !id(target) || (expected !== null && (isSaleReturn ? snapshot.result?.ventaId !== expected : isPurchaseReturn ? snapshot.result?.compraId !== expected : target !== expected))) throw new Error(unconfirmed);
 
   // Older journals have no baseline. Their exact operation can still be confirmed by the server.
   if (Object.hasOwn(packet, 'baseRevision') && (!Number.isSafeInteger(packet.baseRevision) ||
@@ -838,6 +860,15 @@ function checkConfirmation(snapshot, packet, resource, expected, payload, { newe
     }
     return;
   }
+  if (resource === 'compras/devolver') {
+    if (!allowSubsequentState) {
+      const row = snapshot.state.compras.find(item => item.id === snapshot.result.compraId);
+      if (!row || row.version !== payload.version + 1 || !(row.devoluciones || []).some(d => d.id === target)) {
+        throw new Error(unconfirmed);
+      }
+    }
+    return;
+  }
   if (resource === 'taller' || resource.startsWith('taller/')) {
     if (resource === 'taller/facturar') {
       const saleId = snapshot.result?.ventaId;
@@ -855,7 +886,11 @@ function checkConfirmation(snapshot, packet, resource, expected, payload, { newe
     return;
   }
   if (resource === 'cuentas/cobros' || resource === 'cuentas/pagos') {
-    if (!allowSubsequentState && !(snapshot.state.abonos || []).some(item => item.id === target)) throw new Error(unconfirmed);
+    if (!allowSubsequentState) {
+      const expectedIds = Array.isArray(snapshot.result?.ids) && snapshot.result.ids.length ? snapshot.result.ids : [target];
+      const abonoSet = new Set((snapshot.state.abonos || []).map(item => item.id));
+      if (expectedIds.some(aid => !abonoSet.has(aid))) throw new Error(unconfirmed);
+    }
     return;
   }
   if (resource === 'ncf') {

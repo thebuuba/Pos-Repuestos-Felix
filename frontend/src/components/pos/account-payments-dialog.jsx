@@ -19,6 +19,7 @@ const METHOD_LABELS = {
   efectivo: "Efectivo",
   tarjeta: "Tarjeta",
   transferencia: "Transferencia",
+  cheque: "Cheque",
 };
 
 function methodLabel(method) {
@@ -135,6 +136,11 @@ function AccountPaymentsDialogBody({
                       <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
                         {methodLabel(payment.method)}
                       </span>
+                      {payment.batchId && (
+                        <span className="rounded-full border border-border px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                          {"Pago múltiple"}
+                        </span>
+                      )}
                     </div>
                     <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
                       {formatDateTime(payment.date)}
@@ -143,9 +149,17 @@ function AccountPaymentsDialogBody({
                         {formatMoney(payment.remainingAfter)}
                       </span>
                     </p>
+                    {payment.method === "efectivo" && Number(payment.centsAdjustment ?? 0) !== 0 && (
+                      <p className="mt-0.5 text-[11px] text-amber-700 tabular-nums dark:text-amber-400">
+                        {`Efectivo en caja: ${formatMoney(Math.round((Number(payment.amount ?? 0) + Number(payment.centsAdjustment ?? 0)) * 100) / 100)} · Ajuste centavos ${Number(payment.centsAdjustment) > 0 ? "+" : "−"}${formatMoney(Math.abs(Number(payment.centsAdjustment)))}`}
+                      </p>
+                    )}
                     {(payment.note || payment.reference) && (
                       <p className="mt-1 truncate text-xs text-muted-foreground">
-                        {[payment.reference, payment.note].filter(Boolean).join(" · ")}
+                        {[
+                          payment.reference ? (payment.method === "cheque" ? `Cheque ${payment.reference}` : payment.reference) : "",
+                          payment.note,
+                        ].filter(Boolean).join(" · ")}
                       </p>
                     )}
                   </div>
@@ -190,8 +204,17 @@ function PaymentReceiptDialogBody({
   onOpenChange,
 }) {
   const isReceivable = receipt?.verb === "Cobrar";
-  const receiptTitle = isReceivable ? "Recibo de cobro" : "Comprobante de pago";
-  const receiptBanner = isReceivable ? "RECIBO DE ABONO" : "COMPROBANTE DE PAGO";
+  const isBatch = Array.isArray(receipt?.items) && receipt.items.length > 1;
+  const receiptTitle = isReceivable
+    ? (isBatch ? "Recibo de cobro múltiple" : "Recibo de cobro")
+    : (isBatch ? "Comprobante de pago múltiple" : "Comprobante de pago");
+  const receiptBanner = isReceivable
+    ? (isBatch ? "RECIBO DE COBRO MÚLTIPLE" : "RECIBO DE ABONO")
+    : (isBatch ? "COMPROBANTE DE PAGO MÚLTIPLE" : "COMPROBANTE DE PAGO");
+  const centsAdj = Number(receipt?.centsAdjustment ?? 0) || 0;
+  const cashPaidAmount = receipt?.method === "efectivo" && centsAdj !== 0
+    ? Math.round(((Number(receipt?.amount) || 0) + centsAdj) * 100) / 100
+    : null;
   const [printing, setPrinting] = useState(false);
   const [directPrint, setDirectPrint] = useState(() => isWebDirectPrintActive(printFormat));
   const [webPrinterLabel, setWebPrinterLabel] = useState(() => getActiveWebPrinterLabel());
@@ -271,8 +294,10 @@ function PaymentReceiptDialogBody({
                 </div>
               )}
               <div className="flex justify-between">
-                <span>{"Documento"}</span>
-                <span className="font-semibold">{receipt.document}</span>
+                <span>{isBatch ? "Facturas" : "Documento"}</span>
+                <span className="font-semibold">
+                  {isBatch ? `${receipt.items.length} documentos` : receipt.document}
+                </span>
               </div>
               <div className="flex justify-between">
                 <span>{"Fecha"}</span>
@@ -286,27 +311,60 @@ function PaymentReceiptDialogBody({
                 <span>{"Forma de pago"}</span>
                 <span>{methodLabel(receipt.method)}</span>
               </div>
+              {receipt.reference && (
+                <div className="flex justify-between gap-3">
+                  <span>{receipt.method === "cheque" ? "No. cheque" : "Referencia"}</span>
+                  <span className="truncate text-right font-medium">{receipt.reference}</span>
+                </div>
+              )}
               {receipt.note && (
                 <div className="flex justify-between gap-3">
-                  <span>{"Nota"}</span>
+                  <span>{"Concepto"}</span>
                   <span className="truncate text-right">{receipt.note}</span>
                 </div>
               )}
             </div>
+            {isBatch && (
+              <>
+                <div className="my-3 border-t border-dashed border-border" />
+                <div className="space-y-1">
+                  {receipt.items.map((item, idx) => (
+                    <div key={item.id ?? idx} className="flex justify-between gap-2 tabular-nums">
+                      <span className="truncate">{item.document}</span>
+                      <span className="shrink-0 font-medium">{formatMoney(item.amount)}</span>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
             <div className="my-3 border-t border-dashed border-border" />
-            <div className="space-y-0.5">
-              <div className="flex justify-between">
-                <span>{"Total factura"}</span>
-                <span>{formatMoney(receipt.docAmount)}</span>
-              </div>
+            <div className="space-y-0.5 tabular-nums">
+              {!isBatch && (
+                <div className="flex justify-between">
+                  <span>{"Total factura"}</span>
+                  <span>{formatMoney(receipt.docAmount)}</span>
+                </div>
+              )}
               <div className="flex justify-between">
                 <span>{"Balance anterior"}</span>
                 <span>{formatMoney(receipt.previousBalance)}</span>
               </div>
               <div className="flex justify-between pt-1 text-sm font-bold">
-                <span>{"MONTO ABONADO"}</span>
+                <span>{isBatch ? "TOTAL APLICADO" : "MONTO ABONADO"}</span>
                 <span>{formatMoney(receipt.amount)}</span>
               </div>
+              {cashPaidAmount !== null && (
+                <>
+                  <div className="flex justify-between text-[11px] text-muted-foreground">
+                    <span>{"Ajuste de centavos"}</span>
+                    <span>{`${centsAdj > 0 ? "+" : "−"}${formatMoney(Math.abs(centsAdj))}`}</span>
+                  </div>
+                  <div className="flex justify-between font-semibold">
+                    <span>{isReceivable ? "Efectivo recibido" : "Efectivo pagado"}</span>
+                    <span>{formatMoney(cashPaidAmount)}</span>
+                  </div>
+                </>
+              )}
               <div className="flex justify-between pt-1 font-semibold">
                 <span>{"Balance pendiente"}</span>
                 <span>{formatMoney(receipt.remainingAfter)}</span>

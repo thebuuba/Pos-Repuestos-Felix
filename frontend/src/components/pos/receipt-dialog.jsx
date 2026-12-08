@@ -305,10 +305,18 @@ function ReceiptDialogBody({
               {isQuote && sale.paymentLabel && (
                 <p className="pt-1 text-center text-muted-foreground">{sale.paymentLabel}</p>
               )}
-              {!isOperational && sale.paymentLabel && <div className="flex justify-between pt-1">
-                <span>{"Pago"}</span>
-                <span>{sale.paymentLabel}</span>
-              </div>}
+              {!isQuote && sale.paymentLabel && (
+                <div className="flex justify-between pt-1">
+                  <span>{"Pago"}</span>
+                  <span>{sale.paymentLabel}</span>
+                </div>
+              )}
+              {!isQuote && sale.paymentReference && (
+                <div className="flex justify-between gap-3">
+                  <span>{sale.paymentLabel === "Cheque" ? "No. cheque" : "Referencia"}</span>
+                  <span className="truncate text-right font-semibold">{sale.paymentReference}</span>
+                </div>
+              )}
               {!isQuote && !isReprint && sale.received !== undefined && (
                 <Fragment>
                   <div className="flex justify-between pt-1">

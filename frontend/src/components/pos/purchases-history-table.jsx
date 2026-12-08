@@ -26,7 +26,7 @@ function useIsDesktopHistory() {
   }, []);
   return desktop;
 }
-function PurchasesHistoryTable({ purchases, suppliers, business, canVoid = false, onVoidPurchase, onPrintBarcodes }) {
+function PurchasesHistoryTable({ purchases, suppliers, business, canVoid = false, canReturn = false, onVoidPurchase, onReturnPurchase, onPrintBarcodes }) {
   const [selectedId, setSelectedId] = useState(null);
   const [page, setPage] = useState(1);
   const isDesktop = useIsDesktopHistory();
@@ -225,7 +225,9 @@ function PurchasesHistoryTable({ purchases, suppliers, business, canVoid = false
           open={true}
           onOpenChange={(open) => { if (!open) setSelectedId(null); }}
           canVoid={canVoid}
+          canReturn={canReturn}
           onVoid={onVoidPurchase}
+          onReturn={onReturnPurchase ? (p) => { setSelectedId(null); onReturnPurchase(p); } : undefined}
           onPrintBarcodes={onPrintBarcodes ? (p, line) => { setSelectedId(null); onPrintBarcodes(p, line); } : undefined}
         />
       )}

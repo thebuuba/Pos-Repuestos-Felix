@@ -29,6 +29,7 @@ const METHOD_LABELS = {
   efectivo: "Efectivo en caja",
   transferencia: "Transferencia",
   tarjeta: "Tarjeta",
+  cheque: "Cheque",
 };
 
 function computeReturnPreview(sale, qtyByDetailId) {
@@ -99,13 +100,13 @@ export function SaleReturnDialog({
   }, [sale]);
 
   const availableMethods = useMemo(() => {
-    if (!sale) return ["efectivo", "transferencia", "tarjeta"];
+    if (!sale) return ["efectivo", "transferencia", "tarjeta", "cheque"];
     if (sale.condition === "credito") {
       return unpaidBalance > 0
-        ? ["credito", "efectivo", "transferencia", "tarjeta"]
-        : ["efectivo", "transferencia", "tarjeta"];
+        ? ["credito", "efectivo", "transferencia", "tarjeta", "cheque"]
+        : ["efectivo", "transferencia", "tarjeta", "cheque"];
     }
-    return ["efectivo", "transferencia", "tarjeta"];
+    return ["efectivo", "transferencia", "tarjeta", "cheque"];
   }, [sale, unpaidBalance]);
 
   useEffect(() => {

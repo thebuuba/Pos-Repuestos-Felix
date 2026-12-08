@@ -14,6 +14,7 @@ import { Package } from "lucide-react";
 import { PurchaseEntryForm } from "../components/pos/purchase-entry-form.jsx";
 import { toast as ue } from "sonner";
 import { PurchasesHistoryTable } from "../components/pos/purchases-history-table.jsx";
+import { PurchaseReturnDialog } from "../components/pos/purchase-return-dialog.jsx";
 import { BarcodeLabelsDialog } from "../components/pos/barcode-labels-dialog.jsx";
 import { ProductFormSheet } from "../components/pos/product-form-sheet.jsx";
 import { PinUnlockBadge, isInlineStockPinCandidate, usePinAuthorization } from "../components/pos/pin-auth-dialog.jsx";
@@ -28,6 +29,7 @@ function PurchasesPage() {
   const initialSearch = params.get("buscar") ?? "";
   const [restockOpen, setRestockOpen] = useState(false);
   const [barcodeItems, setBarcodeItems] = useState(null);
+  const [returningPurchaseId, setReturningPurchaseId] = useState(null);
   const [editSheetOpen, setEditSheetOpen] = useState(false);
   const [editDraft, setEditDraft] = useState(null);
   const [editCallback, setEditCallback] = useState(null);
@@ -41,8 +43,10 @@ function PurchasesPage() {
     payables,
     heldPurchases = [],
     settings,
+    cashSession,
     registerPurchase,
     voidPurchase,
+    returnPurchase,
     saveHeldPurchase,
     deleteHeldPurchase,
     saveProduct,
@@ -310,6 +314,8 @@ function PurchasesPage() {
         suppliers={suppliers}
         business={settings.business}
         canVoid={Boolean(runtime?.isOwner && voidPurchase)}
+        canReturn={Boolean(runtime?.isOwner && returnPurchase)}
+        onReturnPurchase={returnPurchase ? (purchase) => setReturningPurchaseId(purchase.id) : undefined}
         onPrintBarcodes={(purchase, singleLine) => {
           const sourceLines = singleLine ? [singleLine] : (purchase.lines || []);
           setBarcodeItems(sourceLines.map(toBarcodeEntry));
@@ -335,6 +341,26 @@ function PurchasesPage() {
           products={products}
           businessName={settings.business?.name || "Repuestos Félix"}
           title="Etiquetas de compra (códigos de barras)"
+        />
+      )}
+      {returnPurchase && (
+        <PurchaseReturnDialog
+          purchase={returningPurchaseId != null ? (purchases.find((p) => p.id === returningPurchaseId) ?? null) : null}
+          products={products}
+          open={returningPurchaseId != null}
+          onOpenChange={(open) => { if (!open) setReturningPurchaseId(null); }}
+          cashSession={cashSession}
+          onConfirm={async ({ purchase, reason, refundMethod, cashSessionId, items }) => {
+            await returnPurchase({
+              databaseId: purchase.databaseId,
+              purchaseId: purchase.id,
+              version: purchase.version,
+              reason,
+              refundMethod,
+              cashSessionId,
+              items,
+            });
+          }}
         />
       )}
       {saveProduct && editSheetOpen && (

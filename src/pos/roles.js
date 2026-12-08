@@ -70,7 +70,7 @@ export function redactSnapshotForRole(snapshot, role) {
           ? { abonosUpsert: snapshot.changes.abonosUpsert.filter(a => a.tipo !== 'pago') }
           : {}),
         ...(snapshot.changes.movimientosUpsert
-          ? { movimientosUpsert: snapshot.changes.movimientosUpsert.filter(m => m.tipo !== 'compra' && m.tipo !== 'anulacion_compra') }
+          ? { movimientosUpsert: snapshot.changes.movimientosUpsert.filter(m => m.tipo !== 'compra' && m.tipo !== 'anulacion_compra' && m.tipo !== 'devolucion_compra') }
           : {}),
         ...(snapshot.changes.bitacoraUpsert ? { bitacoraUpsert: [] } : {}),
       },
@@ -91,7 +91,7 @@ export function redactSnapshotForRole(snapshot, role) {
       compras: [],
       comprasEspera: [],
       abonos: (snapshot.state.abonos || []).filter(a => a.tipo !== 'pago'),
-      movimientos: (snapshot.state.movimientos || []).filter(m => m.tipo !== 'compra' && m.tipo !== 'anulacion_compra'),
+      movimientos: (snapshot.state.movimientos || []).filter(m => m.tipo !== 'compra' && m.tipo !== 'anulacion_compra' && m.tipo !== 'devolucion_compra'),
       bitacora: [],
     },
   };
@@ -137,7 +137,7 @@ export function redactBackupTablesForRole(backup, role) {
     }
   }
   const movimientos = (src.movimientos_inventario || []).map(m => {
-    if (m.tipo === 'compra' || m.tipo === 'anulacion_compra') {
+    if (m.tipo === 'compra' || m.tipo === 'anulacion_compra' || m.tipo === 'devolucion_compra') {
       return { ...m, tipo: 'ajuste', compra_detalle_id: null, motivo: '' };
     }
     return m;
@@ -152,6 +152,8 @@ export function redactBackupTablesForRole(backup, role) {
       ...(Object.hasOwn(src, 'bitacora_actividad') ? { bitacora_actividad: [] } : {}),
       ...(Object.hasOwn(src, 'compras_espera') ? { compras_espera: [] } : {}),
       ...(Object.hasOwn(src, 'compras_espera_items') ? { compras_espera_items: [] } : {}),
+      ...(Object.hasOwn(src, 'devoluciones_compra') ? { devoluciones_compra: [] } : {}),
+      ...(Object.hasOwn(src, 'devoluciones_compra_items') ? { devoluciones_compra_items: [] } : {}),
       formulas_precios: [],
       suplidores: (src.suplidores || []).map(s => ({ ...s, dias_credito: null, formula_id: null })),
       productos: (src.productos || []).map(p => ({ ...p, costo: '0.0000' })),

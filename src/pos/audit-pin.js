@@ -369,28 +369,53 @@ export async function buildAuditForOperation(client, method, path, body, result,
       detalle: 'Recuperado desde Papelera',
     };
   }
+  if (method === 'POST' && /^\/api\/compras\/\d+\/devolver$/.test(path)) {
+    const purchaseId = Number(path.split('/')[3]);
+    return {
+      ...base,
+      modulo: 'compras',
+      accion: 'devolucion_compra',
+      severidad: 'aviso',
+      entidad: 'compra',
+      entidadId: Number.isSafeInteger(purchaseId) ? purchaseId : null,
+      resumen: `Devolvió piezas al suplidor en compra #${purchaseId} (${fmtRd(result?.total)})`,
+      detalle: `Método: ${body.metodoReembolso || '—'}${body.motivo ? ` · ${body.motivo}` : ''}`,
+    };
+  }
   if (method === 'POST' && path === '/api/cuentas/cobros') {
+    const isBatch = Array.isArray(body.documentos) && body.documentos.length > 1;
+    const firstId = Array.isArray(body.documentos) ? Number(body.documentos[0]?.ventaId) : Number(body.ventaId);
+    const totalAmt = result?.totalMonto ?? body.monto;
+    const adjNote = result?.ajusteCentavos ? ` · Aj. centavos ${result.ajusteCentavos > 0 ? '+' : ''}${result.ajusteCentavos.toFixed(2)}` : '';
     return {
       ...base,
       modulo: 'cuentas',
       accion: 'cobro_cxc',
       severidad: 'info',
       entidad: 'venta',
-      entidadId: Number(body.ventaId) || null,
-      resumen: `Cobró abono ${fmtRd(body.monto)} en ${fmtSaleNum(body.ventaId)}`,
-      detalle: `Método: ${body.metodoPago || '—'}${body.nota ? ` · ${body.nota}` : ''}`,
+      entidadId: firstId || null,
+      resumen: isBatch
+        ? `Cobró ${body.documentos.length} facturas (${fmtRd(totalAmt)})`
+        : `Cobró ${fmtRd(totalAmt)} en ${fmtSaleNum(firstId)}`,
+      detalle: `Método: ${body.metodoPago || '—'}${body.referencia ? ` · Ref. ${body.referencia}` : ''}${body.nota ? ` · ${body.nota}` : ''}${adjNote}`,
     };
   }
   if (method === 'POST' && path === '/api/cuentas/pagos') {
+    const isBatch = Array.isArray(body.documentos) && body.documentos.length > 1;
+    const firstId = Array.isArray(body.documentos) ? Number(body.documentos[0]?.compraId) : Number(body.compraId);
+    const totalAmt = result?.totalMonto ?? body.monto;
+    const adjNote = result?.ajusteCentavos ? ` · Aj. centavos ${result.ajusteCentavos > 0 ? '+' : ''}${result.ajusteCentavos.toFixed(2)}` : '';
     return {
       ...base,
       modulo: 'cuentas',
       accion: 'pago_cxp',
       severidad: 'info',
       entidad: 'compra',
-      entidadId: Number(body.compraId) || null,
-      resumen: `Pagó ${fmtRd(body.monto)} a suplidor (compra #${body.compraId})`,
-      detalle: `Método: ${body.metodoPago || '—'}${body.nota ? ` · ${body.nota}` : ''}`,
+      entidadId: firstId || null,
+      resumen: isBatch
+        ? `Pagó ${body.documentos.length} compras a suplidor (${fmtRd(totalAmt)})`
+        : `Pagó ${fmtRd(totalAmt)} a suplidor (compra #${firstId})`,
+      detalle: `Método: ${body.metodoPago || '—'}${body.referencia ? ` · Ref. ${body.referencia}` : ''}${body.nota ? ` · ${body.nota}` : ''}${adjNote}`,
     };
   }
   if (method === 'POST' && path === '/api/caja/abrir') {

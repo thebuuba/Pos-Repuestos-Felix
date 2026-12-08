@@ -37,7 +37,7 @@ export const averageAmount = (total, count) => {
   return money((cents(total) + n / 2n) / n);
 };
 const hoursLabel = h => `${h % 12 || 12}${h < 12 ? "a" : "p"}`;
-const methods = { efectivo: "Efectivo", tarjeta: "Tarjeta", transferencia: "Transferencia", contado: "Contado", credito: "Crédito", desconocido: "Sin registrar" };
+const methods = { efectivo: "Efectivo", tarjeta: "Tarjeta", transferencia: "Transferencia", cheque: "Cheque", contado: "Contado", credito: "Crédito", desconocido: "Sin registrar" };
 
 export const businessDay = (date = new Date()) =>
   typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : dayFormat.format(new Date(date));
@@ -51,10 +51,15 @@ export const salesTotal = rows => money(rows.reduce((sum, row) => sum + netSaleC
 export const sumAmounts = amounts => money(amounts.reduce((sum, amount) => sum + cents(amount), 0n));
 
 export function paymentGroups(rows, byCondition) {
-  const hasMethods = rows.some(row => ["efectivo", "tarjeta", "transferencia", "credito"].includes(row.method));
+  const hasMethods = rows.some(row => ["efectivo", "tarjeta", "transferencia", "cheque", "credito"].includes(row.method));
   const useCondition = byCondition && !hasMethods;
-  const groups = new Map((useCondition ? ["contado", "credito"] : ["efectivo", "tarjeta", "transferencia", "credito"])
-    .map(key => [key, { key, label: methods[key], cents: 0n, count: 0 }]));
+  const hasCheque = rows.some(row => row.method === "cheque");
+  const baseKeys = useCondition
+    ? ["contado", "credito"]
+    : hasCheque
+      ? ["efectivo", "tarjeta", "transferencia", "cheque", "credito"]
+      : ["efectivo", "tarjeta", "transferencia", "credito"];
+  const groups = new Map(baseKeys.map(key => [key, { key, label: methods[key], cents: 0n, count: 0 }]));
   for (const row of rows) {
     const key = (useCondition ? row.condition : row.method ?? row.condition) ?? "desconocido";
     const group = groups.get(key) ?? { key, label: methods[key] ?? methods.desconocido, cents: 0n, count: 0 };

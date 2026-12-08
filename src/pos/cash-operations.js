@@ -1,4 +1,4 @@
-import { cents, decimalUnits, money, wholePesos, roundPesoCents, id, text, fail } from './operation-fields.js';
+import { cents, decimalUnits, money, signedCents, wholePesos, roundPesoCents, id, text, fail } from './operation-fields.js';
 
 export const CASH_DENOMINATIONS = [2000, 1000, 500, 200, 100, 50, 25, 10, 5, 1];
 export const OPTIONAL_OPENING_DENOMINATIONS = [200, 1000, 2000];
@@ -104,11 +104,19 @@ export function breakdownToRows(breakdown) {
     .filter(Boolean);
 }
 
-const emptySummary = () => ({ opening: 0, cashSales: 0, cardSales: 0, transferSales: 0, creditSales: 0,
+const emptySummary = () => ({ opening: 0, cashSales: 0, cardSales: 0, transferSales: 0, chequeSales: 0, creditSales: 0,
   entradas: 0, salidas: 0, cobros: 0, pagos: 0, expected: 0, roundingAdjustment: 0, invoices: 0 });
 const iso = date => date instanceof Date ? date.toISOString() : date;
 const closure = row => ({ id: Number(row.id), openedAt: iso(row.abierto_en), closedAt: iso(row.cerrado_en),
   cashier: row.cajero, opening: Number(row.fondo), expected: Number(row.esperado), counted: Number(row.contado), sales: Number(row.ventas) });
+
+function abonoCashCents(row) {
+  const base = cents(row.monto);
+  if (row.ajuste_centavos === undefined || row.ajuste_centavos === null || row.ajuste_centavos === '' || row.ajuste_centavos === 0 || row.ajuste_centavos === '0' || row.ajuste_centavos === '0.00') {
+    return base;
+  }
+  return base + signedCents(row.ajuste_centavos, 'el ajuste de centavos');
+}
 
 function totals(turn, sales, movements, payments = [], closedAt = null) {
   const closedMs = closedAt ? new Date(closedAt).getTime() : null;
@@ -116,7 +124,7 @@ function totals(turn, sales, movements, payments = [], closedAt = null) {
     (closedMs !== null && row.anulada_en && new Date(row.anulada_en).getTime() > closedMs));
   const sum = predicate => activeSales.filter(predicate).reduce((total, row) => total + cents(row.total), 0n);
   const moved = type => movements.filter(row => row.tipo === type).reduce((total, row) => total + cents(row.monto), 0n);
-  const paid = type => payments.filter(row => row.tipo === type && row.metodo_pago === 'efectivo').reduce((total, row) => total + cents(row.monto), 0n);
+  const paid = type => payments.filter(row => row.tipo === type && row.metodo_pago === 'efectivo').reduce((total, row) => total + abonoCashCents(row), 0n);
   const cash = sum(row => row.metodo_pago === 'efectivo');
   const incoming = moved('entrada'), outgoing = moved('salida');
   const cobros = paid('cobro'), pagos = paid('pago');
@@ -127,6 +135,7 @@ function totals(turn, sales, movements, payments = [], closedAt = null) {
     ...emptySummary(), opening: Number(turn.fondo), cashSales: Number(money(cash)),
     cardSales: Number(money(sum(row => row.metodo_pago === 'tarjeta'))),
     transferSales: Number(money(sum(row => row.metodo_pago === 'transferencia'))),
+    chequeSales: Number(money(sum(row => row.metodo_pago === 'cheque'))),
     creditSales: Number(money(sum(row => row.metodo_pago === 'credito'))),
     entradas: Number(money(incoming)), salidas: Number(money(outgoing)),
     cobros: Number(money(cobros)), pagos: Number(money(pagos)),
@@ -154,8 +163,15 @@ export function cashPresentation(data) {
       .sort((a, b) => (b.closedAt || '').localeCompare(a.closedAt || '') || (b.openedAt || '').localeCompare(a.openedAt || '') || b.id - a.id),
   };
 }
+async function hasAbonoAdjustColumn(client) {
+  const res = await client.query(
+    "SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='abonos_cuentas' AND column_name='ajuste_centavos' LIMIT 1",
+  );
+  return res.rowCount > 0;
+}
 export async function turnTotals(client, turn, { atClose = false } = {}) {
   const closedAt = atClose ? turn.cerrado_en : null;
+  const withAdj = await hasAbonoAdjustColumn(client);
   const sales = closedAt
     ? (await client.query(
         "SELECT total,metodo_pago,estado,anulada_en FROM ventas WHERE caja_id=$1 AND (estado='activa' OR (estado='anulada' AND anulada_en>$2::timestamptz))",
@@ -163,7 +179,12 @@ export async function turnTotals(client, turn, { atClose = false } = {}) {
       )).rows
     : (await client.query("SELECT total,metodo_pago,estado FROM ventas WHERE caja_id=$1 AND estado='activa'", [turn.id])).rows;
   const movements = (await client.query('SELECT tipo,monto FROM movimientos_caja WHERE caja_id=$1', [turn.id])).rows;
-  const payments = (await client.query('SELECT tipo,metodo_pago,monto FROM abonos_cuentas WHERE caja_id=$1', [turn.id])).rows;
+  const payments = (await client.query(
+    withAdj
+      ? 'SELECT tipo,metodo_pago,monto,ajuste_centavos FROM abonos_cuentas WHERE caja_id=$1'
+      : 'SELECT tipo,metodo_pago,monto FROM abonos_cuentas WHERE caja_id=$1',
+    [turn.id],
+  )).rows;
   return totals(turn, sales, movements, payments, closedAt);
 }
 // Shared order for sales, movements and closing prevents a sale from entering a closed turn.
@@ -219,11 +240,14 @@ export async function cashOperation(client, path, body, actor, occurredAt = null
 export async function validateCashRestore(client) {
   const turns = (await client.query('SELECT * FROM turnos_caja')).rows;
   if (turns.length) {
+    const withAdj = await hasAbonoAdjustColumn(client);
     // 3 consultas fijas agrupadas por caja_id en lugar de 3*N consultas por turno.
     const [allSales, allMovements, allPayments] = await Promise.all([
       client.query('SELECT caja_id,total,metodo_pago,estado,anulada_en FROM ventas WHERE caja_id IS NOT NULL'),
       client.query('SELECT caja_id,tipo,monto FROM movimientos_caja'),
-      client.query('SELECT caja_id,tipo,metodo_pago,monto FROM abonos_cuentas WHERE caja_id IS NOT NULL'),
+      client.query(withAdj
+        ? 'SELECT caja_id,tipo,metodo_pago,monto,ajuste_centavos FROM abonos_cuentas WHERE caja_id IS NOT NULL'
+        : 'SELECT caja_id,tipo,metodo_pago,monto FROM abonos_cuentas WHERE caja_id IS NOT NULL'),
     ]);
     const groupByTurn = list => {
       const map = new Map();

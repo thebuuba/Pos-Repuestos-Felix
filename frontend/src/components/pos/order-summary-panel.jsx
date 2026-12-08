@@ -1,7 +1,7 @@
 // Recovered from the approved Polymet reference; see docs/design/polymet-reference.json.
 import { Banknote } from "lucide-react";
 import { CreditCard } from "lucide-react";
-import { ArrowLeftRight } from "lucide-react";
+import { ArrowLeftRight, ScrollText } from "lucide-react";
 import { formatCashMoney, formatMoney } from "../../lib/format.js";
 import { cn } from "../../lib/utils.js";
 import { MoneyDisplay } from "./money-display.jsx";
@@ -32,6 +32,12 @@ var METHODS = [
     keyHint: "B",
     icon: ArrowLeftRight,
   },
+  {
+    value: "cheque",
+    label: "Cheque",
+    keyHint: "H",
+    icon: ScrollText,
+  },
 ];
 var DISCOUNTS = [0, 5, 10, 15];
 var OPERATIONAL_DISCOUNTS = [0, 5, 10, 13];
@@ -52,6 +58,8 @@ function OrderSummaryPanel({
   discountError,
   paymentMethod,
   onPaymentMethodChange,
+  paymentReference = "",
+  onPaymentReferenceChange = null,
   received,
   onReceivedChange,
   onCheckout,
@@ -356,8 +364,11 @@ function OrderSummaryPanel({
       <div id={paymentId} className="sale-payment-content">
       {showPaymentSection ? (
         <div className="sale-payment-methods space-y-3 px-5 pt-4">
-          <div className="sale-payment-tabs grid grid-cols-3 gap-1.5 rounded-xl bg-muted p-1">
-            {METHODS.map((m) => {
+          <div className={cn(
+            "sale-payment-tabs grid gap-1.5 rounded-xl bg-muted p-1",
+            operational ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-3",
+          )}>
+            {(operational ? METHODS : METHODS.slice(0, 3)).map((m) => {
               const Icon = m.icon;
               const active = paymentMethod === m.value;
               return (
@@ -407,7 +418,7 @@ function OrderSummaryPanel({
                       if (!operational) return;
                       const noMods = !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey;
                       const lower = e.key.toLowerCase();
-                      if (noMods && (lower === "e" || lower === "t" || lower === "b")) {
+                      if (noMods && (lower === "e" || lower === "t" || lower === "b" || lower === "h")) {
                         e.preventDefault();
                         if (lower === "e") {
                           onPaymentMethodChange("efectivo");
@@ -417,6 +428,9 @@ function OrderSummaryPanel({
                         } else if (lower === "b") {
                           onPaymentMethodChange("transferencia");
                           if (!isCredit) e.currentTarget.blur();
+                        } else if (lower === "h") {
+                          onPaymentMethodChange("cheque");
+                          if (!isCredit) window.requestAnimationFrame(() => focusFirstSelector("[data-sale-cheque-ref]"));
                         }
                         return;
                       }
@@ -506,6 +520,31 @@ function OrderSummaryPanel({
                   </div>
                 )
               )}
+            </div>
+          )}
+          {operational && !isCredit && paymentMethod === "cheque" && (
+            <div className="sale-received-field">
+              <Label className="sale-received-label text-xs text-muted-foreground">
+                {"No. cheque"}
+              </Label>
+              <Input
+                aria-label="Número de cheque (opcional)"
+                data-sale-cheque-ref="true"
+                value={paymentReference}
+                onChange={(e) => onPaymentReferenceChange?.(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !blocked) {
+                    e.preventDefault();
+                    if (!e.repeat) onCheckout?.();
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    e.currentTarget.blur();
+                    if (!isTouchMobile()) focusFirstSelector("[data-sale-search]");
+                  }
+                }}
+                placeholder="Opcional (ej. CH-004521)"
+                className="h-9 rounded-xl px-3 text-sm"
+              />
             </div>
           )}
         </div>

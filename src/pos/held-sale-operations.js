@@ -2,7 +2,7 @@ import { decimalUnits, fail, id, quantityUnits, text } from './operation-fields.
 
 const COMPROBANTES = new Set(['B01', 'B02', 'B14']);
 const CONDITIONS = new Set(['contado', 'credito']);
-const METHODS = new Set(['efectivo', 'tarjeta', 'transferencia']);
+const METHODS = new Set(['efectivo', 'tarjeta', 'transferencia', 'cheque']);
 const DISCOUNT_MODES = new Set(['percent', 'amount']);
 const LEVELS = new Set(['p1', 'p2', 'p3']);
 

@@ -10,6 +10,7 @@ import { chromium } from 'playwright-core';
 import { temporaryPostgres } from './postgres.js';
 import { migrateDatabase } from '../src/db/migrations.js';
 import { readSnapshot, writeOperation } from '../src/pos/store.js';
+import { CURRENT_BACKUP_VERSION } from '../src/pos/relational-backup.js';
 import { readSyncBootstrap, writeSyncOperation } from '../src/pos/sync-operations.js';
 import { DesktopLedger } from '../src/desktop/ledger.js';
 import { DesktopEngine } from '../src/desktop/engine.js';
@@ -293,7 +294,7 @@ test('API transaccional v7: códigos alternativos, descuentos, anulaciones, abon
 
   // 8. Respaldo relacional v16 y restauración completa en base desechable
   const exported = await readSnapshot(pool, 'Prueba', true);
-  assert.equal(exported.version, 17);
+  assert.equal(exported.version, CURRENT_BACKUP_VERSION);
   assert.equal(exported.tables.productos_codigos.length, 2);
   assert.equal(exported.tables.abonos_cuentas.length, 2);
   assert.equal(exported.tables.secuencias_ncf.length, 1);

@@ -53,8 +53,19 @@ function groupAbonosByDoc(abonos) {
   const paymentsByPurchase = new Map();
   for (let i = 0; i < abonos.length; i++) {
     const a = abonos[i];
-    const payment = { id: a.id, date: a.creadoEn, amount: a.monto, method: a.metodoPago,
-      reference: a.referencia, note: a.nota, cashSessionId: a.cajaId };
+    const adj = Number(a.ajusteCentavos ?? 0) || 0;
+    const payment = {
+      id: a.id,
+      date: a.creadoEn,
+      amount: a.monto,
+      centsAdjustment: adj,
+      cashAmount: a.metodoPago === 'efectivo' ? Math.round(((Number(a.monto) || 0) + adj) * 100) / 100 : null,
+      batchId: a.loteId || '',
+      method: a.metodoPago,
+      reference: a.referencia,
+      note: a.nota,
+      cashSessionId: a.cajaId,
+    };
     if (a.ventaId != null) {
       let list = paymentsBySale.get(a.ventaId);
       if (!list) { list = []; paymentsBySale.set(a.ventaId, list); }
@@ -75,7 +86,7 @@ function presentSalesAndReceivables(facturas, paymentsBySale, databaseId) {
     id: s.id, version: s.version ?? 1, databaseId, customerId: s.clienteId, customerName: s.cliente, customerRnc: s.clienteRnc,
     number: formatSaleNumber(s.id), date: s.fechaISO, createdAt: s.creadoEn ?? null, dueDate: s.vencimiento ?? null,
     ncf: s.ncf, comprobante: s.tipoComprobante, condition: s.condicion === 'Credito' ? 'credito' : 'contado',
-    method: s.metodoPago, paymentMethod: s.metodoPago, cashSessionId: s.cajaId,
+    method: s.metodoPago, paymentMethod: s.metodoPago, paymentReference: s.referenciaPago ?? '', cashSessionId: s.cajaId,
     status: s.estado === 'anulada' ? 'anulada' : s.condicion === 'Credito' ? (Math.round(((s.pagado ?? 0) + (s.devueltoCredito ?? 0)) * 100) >= Math.round((s.total ?? 0) * 100) ? 'pagada' : 'pendiente') : 'pagada',
     voidedAt: s.anuladaEn ?? null, voidedBy: s.anuladaPor ?? null, voidReason: s.motivoAnulacion ?? null,
     discountPercent: s.descuentoPorcentaje ?? 0, discount: s.descuento ?? 0,
@@ -97,10 +108,12 @@ function presentSalesAndReceivables(facturas, paymentsBySale, databaseId) {
     const s = sales[i];
     if (s.condition !== 'credito' || s.status === 'anulada') continue;
     receivables.push({
-      id: s.id, version: s.version, databaseId, document: s.ncf || s.number,
-      partyId: s.customerId, partyName: s.customerName, date: s.date, dueDate: s.dueDate,
+      id: s.id, version: s.version, databaseId, document: s.ncf || s.number, number: s.number, ncf: s.ncf,
+      partyId: s.customerId, partyName: s.customerName, customerRnc: s.customerRnc, date: s.date, dueDate: s.dueDate,
       discount: s.discount ?? 0,
-      amount: s.total, paid: s.paid, returnedCredit: s.returnedCredit ?? 0, payments: s.payments,
+      amount: s.total, paid: s.paid, returned: s.returned ?? 0, returnedCredit: s.returnedCredit ?? 0,
+      returns: s.returns ?? [], payments: s.payments,
+      hasReturnableItems: s.lines.some(line => (line.quantity - (line.returned ?? 0)) > 0),
     });
   }
   return { sales, receivables };
@@ -112,11 +125,13 @@ function presentPurchasesAndPayables(compras, paymentsByPurchase, databaseId) {
     id: c.id, version: c.version ?? 1, databaseId, supplierId: c.suplidorId, supplierName: c.suplidor,
     number: formatPurchaseNumber(c.id), supplierInvoice: c.numero, date: c.fechaISO,
     condition: c.condicion === 'Credito' ? 'credito' : 'contado', dueDate: c.vencimiento ?? null,
-    status: c.estado === 'anulada' ? 'anulada' : c.condicion === 'Credito' ? ((c.pagado ?? 0) >= c.total ? 'pagada' : 'pendiente') : 'pagada',
+    status: c.estado === 'anulada' ? 'anulada' : c.condicion === 'Credito' ? (Math.round(((c.pagado ?? 0) + (c.devueltoCredito ?? 0)) * 100) >= Math.round((c.total ?? 0) * 100) ? 'pagada' : 'pendiente') : 'pagada',
     voidedAt: c.anuladaEn ?? null, voidedBy: c.anuladaPor ?? null, voidReason: c.motivoAnulacion ?? null,
     subtotal: c.subtotal ?? c.total, adjustment: c.ajuste ?? 0, adjustmentNote: c.notaAjuste ?? '',
-    total: c.total, paid: c.pagado ?? 0, payments: paymentsByPurchase.get(c.id) ?? [],
+    total: c.total, paid: c.pagado ?? 0, returned: c.devuelto ?? 0, returnedCredit: c.devueltoCredito ?? 0,
+    returns: c.devoluciones ?? [], payments: paymentsByPurchase.get(c.id) ?? [],
     lines: c.items.map(line => ({ ...documentLine(line),
+      returned: line.devuelto ?? 0,
       cost: line.costo, costExact: line.costoExacto ?? line.costo.toFixed(4),
       pricesExact: line.preciosExactos, prices: { p1: line.p1, p2: line.p2, p3: line.p3 } })),
   })).sort(newestFirst);
@@ -125,10 +140,12 @@ function presentPurchasesAndPayables(compras, paymentsByPurchase, databaseId) {
     const c = purchases[i];
     if (c.condition !== 'credito' || c.status === 'anulada') continue;
     payables.push({
-      id: c.id, version: c.version, databaseId, document: c.supplierInvoice,
+      id: c.id, version: c.version, databaseId, document: c.supplierInvoice, number: c.number,
       partyId: c.supplierId, partyName: c.supplierName, date: c.date, dueDate: c.dueDate,
       subtotal: c.subtotal ?? c.total, adjustment: c.adjustment ?? 0, adjustmentNote: c.adjustmentNote ?? '',
-      amount: c.total, paid: c.paid, payments: c.payments,
+      amount: c.total, paid: c.paid, returned: c.returned ?? 0, returnedCredit: c.returnedCredit ?? 0,
+      returns: c.returns ?? [], payments: c.payments,
+      hasReturnableItems: c.lines.some(line => (line.quantity - (line.returned ?? 0)) > 0),
     });
   }
   return { purchases, payables };
@@ -170,12 +187,17 @@ function presentCashState(caja, abonos, sales, purchases) {
     const target = a.tipo === 'cobro'
       ? (saleLabels.get(a.ventaId) ?? `Factura #${a.ventaId}`)
       : (purchaseLabels.get(a.compraId) ?? `Compra #${a.compraId}`);
-    const detail = [a.referencia, a.nota].filter(Boolean).join(' · ');
+    const adj = Number(a.ajusteCentavos ?? 0) || 0;
+    const cashAmount = Math.round(((Number(a.monto) || 0) + adj) * 100) / 100;
+    const adjNote = adj !== 0 ? `ajuste ${adj > 0 ? '+' : '−'}RD$ ${Math.abs(adj).toFixed(2)}` : '';
+    const detail = [a.referencia, a.nota, adjNote].filter(Boolean).join(' · ');
     return {
       id: 'abono-' + a.id,
       sessionId: a.cajaId,
       type: a.tipo,
-      amount: a.monto,
+      amount: cashAmount,
+      appliedAmount: a.monto,
+      centsAdjustment: adj,
       description: detail ? `${target} (${detail})` : target,
       date: a.creadoEn,
     };
@@ -264,13 +286,33 @@ function actions(client) {
         items: items.map(i => ({ ventaDetalleId: i.detailId, cantidad: i.quantity })),
       },
     })),
-    recordReceivablePayment: durableAction(client, ({ databaseId, saleId, version, amount, method, cashSessionId, reference = '', note = '' }) => ({
+    recordReceivablePayment: durableAction(client, ({ databaseId, saleId, version, amount, documents, method, cashSessionId, centsAdjustment = 0, batchId = '', reference = '', note = '' }) => ({
       databaseId, method: 'POST', path: '/api/cuentas/cobros',
-      payload: { ventaId: saleId, version, monto: amount, metodoPago: method, ...(method === 'efectivo' ? { cajaId: cashSessionId } : {}), referencia: reference, nota: note },
+      payload: {
+        ...(Array.isArray(documents) && documents.length
+          ? { documentos: documents.map(d => ({ ventaId: d.saleId, version: d.version, monto: d.amount })) }
+          : { ventaId: saleId, version, monto: amount }),
+        metodoPago: method,
+        ...(method === 'efectivo' ? { cajaId: cashSessionId } : {}),
+        ...(method === 'efectivo' && Number(centsAdjustment) !== 0 ? { ajusteCentavos: Number(Number(centsAdjustment).toFixed(2)) } : {}),
+        ...(batchId ? { loteId: batchId } : {}),
+        referencia: reference,
+        nota: note,
+      },
     })),
-    recordPayablePayment: durableAction(client, ({ databaseId, purchaseId, version, amount, method, cashSessionId, reference = '', note = '' }) => ({
+    recordPayablePayment: durableAction(client, ({ databaseId, purchaseId, version, amount, documents, method, cashSessionId, centsAdjustment = 0, batchId = '', reference = '', note = '' }) => ({
       databaseId, method: 'POST', path: '/api/cuentas/pagos',
-      payload: { compraId: purchaseId, version, monto: amount, metodoPago: method, ...(method === 'efectivo' ? { cajaId: cashSessionId } : {}), referencia: reference, nota: note },
+      payload: {
+        ...(Array.isArray(documents) && documents.length
+          ? { documentos: documents.map(d => ({ compraId: d.purchaseId, version: d.version, monto: d.amount })) }
+          : { compraId: purchaseId, version, monto: amount }),
+        metodoPago: method,
+        ...(method === 'efectivo' ? { cajaId: cashSessionId } : {}),
+        ...(method === 'efectivo' && Number(centsAdjustment) !== 0 ? { ajusteCentavos: Number(Number(centsAdjustment).toFixed(2)) } : {}),
+        ...(batchId ? { loteId: batchId } : {}),
+        referencia: reference,
+        nota: note,
+      },
     })),
     saveNcfSequence: durableAction(client, ({ databaseId, type, start, end, current, expiresAt, active, version }) => ({
       databaseId, method: 'PUT', path: '/api/ncf',
@@ -279,6 +321,16 @@ function actions(client) {
     registerPurchase: durableAction(client, purchaseOperation),
     voidPurchase: durableAction(client, ({ databaseId, purchaseId, version, reason }) => ({
       databaseId, method: 'POST', path: '/api/compras/' + purchaseId + '/anular', payload: { version, motivo: reason },
+    })),
+    returnPurchase: durableAction(client, ({ databaseId, purchaseId, version, reason, refundMethod, cashSessionId, items }) => ({
+      databaseId, method: 'POST', path: '/api/compras/' + purchaseId + '/devolver',
+      payload: {
+        version,
+        motivo: reason,
+        metodoReembolso: refundMethod,
+        ...(refundMethod === 'efectivo' ? { cajaId: cashSessionId } : {}),
+        items: items.map(i => ({ compraDetalleId: i.detailId, cantidad: i.quantity })),
+      },
     })),
     saveProduct: record('productos', productPayload), deleteProduct: record('productos'),
     fetchTrash: async () => {
