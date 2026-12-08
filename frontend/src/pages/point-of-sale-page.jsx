@@ -394,7 +394,7 @@ export function OperationalPointOfSalePage() {
     receipt, failure, sending, customer, lines, totals,
     lastCashChange, clearLastCashChange,
     staleByKey, hasStaleItems, refreshStaleCart,
-    locked, disabledReason, resetSale, editQuantity, editPrice, setLineUpdateCatalogPrice, checkout } = useSaleDraft();
+    locked, disabledReason, resetSale, editQuantity, removeBatch, editPrice, setLineUpdateCatalogPrice, checkout } = useSaleDraft();
   const operationalCartQuantities = useMemo(() => {
     const map = new Map();
     for (let i = 0; i < items.length; i++) {
@@ -858,7 +858,21 @@ export function OperationalPointOfSalePage() {
             onQuantityChange={(key, quantity, meta) => {
               const item = items.find((row) => row.key === key);
               if (!item) return false;
-              const ok = editQuantity(item.product, item.priceLevel, quantity, true);
+              let ok;
+              if (meta?.addedDelta > 0) {
+                const sameBase = Math.round(Number(meta.previousQty) * 100) === Math.round(Number(item.quantity) * 100);
+                ok = sameBase
+                  ? editQuantity(item.product, item.priceLevel, meta.addedDelta, false, { keepOrder: true })
+                  : editQuantity(item.product, item.priceLevel, quantity, true, {
+                      batches: [meta.previousQty, meta.addedDelta],
+                    });
+              } else if (meta?.stepperDelta) {
+                ok = editQuantity(item.product, item.priceLevel, quantity, true, {
+                  stepperDelta: meta.stepperDelta,
+                });
+              } else {
+                ok = editQuantity(item.product, item.priceLevel, quantity, true);
+              }
               if (ok && meta?.addedDelta > 0) {
                 const nextQty = Number(quantity);
                 ue.info(
@@ -868,6 +882,7 @@ export function OperationalPointOfSalePage() {
               }
               return ok;
             }}
+            onRemoveBatch={(key, batchIndex) => removeBatch(key, batchIndex)}
             onPriceChange={(key, nextPrice) => editPrice(key, nextPrice)}
             onUpdateCatalogPriceChange={(key, checked) => setLineUpdateCatalogPrice(key, checked)}
             canUpdateCatalogPrice={Boolean(runtime.isOwner)}

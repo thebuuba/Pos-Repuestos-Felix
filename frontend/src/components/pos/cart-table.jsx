@@ -421,7 +421,7 @@ function CartQuantityCell({ line, operational, overStock, onQuantityChange, onRe
             type="button"
             onClick={() =>
               line.quantity > 1
-                ? onQuantityChange(line.key, (Math.round(line.quantity * 100) - 100) / 100)
+                ? onQuantityChange(line.key, (Math.round(line.quantity * 100) - 100) / 100, { stepperDelta: -1 })
                 : onRemoveLine()
             }
             className="sale-cart-qty-btn flex h-full w-8 shrink-0 items-center justify-center text-muted-foreground outline-none hover:text-foreground"
@@ -440,7 +440,7 @@ function CartQuantityCell({ line, operational, overStock, onQuantityChange, onRe
           <button
             type="button"
             onClick={() =>
-              onQuantityChange(line.key, (Math.round(line.quantity * 100) + 100) / 100)
+              onQuantityChange(line.key, (Math.round(line.quantity * 100) + 100) / 100, { stepperDelta: 1 })
             }
             className="sale-cart-qty-btn flex h-full w-8 shrink-0 items-center justify-center text-muted-foreground outline-none hover:text-foreground"
             aria-label="Sumar"
@@ -503,6 +503,7 @@ function CartTable({
   operational = false,
   lines,
   onQuantityChange,
+  onRemoveBatch,
   onPriceChange,
   onUpdateCatalogPriceChange,
   canUpdateCatalogPrice = false,
@@ -625,6 +626,29 @@ function CartTable({
                           </span>
                         )}
                       </div>
+                      {Array.isArray(line.batches) && line.batches.length >= 2 && (
+                        <div className="sale-cart-batches" aria-label={`Bloques sumados de ${line.product.name}`}>
+                          {line.batches.map((qty, idx) => (
+                            <span key={`${line.key}-b-${idx}`} className="inline-flex items-center gap-1">
+                              {idx > 0 && <span className="sale-cart-batch-plus" aria-hidden="true">{"+"}</span>}
+                              <span className="sale-cart-batch-chip tabular-nums" data-cart-batch-chip="true">
+                                <span>{formatNumber(qty)}</span>
+                                {operational && onRemoveBatch && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onRemoveBatch(line.key, idx)}
+                                    className="sale-cart-batch-remove"
+                                    aria-label={`Quitar bloque ${idx + 1} de ${formatNumber(qty)} en ${line.product.name}`}
+                                    title={`Quitar este bloque (${formatNumber(qty)} uds.)`}
+                                  >
+                                    <X className="h-3 w-3" />
+                                  </button>
+                                )}
+                              </span>
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </td>
                     <CartQuantityCell
                       line={line}

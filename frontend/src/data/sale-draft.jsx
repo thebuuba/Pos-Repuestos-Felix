@@ -1,7 +1,8 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { toast as ue } from 'sonner';
 import { usePosStore } from './pos-context.jsx';
-import { quoteSale, updateSaleLine, repriceSaleLines, setSaleLinePrice, receiptFromConfirmation, saleRequest } from './operational-sales.js';
+import { quoteSale, updateSaleLine, removeSaleLineBatch, normalizeLineBatches, repriceSaleLines, setSaleLinePrice, receiptFromConfirmation, saleRequest } from './operational-sales.js';
+import { formatNumber } from '../lib/format.js';
 import { maybeAutoOpenDrawerOnCashSale } from './cash-drawer.js';
 import { detectPostSaleStockCrossings } from './smart-notifications.js';
 import { suppressStockLiveToast } from './notification-state.js';
@@ -44,18 +45,45 @@ function writeSavedDraft(databaseId, draft) {
     else sessionStorage.setItem(DRAFT_PREFIX + databaseId, JSON.stringify(draft));
   } catch { /* Optional session storage. */ }
 }
+function expandItemsForHold(items) {
+  const expanded = [];
+  let totalRows = 0;
+  for (const item of items) {
+    const batches = normalizeLineBatches(item.batches, item.quantity);
+    totalRows += batches ? batches.length : 1;
+  }
+  const canExpand = totalRows <= 1000;
+  for (const item of items) {
+    const batches = canExpand ? normalizeLineBatches(item.batches, item.quantity) : undefined;
+    if (batches) {
+      for (const qty of batches) {
+        expanded.push({ productId: item.product.id, priceLevel: item.priceLevel, quantity: qty });
+      }
+    } else {
+      expanded.push({ productId: item.product.id, priceLevel: item.priceLevel, quantity: item.quantity });
+    }
+  }
+  return expanded;
+}
+
 function restoreDraftState(saved, products, customers, cashCustomer, defaultPriceLevel) {
   if (!saved) return null;
   const byId = new Map(products.map(p => [p.id, p]));
   let items = [];
-  for (let i = saved.items.length - 1; i >= 0; i--) {
+  for (let i = 0; i < saved.items.length; i++) {
     const entry = saved.items[i];
     const live = byId.get(entry?.productId);
     if (!live) continue;
     try {
-      items = updateSaleLine(items, live, entry.priceLevel || 'p1', entry.quantity, false);
+      const level = entry.priceLevel || 'p1';
+      const batches = normalizeLineBatches(entry.batches, entry.quantity);
+      items = updateSaleLine(items, live, level, entry.quantity, false, {
+        keepOrder: true,
+        append: true,
+        ...(batches ? { batches } : {}),
+      });
       if (entry.customPrice != null) {
-        const key = `${live.id}-${entry.priceLevel || 'p1'}`;
+        const key = `${live.id}-${level}`;
         items = setSaleLinePrice(items, key, entry.customPrice, Boolean(entry.updateCatalogPrice));
       }
     } catch { /* Skip lines that no longer fit current stock or rules. */ }
@@ -240,16 +268,26 @@ export function SaleDraftProvider({ children }) {
   }
   const heldSales = useMemo(() => {
     return (serverHeldSales || []).map((entry) => {
+      const grouped = new Map();
       const quoteItems = [];
       for (const saved of entry.items || []) {
         const live = catalog.get(saved.productId);
         if (!live) continue;
-        quoteItems.push({
-          key: `${live.id}-${saved.priceLevel || "p1"}`,
-          product: live,
-          priceLevel: saved.priceLevel || "p1",
-          quantity: saved.quantity,
-        });
+        const level = saved.priceLevel || "p1";
+        const key = `${live.id}-${level}`;
+        const existing = grouped.get(key);
+        if (existing) {
+          existing.quantity = Math.round((existing.quantity + Number(saved.quantity || 0)) * 100) / 100;
+        } else {
+          const row = {
+            key,
+            product: live,
+            priceLevel: level,
+            quantity: Number(saved.quantity || 0),
+          };
+          grouped.set(key, row);
+          quoteItems.push(row);
+        }
       }
       let total = 0;
       let itemCount = 0;
@@ -268,7 +306,8 @@ export function SaleDraftProvider({ children }) {
       const itemTokens = quoteItems
         .map((q) => [q.product.code, q.product.reference, q.product.name].filter(Boolean).join(" "))
         .join(" ");
-      return { ...entry, total, itemCount, itemTokens };
+      const distinctLineKeys = new Set((entry.items || []).map((s) => `${s.productId}-${s.priceLevel || "p1"}`));
+      return { ...entry, lineCount: distinctLineKeys.size, total, itemCount, itemTokens };
     });
   }, [serverHeldSales, catalog, settings.itbisRate]);
   heldSalesRef.current = heldSales;
@@ -350,11 +389,7 @@ export function SaleDraftProvider({ children }) {
       activeHoldVersionRef.current = liveHold.version;
       setActiveHoldVersion(liveHold.version);
     }
-    const payloadItems = items.map((item) => ({
-      productId: item.product.id,
-      priceLevel: item.priceLevel,
-      quantity: item.quantity,
-    }));
+    const payloadItems = expandItemsForHold(items);
     const holdDiscountMode = discountMode === "target" ? "amount" : discountMode;
     const holdDiscountValue = discountMode === "target"
       ? (totals.discount > 0 ? cleanDiscountForHold(totals.discount.toFixed(2)) : "")
@@ -543,6 +578,7 @@ export function SaleDraftProvider({ children }) {
         productId: item.product.id,
         priceLevel: item.priceLevel,
         quantity: item.quantity,
+        ...(item.batches?.length >= 2 ? { batches: item.batches } : {}),
         ...(item.customPrice != null ? { customPrice: item.customPrice, updateCatalogPrice: Boolean(item.updateCatalogPrice) } : {}),
       })),
     });
@@ -625,11 +661,8 @@ export function SaleDraftProvider({ children }) {
     }
     const clean = typeof customLabel === "string" ? customLabel.trim() : "";
     const label = clean || activeHoldLabel.trim() || customer?.name || "Cliente Contado";
-    const payloadItems = itemsRef.current.map((item) => ({
-      productId: item.product.id,
-      priceLevel: item.priceLevel,
-      quantity: item.quantity,
-    }));
+    const lineTotalCount = itemsRef.current.length;
+    const payloadItems = expandItemsForHold(itemsRef.current);
     const existingLive = activeHoldId ? heldSalesRef.current.find((h) => h.id === activeHoldId) : null;
     const holdDiscountMode = discountMode === "target" ? "amount" : discountMode;
     const holdDiscountValue = discountMode === "target"
@@ -649,7 +682,7 @@ export function SaleDraftProvider({ children }) {
     if (alreadySynced) {
       clearSale();
       ue.success("Venta en espera", {
-        description: `${label} · ${payloadItems.length} ${payloadItems.length === 1 ? "línea" : "líneas"}`,
+        description: `${label} · ${lineTotalCount} ${lineTotalCount === 1 ? "línea" : "líneas"}`,
       });
       return true;
     }
@@ -672,7 +705,7 @@ export function SaleDraftProvider({ children }) {
       const hadCustomPrices = itemsRef.current.some((item) => item.customPrice != null);
       clearSale();
       ue.success("Venta en espera", {
-        description: `${label} · ${payloadItems.length} ${payloadItems.length === 1 ? "línea" : "líneas"}${hadCustomPrices ? " (al retomar usará precios de catálogo)" : ""}`,
+        description: `${label} · ${lineTotalCount} ${lineTotalCount === 1 ? "línea" : "líneas"}${hadCustomPrices ? " (al retomar usará precios de catálogo)" : ""}`,
       });
       return true;
     } catch (error) {
@@ -696,12 +729,15 @@ export function SaleDraftProvider({ children }) {
     if (!entry) return false;
     let restored = [];
     const skipped = [];
-    for (let i = entry.items.length - 1; i >= 0; i--) {
+    for (let i = 0; i < entry.items.length; i++) {
       const saved = entry.items[i];
       const live = catalog.get(saved.productId);
       if (!live) { skipped.push("un artículo ya no está activo"); continue; }
       try {
-        restored = updateSaleLine(restored, live, saved.priceLevel, saved.quantity, false);
+        restored = updateSaleLine(restored, live, saved.priceLevel, saved.quantity, false, {
+          keepOrder: true,
+          append: true,
+        });
       } catch (error) {
         skipped.push(live.name + " (" + error.message + ")");
       }
@@ -715,11 +751,7 @@ export function SaleDraftProvider({ children }) {
     const hadOtherCart = itemsRef.current.length > 0 && activeHoldId !== holdId;
     let stashedPrevious = false;
     if (hadOtherCart) {
-      const currentPayloadItems = itemsRef.current.map((item) => ({
-        productId: item.product.id,
-        priceLevel: item.priceLevel,
-        quantity: item.quantity,
-      }));
+      const currentPayloadItems = expandItemsForHold(itemsRef.current);
       const currentLiveHold = activeHoldId ? heldSalesRef.current.find((h) => h.id === activeHoldId) : null;
       const latestHoldVersion = currentLiveHold
         ? Math.max(currentLiveHold.version, activeHoldVersionRef.current ?? 0)
@@ -879,14 +911,35 @@ export function SaleDraftProvider({ children }) {
       if (ownDraft) clearSale();
     } else if (ownDraft) setFailure({ message: result.error, retry: null });
   }, [runtime.resolution, failure?.operationId]);
-  function editQuantity(product, level, quantity, replace = false) {
+  function editQuantity(product, level, quantity, replace = false, options = undefined) {
     if (locked || inFlight.current || receipt) return false;
     try {
-      const updated = updateSaleLine(itemsRef.current, product, level, quantity, replace);
+      const updated = updateSaleLine(itemsRef.current, product, level, quantity, replace, options);
       quoteSale(updated, settings.itbisRate, discount);
       itemsRef.current = updated;
       setItems(updated);
       setFailure(null);
+      return true;
+    } catch (error) {
+      ue.error(error.message);
+      return false;
+    }
+  }
+  function removeBatch(key, batchIndex) {
+    if (locked || inFlight.current || receipt) return false;
+    const target = itemsRef.current.find((row) => row.key === key);
+    if (!target) return false;
+    const outcome = removeSaleLineBatch(itemsRef.current, key, batchIndex);
+    if (!outcome) return false;
+    try {
+      quoteSale(outcome.items, settings.itbisRate, discount);
+      itemsRef.current = outcome.items;
+      setItems(outcome.items);
+      setFailure(null);
+      ue.info(
+        `${target.product.name}: −${formatNumber(outcome.removed)} → ${formatNumber(outcome.nextQuantity)} uds.`,
+        { id: "sale-qty-sum", duration: 2800 },
+      );
       return true;
     } catch (error) {
       ue.error(error.message);
@@ -1068,7 +1121,7 @@ export function SaleDraftProvider({ children }) {
     showReceipt, showSaleDocument, lastCashChange, clearLastCashChange,
     receipt, failure, sending, customer, lines, totals, cartQuantities,
     staleByKey, hasStaleItems: staleKeys.length > 0, refreshStaleCart,
-    locked, disabledReason, resetSale, editQuantity, editPrice, setLineUpdateCatalogPrice, checkout }}>
+    locked, disabledReason, resetSale, editQuantity, removeBatch, editPrice, setLineUpdateCatalogPrice, checkout }}>
     {children}
       {receipt && (
         <ReceiptDialog

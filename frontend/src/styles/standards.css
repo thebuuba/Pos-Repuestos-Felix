@@ -345,6 +345,50 @@ label {
   background: hsl(var(--muted));
   color: hsl(var(--foreground));
 }
+.pos-sale .sale-cart .sale-cart-batches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+}
+.pos-sale .sale-cart .sale-cart-batch-plus {
+  font-size: 11px;
+  font-weight: 600;
+  color: hsl(var(--muted-foreground));
+  line-height: 1;
+}
+.pos-sale .sale-cart .sale-cart-batch-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 4px 0 7px;
+  border-radius: 6px;
+  border: 1px solid hsl(var(--border));
+  background: hsl(var(--muted) / 0.65);
+  color: hsl(var(--foreground));
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+.pos-sale .sale-cart .sale-cart-batch-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  color: hsl(var(--muted-foreground));
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.pos-sale .sale-cart .sale-cart-batch-remove:hover,
+.pos-sale .sale-cart .sale-cart-batch-remove:focus-visible {
+  background: hsl(var(--primary) / 0.14);
+  color: hsl(var(--primary));
+  outline: none;
+}
 .pos-sale .sale-cart-price,
 .pos-sale .sale-cart-tax,
 .pos-sale .sale-cart-subtotal { white-space: nowrap; }
@@ -836,6 +880,8 @@ label {
   }
   .pos-sale .sale-cart .sale-cart-qty-preview { font-size: 12px; }
   .pos-sale .sale-cart .sale-cart-qty-cancel { width: 28px; height: 28px; border-radius: 8px; }
+  .pos-sale .sale-cart .sale-cart-batch-chip { height: 28px; padding: 0 5px 0 9px; border-radius: 8px; font-size: 12px; gap: 4px; }
+  .pos-sale .sale-cart .sale-cart-batch-remove { width: 22px; height: 22px; border-radius: 6px; }
   .pos-sale .sale-cart-subtotal { grid-column: 2; grid-row: 2; align-self: center; }
   .pos-sale .sale-cart-subtotal[data-label]::before { display: block; margin-bottom: 2px; }
   .pos-sale .sale-cart-price { grid-column: 1; grid-row: 3; text-align: left; }

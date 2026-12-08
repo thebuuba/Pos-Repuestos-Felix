@@ -70,7 +70,31 @@ function unitPriceOf(item) {
   return (item.product.pricesExact ?? item.product.prices)[item.priceLevel];
 }
 
-export function updateSaleLine(items, product, level, value, replace = false) {
+export function normalizeLineBatches(batches, expectedQuantity) {
+  if (!Array.isArray(batches) || batches.length < 2) return undefined;
+  let expected;
+  try {
+    expected = quantityOf(expectedQuantity);
+  } catch {
+    return undefined;
+  }
+  const clean = [];
+  let total = 0n;
+  for (const raw of batches) {
+    let units;
+    try {
+      units = quantityOf(raw);
+    } catch {
+      return undefined;
+    }
+    total += units;
+    clean.push(Number(decimalUnits(units, 2)));
+  }
+  if (total !== expected) return undefined;
+  return clean;
+}
+
+export function updateSaleLine(items, product, level, value, replace = false, options = undefined) {
   const units = quantityOf(value);
   const key = product.id + '-' + level;
   const existing = items.find(item => item.key === key);
@@ -85,19 +109,72 @@ export function updateSaleLine(items, product, level, value, replace = false) {
     throw new Error('Existencias insuficientes. Hay ' + product.stock + ' unidades de ' + product.name + '.');
   }
   const quantity = Number(decimalUnits(units + (!replace && existing ? quantityOf(existing.quantity) : 0n), 2));
+  let batches;
+  if (!replace && existing) {
+    const prevBatches = normalizeLineBatches(existing.batches, existing.quantity) ?? [existing.quantity];
+    const addedNum = Number(decimalUnits(units, 2));
+    batches = normalizeLineBatches([...prevBatches, addedNum], quantity);
+  } else if (replace && existing && options?.stepperDelta) {
+    const prevBatches = normalizeLineBatches(existing.batches, existing.quantity);
+    if (prevBatches) {
+      const nextBatches = [...prevBatches];
+      const lastHundredths = Math.round(nextBatches[nextBatches.length - 1] * 100) + Math.round(options.stepperDelta * 100);
+      if (lastHundredths > 0) {
+        nextBatches[nextBatches.length - 1] = lastHundredths / 100;
+        batches = normalizeLineBatches(nextBatches, quantity);
+      } else if (lastHundredths === 0) {
+        nextBatches.pop();
+        batches = normalizeLineBatches(nextBatches, quantity);
+      }
+    }
+  } else if (options?.batches) {
+    batches = normalizeLineBatches(options.batches, quantity);
+  }
   const line = {
     key,
     product,
     priceLevel: level,
     quantity,
+    ...(batches ? { batches } : {}),
     ...(existing?.customPrice != null ? { customPrice: existing.customPrice, updateCatalogPrice: Boolean(existing.updateCatalogPrice) } : {}),
   };
   if (existing) {
-    if (replace) return items.map(item => item.key === key ? line : item);
+    if (replace || options?.keepOrder) return items.map(item => item.key === key ? line : item);
     return [line, ...items.filter(item => item.key !== key)];
   }
   if (items.length >= 1000) throw new Error('La factura admite hasta 1000 líneas.');
+  if (options?.append) return [...items, line];
   return [line, ...items];
+}
+
+/**
+ * Quita un bloque sumado individual (por índice) de una línea con múltiples bloques.
+ * Devuelve { items, removed, nextQuantity } o null si la línea no tiene ese bloque.
+ */
+export function removeSaleLineBatch(items, key, batchIndex) {
+  const target = items.find(item => item.key === key);
+  if (!target) return null;
+  const batches = normalizeLineBatches(target.batches, target.quantity);
+  if (!batches || !Number.isInteger(batchIndex) || batchIndex < 0 || batchIndex >= batches.length) return null;
+  const removed = batches[batchIndex];
+  const remaining = batches.filter((_, index) => index !== batchIndex);
+  let totalUnits = 0n;
+  for (const qty of remaining) totalUnits += quantityOf(qty);
+  if (totalUnits <= 0n) {
+    return { items: items.filter(item => item.key !== key), removed, nextQuantity: 0 };
+  }
+  const nextQuantity = Number(decimalUnits(totalUnits, 2));
+  const nextBatches = normalizeLineBatches(remaining, nextQuantity);
+  const updated = items.map(item => {
+    if (item.key !== key) return item;
+    const { batches: _old, ...rest } = item;
+    return {
+      ...rest,
+      quantity: nextQuantity,
+      ...(nextBatches ? { batches: nextBatches } : {}),
+    };
+  });
+  return { items: updated, removed, nextQuantity };
 }
 
 /**
@@ -112,14 +189,21 @@ export function repriceSaleLines(items, nextLevel) {
   for (const item of items) {
     const existing = byProductId.get(item.product.id);
     if (existing) {
+      const prevBatches = normalizeLineBatches(existing.batches, existing.quantity) ?? [existing.quantity];
+      const addBatches = normalizeLineBatches(item.batches, item.quantity) ?? [item.quantity];
       const combined = quantityOf(existing.quantity) + quantityOf(item.quantity);
       existing.quantity = Number(decimalUnits(combined, 2));
+      const mergedBatches = normalizeLineBatches([...prevBatches, ...addBatches], existing.quantity);
+      if (mergedBatches) existing.batches = mergedBatches;
+      else delete existing.batches;
     } else {
+      const keepBatches = normalizeLineBatches(item.batches, item.quantity);
       const nextItem = {
         key: `${item.product.id}-${nextLevel}`,
         product: item.product,
         priceLevel: nextLevel,
         quantity: item.quantity,
+        ...(keepBatches ? { batches: keepBatches } : {}),
       };
       byProductId.set(item.product.id, nextItem);
       merged.push(nextItem);

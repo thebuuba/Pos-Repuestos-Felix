@@ -11,7 +11,13 @@ import { buildOperational } from '../scripts/build-operational.mjs';
 import { migrateDatabase } from '../src/db/migrations.js';
 import { createApp } from '../src/server.js';
 import { readSnapshot, writeOperation } from '../src/pos/store.js';
-import { parseCartQuantityExpression } from '../frontend/src/data/operational-sales.js';
+import {
+  normalizeLineBatches,
+  parseCartQuantityExpression,
+  removeSaleLineBatch,
+  repriceSaleLines,
+  updateSaleLine,
+} from '../frontend/src/data/operational-sales.js';
 import { temporaryPostgres } from './postgres.js';
 
 const ownerActor = { id: 'owner-1271', name: 'Dueño Prueba', role: 'dueno' };
@@ -68,6 +74,56 @@ test('parseCartQuantityExpression interpreta reemplazos, +cantidad y A+B con exa
   for (const invalid of ['', ' ', '+', '+0', '+.', '36+', '36+0', '0', '-5', '12+3+4', 'abc']) {
     assert.equal(parseCartQuantityExpression(invalid, 36), null, `Debe rechazar "${invalid}"`);
   }
+});
+
+test('bloques sumados (batches): mantienen invariante de suma, permiten quitar bloques y sobreviven a F4', () => {
+  const product = {
+    id: 10,
+    version: 1,
+    databaseId: 'db-1',
+    name: 'Rayos 144u',
+    stock: 144,
+    taxable: false,
+    prices: { p1: 10, p2: 8, p3: 8 },
+    pricesExact: { p1: '10.0000', p2: '8.0000', p3: '8.0000' },
+  };
+  let items = updateSaleLine([], product, 'p1', 36, false);
+  assert.equal(items[0].batches, undefined);
+
+  // Sumar 36 -> [36, 36] (72)
+  items = updateSaleLine(items, product, 'p1', 36, false, { keepOrder: true });
+  assert.equal(items[0].quantity, 72);
+  assert.deepEqual(items[0].batches, [36, 36]);
+
+  // Sumar 12 -> [36, 36, 12] (84)
+  items = updateSaleLine(items, product, 'p1', 12, false, { keepOrder: true });
+  assert.equal(items[0].quantity, 84);
+  assert.deepEqual(items[0].batches, [36, 36, 12]);
+
+  // Stepper +1 ajusta el último bloque manteniendo la suma exacta
+  items = updateSaleLine(items, product, 'p1', 85, true, { stepperDelta: 1 });
+  assert.deepEqual(items[0].batches, [36, 36, 13]);
+
+  // Cambiar nivel de precio (F4) conserva bloques
+  items = repriceSaleLines(items, 'p2');
+  assert.equal(items[0].key, '10-p2');
+  assert.deepEqual(items[0].batches, [36, 36, 13]);
+
+  // Quitar bloque del medio (36) -> [36, 13] (49)
+  const midRemoved = removeSaleLineBatch(items, '10-p2', 1);
+  assert.equal(midRemoved.removed, 36);
+  assert.equal(midRemoved.nextQuantity, 49);
+  assert.deepEqual(midRemoved.items[0].batches, [36, 13]);
+
+  // Quitar último bloque (13) -> queda un solo valor 36 sin etiquetas
+  const lastRemoved = removeSaleLineBatch(midRemoved.items, '10-p2', 1);
+  assert.equal(lastRemoved.removed, 13);
+  assert.equal(lastRemoved.nextQuantity, 36);
+  assert.equal(lastRemoved.items[0].batches, undefined);
+
+  // normalizeLineBatches rechaza sumas que no coincidan
+  assert.equal(normalizeLineBatches([36, 36], 70), undefined);
+  assert.equal(normalizeLineBatches([36], 36), undefined);
 });
 
 test('Compras muestra contador de líneas y Ventas permite + Sumar y +N (caso 36 + 36 rayos)', { timeout: 120000 }, async (t) => {
@@ -271,6 +327,11 @@ test('Compras muestra contador de líneas y Ventas permite + Sumar y +N (caso 36
   await addInput.waitFor({ state: 'hidden' });
   assert.equal(await rayosQty.inputValue(), '72', '36 + 36 debe quedar en 72 exacto (nunca doble-sumar)');
   await page.getByText(/Rayos Traseros 144u: 36 \+ 36 = 72 uds\./).waitFor({ state: 'visible' });
+  assert.deepEqual(
+    await rayosRow.locator('[data-cart-batch-chip="true"]').allInnerTexts(),
+    ['36', '36'],
+    'Debe mostrar los dos bloques sumados [36] + [36] debajo del artículo',
+  );
 
   // 2b. "+ Sumar" que excede stock (72 + 100 = 172 > 144) muestra aviso ámbar y bloquea sin perder el 72
   await rayosRow.getByRole('button', { name: /Sumar más cantidad a Rayos/i }).click();
@@ -289,13 +350,54 @@ test('Compras muestra contador de líneas y Ventas permite + Sumar y +N (caso 36
   await addInput.waitFor({ state: 'hidden' });
   assert.equal(await rayosQty.inputValue(), '72');
 
-  // 2d. Escribir "+12" directamente en la casilla principal suma 72 + 12 = 84
+  // 2d. Escribir "+12" directamente en la casilla principal suma 72 + 12 = 84 y agrega bloque [12]
   await rayosQty.click();
   await rayosQty.fill('+12');
   assert.equal((await rayosRow.locator('[data-cart-qty-preview="true"]').innerText()).trim(), '72 + 12 = 84');
   await rayosQty.press('Enter');
   assert.equal(await rayosQty.inputValue(), '84');
   await page.getByText(/Rayos Traseros 144u: 72 \+ 12 = 84 uds\./).waitFor({ state: 'visible' });
+  assert.deepEqual(await rayosRow.locator('[data-cart-batch-chip="true"]').allInnerTexts(), ['36', '36', '12']);
+
+  // 2d-bis. Los bloques [36, 36, 12] sobreviven a recarga (sessionStorage) y a En Espera (PostgreSQL)
+  await page.reload({ waitUntil: 'networkidle' });
+  await rayosRow.waitFor({ state: 'visible' });
+  assert.equal(await rayosQty.inputValue(), '84');
+  assert.deepEqual(await rayosRow.locator('[data-cart-batch-chip="true"]').allInnerTexts(), ['36', '36', '12']);
+
+  // Guardar Carmelo en espera -> en el diálogo cuenta 2 líneas distintas (no 4 filas internas) y al retomar conserva los 3 bloques
+  await page.keyboard.press('F11');
+  await heldDlg.getByRole('button', { name: 'Poner en espera' }).click();
+  await heldDlg.waitFor({ state: 'hidden' });
+  await page.keyboard.press('F11');
+  const carmeloHoldRow = heldDlg.locator('li').filter({ hasText: 'Carmelo' });
+  await carmeloHoldRow.getByText(/2 líneas/).waitFor({ state: 'visible' });
+  await carmeloHoldRow.getByRole('button', { name: 'Retomar' }).click();
+  await heldDlg.waitFor({ state: 'hidden' });
+  assert.equal(await rayosQty.inputValue(), '84');
+  assert.deepEqual(
+    await rayosRow.locator('[data-cart-batch-chip="true"]').allInnerTexts(),
+    ['36', '36', '12'],
+    'Al retomar de En Espera deben conservarse los bloques sumados',
+  );
+
+  // 2d-ter. Quitar uno de los bloques sumados con su "×": quitar el bloque 3 (12) -> vuelve a [36, 36] (72), y quitar bloque 2 (36) -> vuelve a 36 sin etiquetas
+  await rayosRow.getByRole('button', { name: /Quitar bloque 3 de 12 en Rayos/i }).click();
+  assert.equal(await rayosQty.inputValue(), '72');
+  assert.deepEqual(await rayosRow.locator('[data-cart-batch-chip="true"]').allInnerTexts(), ['36', '36']);
+  await page.getByText(/Rayos Traseros 144u: −12 → 72 uds\./).waitFor({ state: 'visible' });
+
+  await rayosRow.getByRole('button', { name: /Quitar bloque 2 de 36 en Rayos/i }).click();
+  assert.equal(await rayosQty.inputValue(), '36');
+  assert.equal(await rayosRow.locator('[data-cart-batch-chip="true"]').count(), 0);
+  await page.getByText(/Rayos Traseros 144u: −36 → 36 uds\./).waitFor({ state: 'visible' });
+
+  // Volver a sumar +36 y +12 para seguir probando 84 -> 100 -> 120 -> 132 -> 144
+  await rayosQty.click();
+  await rayosQty.fill('+48');
+  await rayosQty.press('Enter');
+  assert.equal(await rayosQty.inputValue(), '84');
+  assert.deepEqual(await rayosRow.locator('[data-cart-batch-chip="true"]').allInnerTexts(), ['36', '48']);
 
   // 2e. Escribir "84+16" directamente en la casilla principal suma 84 + 16 = 100
   await rayosQty.click();
@@ -303,6 +405,7 @@ test('Compras muestra contador de líneas y Ventas permite + Sumar y +N (caso 36
   assert.equal((await rayosRow.locator('[data-cart-qty-preview="true"]').innerText()).trim(), '84 + 16 = 100');
   await rayosQty.press('Enter');
   assert.equal(await rayosQty.inputValue(), '100');
+  assert.deepEqual(await rayosRow.locator('[data-cart-batch-chip="true"]').allInnerTexts(), ['36', '48', '16']);
 
   // 2f. Agregar el mismo artículo desde el buscador superior con Cantidad 20 suma 100 + 20 = 120 y avisa
   const topQty = page.locator('[data-sale-search-qty]');
@@ -357,5 +460,11 @@ test('Compras muestra contador de líneas y Ventas permite + Sumar y +N (caso 36
     /144\s*[×x]\s*RD\$\s*10|Rayos Traseros 144u[\s\S]*144/,
     'F9 desde + Sumar debe facturar las 144 unidades sumadas',
   );
+  // Confirmar en PostgreSQL que se facturó como UNA sola línea consolidada de 144 rayos
+  const finalSnap = await readSnapshot(pool, 'Prueba');
+  const billedSale = finalSnap.state.facturas[0];
+  const rayosLines = billedSale.items.filter((i) => i.codigo === 'RAY-144');
+  assert.equal(rayosLines.length, 1, 'La factura final debe consolidar todos los bloques en 1 sola línea');
+  assert.equal(rayosLines[0].cant, 144);
   assert.deepEqual(pageErrors, [], 'Sin errores de JavaScript en consola');
 });

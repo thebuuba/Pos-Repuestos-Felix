@@ -329,7 +329,7 @@ export function HeldSalesDialog({
                           </div>
                           <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground tabular-nums">
                             <span className="whitespace-nowrap">
-                              {entry.items.length} {entry.items.length === 1 ? "línea" : "líneas"} · {formatMoney(entry.total)}
+                              {entry.lineCount ?? entry.items.length} {(entry.lineCount ?? entry.items.length) === 1 ? "línea" : "líneas"} · {formatMoney(entry.total)}
                             </span>
                             {lastTime && (
                               <span
