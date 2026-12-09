@@ -676,7 +676,7 @@ function PurchaseEntryForm({
   const deferredEntryCode = useDeferredValue(entry.code);
   const productResults = useMemo(() => {
     if (!productMenuOpen || !deferredEntryCode.trim()) return [];
-    return searchTopProducts(products, deferredEntryCode, 8);
+    return searchTopProducts(products, deferredEntryCode, 20);
   }, [productMenuOpen, products, deferredEntryCode]);
   const totalProductMatches = useMemo(() => {
     if (!productMenuOpen || !deferredEntryCode.trim()) return 0;
@@ -2197,6 +2197,24 @@ function PurchaseEntryForm({
                 />
                 {productMenuOpen && entry.code.trim() && productResults.length > 0 && !(match && productResults.length === 1 && productResults[0].id === match.id) && (
                   <div className="purchase-product-results overflow-hidden rounded-xl border border-border bg-popover shadow-lg">
+                    {totalProductMatches > productResults.length && (
+                      <div className="border-b border-border bg-accent/70 px-3 py-2">
+                        <button
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => openCatalogBrowser(entry.code.trim())}
+                          className="flex w-full items-center justify-between gap-2 text-left text-xs font-semibold text-primary hover:underline"
+                        >
+                          <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
+                            <BookOpen className="h-3.5 w-3.5 shrink-0" />
+                            <span className="truncate">
+                              {`Ver los ${formatNumber(totalProductMatches)} artículos en el catálogo completo`}
+                            </span>
+                          </span>
+                          <span className="shrink-0 font-mono text-[11px] font-medium text-muted-foreground">{"F2"}</span>
+                        </button>
+                      </div>
+                    )}
                     <ul role="listbox" aria-label="Artículos encontrados" className="max-h-72 overflow-y-auto divide-y divide-border/60 py-1">
                       {productResults.map((p, idx) => (
                         <li key={p.id}>
@@ -2237,24 +2255,6 @@ function PurchaseEntryForm({
                         </li>
                       ))}
                     </ul>
-                    {totalProductMatches > productResults.length && (
-                      <div className="border-t border-border bg-accent/60 px-3 py-2">
-                        <button
-                          type="button"
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => openCatalogBrowser(entry.code.trim())}
-                          className="flex w-full items-center justify-between gap-2 text-left text-xs font-semibold text-primary hover:underline"
-                        >
-                          <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
-                            <BookOpen className="h-3.5 w-3.5 shrink-0" />
-                            <span className="truncate">
-                              {`Ver los ${formatNumber(totalProductMatches)} artículos en el catálogo completo`}
-                            </span>
-                          </span>
-                          <span className="shrink-0 font-mono text-[11px] font-medium text-muted-foreground">{"F2"}</span>
-                        </button>
-                      </div>
-                    )}
                     {!match && !altCodeOwner && (
                       <div className="border-t border-border bg-muted/40 px-3 py-1.5">
                         <button

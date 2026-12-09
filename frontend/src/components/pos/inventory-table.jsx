@@ -1,5 +1,5 @@
 // Recovered from the approved Polymet reference; see docs/design/polymet-reference.json.
-import { ArrowDown, ArrowUp, ArrowUpDown, Barcode, Clock, Copy, History, PackageSearch, Pencil, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, Barcode, Clock, Copy, History, PackageSearch, Pencil, RotateCcw, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Input } from "../ui/input.jsx";
 import { Select } from "../ui/select.jsx";
@@ -11,7 +11,7 @@ import { cn } from "../../lib/utils.js";
 import { formatAlertTime, formatBusinessDateTime } from "../../lib/dates.js";
 import { formatNumber, formatUnitMoney } from "../../lib/format.js";
 import { Button } from "../ui/button.jsx";
-import { memo, useDeferredValue, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { filterAndSortCatalog } from "../../data/product-search.js";
 import { formatRestockOrderText } from "../../data/smart-notifications.js";
@@ -44,7 +44,49 @@ async function copyListToClipboard(text) {
     return false;
   }
 }
-const PAGE_SIZE = 50;
+const DESKTOP_ROW_HEIGHT = 60;
+const VIRTUAL_OVERSCAN = 10;
+const MOBILE_BATCH_SIZE = 40;
+const INVENTORY_MEMORY_KEY = "felix-inventory-view:v1";
+let inventoryMemoryCache = null;
+
+function readInventoryMemory() {
+  if (inventoryMemoryCache) return inventoryMemoryCache;
+  if (typeof sessionStorage === "undefined") return null;
+  try {
+    const raw = sessionStorage.getItem(INVENTORY_MEMORY_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object") {
+      inventoryMemoryCache = parsed;
+      return parsed;
+    }
+  } catch {
+    /* ignore storage errors */
+  }
+  return null;
+}
+
+function writeInventoryMemory(state) {
+  const next = {
+    query: typeof state.query === "string" ? state.query : "",
+    scope: typeof state.scope === "string" ? state.scope : "all",
+    category: typeof state.category === "string" ? state.category : "",
+    location: typeof state.location === "string" ? state.location : "",
+    sortBy: typeof state.sortBy === "string" ? state.sortBy : "name",
+    sortDir: state.sortDir === "desc" ? "desc" : "asc",
+    selectedProductId: state.selectedProductId ?? null,
+    scrollTop: Number.isFinite(state.scrollTop) ? Math.max(0, state.scrollTop) : 0,
+  };
+  inventoryMemoryCache = next;
+  if (typeof sessionStorage !== "undefined") {
+    try {
+      sessionStorage.setItem(INVENTORY_MEMORY_KEY, JSON.stringify(next));
+    } catch {
+      /* ignore storage errors */
+    }
+  }
+}
 const INV_SCOPE_OPTIONS = [
   { key: "all", label: "Todo" },
   { key: "reference", label: "Solo ref." },
@@ -117,8 +159,42 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
   const restock = selectedStock === "reposicion";
   const recentOutActive = selectedStock === "out-recientes";
   const stock = recentOutActive || restock || STOCK_FILTERS.some(([value]) => value === selectedStock) ? selectedStock : "all";
-  const [filters, setFilters] = useState({ query: urlQuery, scope: "all", category: "", location: "", sortBy: recentOutActive ? "default" : "name", sortDir: "asc", page: 0, stock, navKey: key, urlQuery });
-  const { query, scope = "all", sortDir = "asc" } = filters;
+  const hasUrlParams = Boolean(selectedStock || urlQuery);
+
+  const [initialState] = useState(() => {
+    const saved = !hasUrlParams ? readInventoryMemory() : null;
+    if (saved) {
+      return {
+        query: saved.query ?? "",
+        scope: saved.scope ?? "all",
+        category: saved.category ?? "",
+        location: saved.location ?? "",
+        sortBy: saved.sortBy ?? "name",
+        sortDir: saved.sortDir ?? "asc",
+        selectedProductId: saved.selectedProductId ?? null,
+        scrollTop: Number.isFinite(saved.scrollTop) ? saved.scrollTop : 0,
+        stock: "all",
+        navKey: key,
+        urlQuery,
+      };
+    }
+    return {
+      query: urlQuery,
+      scope: "all",
+      category: "",
+      location: "",
+      sortBy: recentOutActive ? "default" : "name",
+      sortDir: "asc",
+      selectedProductId: null,
+      scrollTop: 0,
+      stock,
+      navKey: key,
+      urlQuery,
+    };
+  });
+
+  const [filters, setFilters] = useState(initialState);
+  const { query, scope = "all", sortDir = "asc", selectedProductId = null } = filters;
   const rawSortBy = filters.sortBy || "name";
   const sortBy = !showCosts && OWNER_ONLY_SORT_PREFIXES.has(rawSortBy) ? "name" : rawSortBy;
   const visibleSortOptions = useMemo(
@@ -152,10 +228,33 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
       }),
     [products, recentOutActive, recentOutProducts, deferredQuery, scope, category, location, stock, restock, sortBy, sortDir],
   );
+
+  const scrollRef = useRef(null);
+  const mobileSentinelRef = useRef(null);
+  const startIndexRef = useRef(0);
+  const scrollTopRef = useRef(initialState.scrollTop);
+  const pendingScrollTopRef = useRef(initialState.scrollTop);
+  const persistTimerRef = useRef(null);
+  const latestMemoryRef = useRef(null);
+
+  const [startIndex, setStartIndex] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(540);
+  const [mobileVisibleCount, setMobileVisibleCount] = useState(MOBILE_BATCH_SIZE);
+
+  const selectedIndex = useMemo(() => {
+    if (selectedProductId == null) return -1;
+    return rows.findIndex((p) => p.id === selectedProductId);
+  }, [rows, selectedProductId]);
+
   const toggleSort = (column) => {
+    pendingScrollTopRef.current = 0;
+    scrollTopRef.current = 0;
+    startIndexRef.current = 0;
+    setStartIndex(0);
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+    setMobileVisibleCount(MOBILE_BATCH_SIZE);
     setFilters((prev) => ({
       ...prev,
-      page: 0,
       sortBy: column,
       sortDir: prev.sortBy === column ? (prev.sortDir === "asc" ? "desc" : "asc") : "asc",
     }));
@@ -164,27 +263,247 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
     if (sortBy !== column) return <ArrowUpDown className="h-3 w-3 opacity-45" />;
     return sortDir === "asc" ? <ArrowUp className="h-3.5 w-3.5 text-primary" /> : <ArrowDown className="h-3.5 w-3.5 text-primary" />;
   };
-  const lastPage = Math.max(0, Math.ceil(rows.length / PAGE_SIZE) - 1);
-  const resetPage = stock !== filters.stock || category !== filters.category || location !== filters.location;
-  const page = resetPage ? 0 : Math.min(filters.page, lastPage);
-  const navChanged = filters.navKey !== key;
-  if (navChanged) {
+
+  useLayoutEffect(() => {
+    if (filters.navKey === key && filters.stock === stock && filters.urlQuery === urlQuery) return;
     const wasInline = inlineStockChangeRef.current;
     inlineStockChangeRef.current = false;
+    pendingScrollTopRef.current = 0;
+    scrollTopRef.current = 0;
+    startIndexRef.current = 0;
+    setStartIndex(0);
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+    setMobileVisibleCount(MOBILE_BATCH_SIZE);
     if (urlQuery !== filters.urlQuery || !wasInline) {
-      setFilters({ query: urlQuery, scope: "all", category: "", location: "", sortBy: recentOutActive ? "default" : "name", sortDir: "asc", page: 0, stock, navKey: key, urlQuery });
+      setFilters({
+        query: urlQuery,
+        scope: "all",
+        category: "",
+        location: "",
+        sortBy: recentOutActive ? "default" : "name",
+        sortDir: "asc",
+        selectedProductId: null,
+        stock,
+        navKey: key,
+        urlQuery,
+      });
     } else {
-      setFilters({ ...filters, category, location, page: 0, stock, navKey: key, urlQuery });
+      setFilters((prev) => ({
+        ...prev,
+        category,
+        location,
+        stock,
+        navKey: key,
+        urlQuery,
+      }));
     }
-  } else if (resetPage || filters.page !== page) {
-    setFilters({ ...filters, category, location, page, stock });
-  }
-  const start = page * PAGE_SIZE;
-  const end = Math.min(start + PAGE_SIZE, rows.length);
-  const paginated = connected || lastPage > 0;
-  const range = rows.length ? `${formatNumber(start + 1)}–${formatNumber(end)}` : "0";
+  }, [key, stock, urlQuery, recentOutActive, category, location, filters.navKey, filters.stock, filters.urlQuery]);
+
+  latestMemoryRef.current = {
+    query,
+    scope,
+    category,
+    location,
+    sortBy,
+    sortDir,
+    selectedProductId,
+    scrollTop: scrollTopRef.current,
+  };
+
+  useEffect(() => {
+    if (hasUrlParams || stock !== "all") return;
+    writeInventoryMemory({
+      query,
+      scope,
+      category,
+      location,
+      sortBy,
+      sortDir,
+      selectedProductId,
+      scrollTop: scrollTopRef.current,
+    });
+  }, [hasUrlParams, stock, query, scope, category, location, sortBy, sortDir, selectedProductId]);
+
+  useEffect(() => () => {
+    if (persistTimerRef.current) window.clearTimeout(persistTimerRef.current);
+    if (latestMemoryRef.current && stock === "all") {
+      writeInventoryMemory(latestMemoryRef.current);
+    }
+  }, [stock]);
+
+  const hasRows = rows.length > 0;
+  useEffect(() => {
+    if (!isDesktop || !hasRows || !scrollRef.current || typeof ResizeObserver === "undefined") return undefined;
+    const node = scrollRef.current;
+    const observer = new ResizeObserver(() => {
+      setViewportHeight(node.clientHeight || 540);
+    });
+    observer.observe(node);
+    setViewportHeight(node.clientHeight || 540);
+    return () => observer.disconnect();
+  }, [isDesktop, hasRows]);
+
+  useEffect(() => {
+    if (isDesktop || !hasRows || mobileVisibleCount >= rows.length) return undefined;
+    const sentinel = mobileSentinelRef.current;
+    if (!sentinel || typeof IntersectionObserver === "undefined") return undefined;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setMobileVisibleCount((count) => Math.min(rows.length, count + MOBILE_BATCH_SIZE));
+        }
+      },
+      { rootMargin: "240px" },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [isDesktop, hasRows, mobileVisibleCount, rows.length]);
+
+  useEffect(() => {
+    if (!isDesktop && selectedIndex >= mobileVisibleCount) {
+      setMobileVisibleCount(Math.min(rows.length, selectedIndex + MOBILE_BATCH_SIZE));
+    }
+  }, [isDesktop, selectedIndex, mobileVisibleCount, rows.length]);
+
+  const totalHeight = rows.length * DESKTOP_ROW_HEIGHT;
+  const visibleCount = Math.ceil(viewportHeight / DESKTOP_ROW_HEIGHT) + VIRTUAL_OVERSCAN * 2;
+  const clampedStart = Math.min(startIndex, Math.max(0, rows.length - 1));
+  const endIndex = Math.min(rows.length, clampedStart + visibleCount);
+  const topPad = clampedStart * DESKTOP_ROW_HEIGHT;
+  const bottomPad = Math.max(0, (rows.length - endIndex) * DESKTOP_ROW_HEIGHT);
+  const visibleRows = useMemo(
+    () => rows.slice(clampedStart, endIndex),
+    [rows, clampedStart, endIndex],
+  );
+  const mobileRows = useMemo(
+    () => rows.slice(0, mobileVisibleCount),
+    [rows, mobileVisibleCount],
+  );
+
+  useLayoutEffect(() => {
+    if (!isDesktop || !hasRows) return undefined;
+    const node = scrollRef.current;
+    const target = pendingScrollTopRef.current;
+    if (!node || !(target > 0)) return undefined;
+    const applyScroll = () => {
+      const maxScroll = Math.max(0, totalHeight - (node.clientHeight || viewportHeight));
+      const clampedTop = Math.min(target, maxScroll);
+      node.scrollTop = clampedTop;
+      scrollTopRef.current = node.scrollTop;
+      const nextStart = Math.max(0, Math.floor(node.scrollTop / DESKTOP_ROW_HEIGHT) - VIRTUAL_OVERSCAN);
+      startIndexRef.current = nextStart;
+      setStartIndex(nextStart);
+    };
+    applyScroll();
+    const raf = window.requestAnimationFrame(() => {
+      applyScroll();
+      pendingScrollTopRef.current = 0;
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [isDesktop, hasRows, totalHeight, viewportHeight]);
+
+  const resetScroll = useCallback(() => {
+    startIndexRef.current = 0;
+    pendingScrollTopRef.current = 0;
+    scrollTopRef.current = 0;
+    setStartIndex(0);
+    setMobileVisibleCount(MOBILE_BATCH_SIZE);
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, []);
+
+  const scheduleScrollPersist = useCallback(() => {
+    if (stock !== "all") return;
+    if (persistTimerRef.current) window.clearTimeout(persistTimerRef.current);
+    persistTimerRef.current = window.setTimeout(() => {
+      if (latestMemoryRef.current) {
+        writeInventoryMemory(latestMemoryRef.current);
+      }
+    }, 120);
+  }, [stock]);
+
+  const handleScroll = useCallback(
+    (e) => {
+      const top = e.currentTarget.scrollTop;
+      scrollTopRef.current = top;
+      if (latestMemoryRef.current) latestMemoryRef.current.scrollTop = top;
+      scheduleScrollPersist();
+      const nextStart = Math.max(0, Math.floor(top / DESKTOP_ROW_HEIGHT) - VIRTUAL_OVERSCAN);
+      if (nextStart !== startIndexRef.current) {
+        startIndexRef.current = nextStart;
+        setStartIndex(nextStart);
+      }
+    },
+    [scheduleScrollPersist],
+  );
+
+  const scrollToIndex = useCallback(
+    (index) => {
+      const container = scrollRef.current;
+      if (!container || index < 0 || index >= rows.length) return;
+      const top = index * DESKTOP_ROW_HEIGHT;
+      const bottom = top + DESKTOP_ROW_HEIGHT;
+      let targetTop = container.scrollTop;
+      if (top < container.scrollTop) targetTop = top;
+      else if (bottom > container.scrollTop + container.clientHeight) {
+        targetTop = Math.max(0, bottom - container.clientHeight);
+      }
+      if (targetTop !== container.scrollTop) {
+        container.scrollTop = targetTop;
+        scrollTopRef.current = container.scrollTop;
+        if (latestMemoryRef.current) latestMemoryRef.current.scrollTop = container.scrollTop;
+        scheduleScrollPersist();
+        const nextStart = Math.max(0, Math.floor(targetTop / DESKTOP_ROW_HEIGHT) - VIRTUAL_OVERSCAN);
+        if (nextStart !== startIndexRef.current) {
+          startIndexRef.current = nextStart;
+          setStartIndex(nextStart);
+        }
+      }
+    },
+    [rows.length, scheduleScrollPersist],
+  );
+
+  const handleTableKeyDown = (e) => {
+    if (!rows.length || e.ctrlKey || e.altKey || e.metaKey) return;
+    const target = e.target;
+    if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return;
+    const baseIndex = selectedIndex >= 0 ? selectedIndex : 0;
+    const selectAt = (idx) => {
+      const clamped = Math.max(0, Math.min(idx, rows.length - 1));
+      const item = rows[clamped];
+      if (!item) return;
+      setFilters((prev) => ({ ...prev, selectedProductId: item.id }));
+      scrollToIndex(clamped);
+    };
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      selectAt(selectedIndex >= 0 ? baseIndex + 1 : 0);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      selectAt(selectedIndex >= 0 ? baseIndex - 1 : 0);
+    } else if (e.key === "PageDown") {
+      e.preventDefault();
+      const step = Math.max(4, Math.floor(viewportHeight / DESKTOP_ROW_HEIGHT) - 1);
+      selectAt(baseIndex + step);
+    } else if (e.key === "PageUp") {
+      e.preventDefault();
+      const step = Math.max(4, Math.floor(viewportHeight / DESKTOP_ROW_HEIGHT) - 1);
+      selectAt(baseIndex - step);
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      selectAt(0);
+    } else if (e.key === "End") {
+      e.preventDefault();
+      selectAt(rows.length - 1);
+    } else if (e.key === "Enter" && selectedIndex >= 0 && onEdit) {
+      if (target === scrollRef.current || target.closest("tr[data-product-row]")) {
+        e.preventDefault();
+        onEdit(rows[selectedIndex]);
+      }
+    }
+  };
+
   const setStock = (value) => {
-    setFilters({ ...filters, page: 0 });
+    resetScroll();
     if (value === stock) return;
     inlineStockChangeRef.current = true;
     setParams(
@@ -196,6 +515,32 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
       },
       { replace: true },
     );
+  };
+
+  const clearAllFilters = () => {
+    resetScroll();
+    setFilters((prev) => ({
+      ...prev,
+      query: "",
+      scope: "all",
+      category: "",
+      location: "",
+      selectedProductId: null,
+    }));
+    if (stock !== "all" || urlQuery) {
+      inlineStockChangeRef.current = true;
+      setParams({}, { replace: true });
+    }
+    writeInventoryMemory({
+      query: "",
+      scope: "all",
+      category: "",
+      location: "",
+      sortBy,
+      sortDir,
+      selectedProductId: null,
+      scrollTop: 0,
+    });
   };
   const copyFilteredOrder = async () => {
     if (!rows.length) return;
@@ -233,6 +578,8 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
   };
   const latestRecentOutIso = recentOutItems[0]?.lastSoldIso ?? null;
   const showShortageCopy = rows.length > 0 && (stock === "out" || stock === "low" || restock);
+  const hasActiveFilter = Boolean(deferredQuery.trim() || category || location || stock !== "all" || scope !== "all");
+  const colCount = 6 + (showCosts ? 2 : 0) + (showActions ? 1 : 0);
   return (
     <section className="overflow-hidden rounded-2xl border border-border bg-card">
       <div className="inv-toolbar">
@@ -242,7 +589,10 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
             aria-label="Buscar por código, nombre o marca"
             data-shortcut-search="true"
             value={query}
-            onChange={(e) => setFilters({ ...filters, query: e.target.value, page: 0 })}
+            onChange={(e) => {
+              resetScroll();
+              setFilters((prev) => ({ ...prev, query: e.target.value, selectedProductId: null }));
+            }}
             placeholder="Buscar por código, referencia, nombre o marca…"
             className="h-10 rounded-xl pl-9"
           />
@@ -251,7 +601,10 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
           {connected && (
             <Select
               value={scope}
-              onValueChange={(value) => setFilters({ ...filters, scope: value, page: 0 })}
+              onValueChange={(value) => {
+                resetScroll();
+                setFilters((prev) => ({ ...prev, scope: value, selectedProductId: null }));
+              }}
             >
               <SelectTrigger aria-label="Buscar en campo" className="inv-toolbar-select h-10 rounded-xl">
                 <SelectValue />
@@ -270,7 +623,8 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
               value={`${sortBy}:${sortDir}`}
               onValueChange={(value) => {
                 const [col, dir] = value.split(":");
-                setFilters({ ...filters, sortBy: col, sortDir: dir, page: 0 });
+                resetScroll();
+                setFilters((prev) => ({ ...prev, sortBy: col, sortDir: dir }));
               }}
             >
               <SelectTrigger aria-label="Ordenar inventario" className="inv-toolbar-select h-10 rounded-xl">
@@ -287,11 +641,14 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
           )}
           <Select
             value={category ? `categoria:${category}` : "all"}
-            onValueChange={(value) => setFilters({
-              ...filters,
-              category: value === "all" ? "" : value.slice("categoria:".length),
-              page: 0,
-            })}
+            onValueChange={(value) => {
+              resetScroll();
+              setFilters((prev) => ({
+                ...prev,
+                category: value === "all" ? "" : value.slice("categoria:".length),
+                selectedProductId: null,
+              }));
+            }}
           >
             <SelectTrigger aria-label="Filtrar por categoría" className="inv-toolbar-select h-10 rounded-xl">
               <SelectValue />
@@ -308,11 +665,14 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
           {locations.length > 0 && (
             <Select
               value={location ? `ubicacion:${location}` : "all"}
-              onValueChange={(value) => setFilters({
-                ...filters,
-                location: value === "all" ? "" : value.slice("ubicacion:".length),
-                page: 0,
-              })}
+              onValueChange={(value) => {
+                resetScroll();
+                setFilters((prev) => ({
+                  ...prev,
+                  location: value === "all" ? "" : value.slice("ubicacion:".length),
+                  selectedProductId: null,
+                }));
+              }}
             >
               <SelectTrigger aria-label="Filtrar por ubicación" className="inv-toolbar-select h-10 rounded-xl">
                 <SelectValue />
@@ -412,9 +772,10 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
         </div>
       ) : !isDesktop ? (
           <div className="grid gap-3 border-t border-border p-4">
-            {rows.slice(start, end).map((p) => {
+            {mobileRows.map((p) => {
               const state = stockState(p);
               const ui = STATE_UI[state];
+              const isSelected = p.id === selectedProductId;
               const margin = p.prices.p1 > 0 ? ((p.prices.p1 - p.cost) / p.prices.p1) * 100 : null;
               const fill = p.minStock > 0 ? Math.max(3, Math.min(100, (Math.max(0, p.stock) / (p.minStock * 3)) * 100)) : 0;
               const recentInfo = recentOutById?.get(p.id) ?? null;
@@ -423,7 +784,12 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
               return (
                 <article
                   key={p.id}
-                  className="space-y-3 rounded-2xl border border-border bg-card p-4"
+                  data-product-row={p.id}
+                  onClick={() => setFilters((prev) => ({ ...prev, selectedProductId: p.id }))}
+                  className={cn(
+                    "space-y-3 rounded-2xl border bg-card p-4 transition-colors",
+                    isSelected ? "border-primary bg-accent/40" : "border-border",
+                  )}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
@@ -571,12 +937,31 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                 </article>
               );
             })}
+            {mobileVisibleCount < rows.length && (
+              <div ref={mobileSentinelRef} className="pt-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-11 w-full rounded-xl bg-card text-xs font-medium"
+                  onClick={() => setMobileVisibleCount((count) => Math.min(rows.length, count + MOBILE_BATCH_SIZE))}
+                >
+                  {`Mostrar más (${formatNumber(rows.length - mobileVisibleCount)} restantes)`}
+                </Button>
+              </div>
+            )}
           </div>
       ) : (
-          <div className="overflow-x-auto">
+          <>
+          <div
+            ref={scrollRef}
+            tabIndex={-1}
+            onScroll={handleScroll}
+            onKeyDown={handleTableKeyDown}
+            className="inv-virtual-scroll border-t border-border"
+          >
             <table className="inv-desktop-table w-full text-sm">
-            <thead>
-              <tr className="border-y border-border bg-muted/50 text-left text-xs text-muted-foreground">
+            <thead className="inv-sticky-thead">
+              <tr className="border-b border-border bg-muted/80 text-left text-xs text-muted-foreground">
                 <th className="px-5 py-2.5 font-medium">
                   {connected ? (
                     <div className="inline-flex items-center gap-3">
@@ -652,50 +1037,61 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
               </tr>
             </thead>
             <tbody>
-              {rows.slice(start, end).map((p) => {
+              {topPad > 0 && (
+                <tr aria-hidden="true" data-virtual-spacer="top" style={{ height: `${topPad}px` }}>
+                  <td colSpan={colCount} style={{ padding: 0, border: 0 }} />
+                </tr>
+              )}
+              {visibleRows.map((p) => {
                 const state = stockState(p);
                 const ui = STATE_UI[state];
+                const isSelected = p.id === selectedProductId;
                 const margin = p.prices.p1 > 0 ? ((p.prices.p1 - p.cost) / p.prices.p1) * 100 : null;
                 const fill = p.minStock > 0 ? Math.max(3, Math.min(100, (Math.max(0, p.stock) / (p.minStock * 3)) * 100)) : 0;
                 const recentInfo = recentOutById?.get(p.id) ?? null;
                 const recentWhen = recentInfo?.lastSoldIso ? formatAlertTime(recentInfo.lastSoldIso) : "";
                 return (
                   <tr
+                    data-product-row={p.id}
+                    aria-selected={isSelected}
+                    style={{ height: `${DESKTOP_ROW_HEIGHT}px` }}
+                    onClick={() => {
+                      setFilters((prev) => ({ ...prev, selectedProductId: p.id }));
+                      scrollRef.current?.focus({ preventScroll: true });
+                    }}
                     onDoubleClick={() => onEdit?.(p)}
-                    className="border-b border-border last:border-0 hover:bg-muted/30"
+                    className={cn(
+                      "border-b border-border last:border-0 hover:bg-muted/30",
+                      isSelected && "inv-row-selected",
+                    )}
                     key={p.id}
                   >
-                    <td className="px-5 py-3">
-                      <p className="font-medium">{p.name}</p>
-                      <p className="text-xs text-muted-foreground">
-                        <span
-                          className="font-mono"
-                          style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
-                        >
-                          {p.code}
-                        </span>
-                        {p.reference && (
-                          <>
-                            {" · "}
-                            <span className="font-mono" style={{ overflowWrap: "anywhere" }}>
-                              {"Ref. "}
-                              {p.reference}
+                    <td className="px-5 py-2">
+                      <div className="min-w-0" style={{ maxWidth: "min(34vw, 440px)" }}>
+                        <p className="truncate font-medium" title={p.name}>{p.name}</p>
+                        <p className="truncate text-xs text-muted-foreground">
+                          <span className="font-mono">{p.code}</span>
+                          {p.reference && (
+                            <>
+                              {" · "}
+                              <span className="font-mono">
+                                {"Ref. "}
+                                {p.reference}
+                              </span>
+                            </>
+                          )}
+                          {p.brand ? ` · ${p.brand}` : ""}
+                          {recentOutActive && recentInfo && (
+                            <span
+                              className="ml-2 inline-flex items-center gap-1 text-[11px] font-medium text-primary tabular-nums"
+                              title={recentInfo.lastSoldIso ? formatBusinessDateTime(recentInfo.lastSoldIso, "") : undefined}
+                            >
+                              <Clock className="inline h-3 w-3 shrink-0" />
+                              {`${formatNumber(recentInfo.sold30)} vend. (30 d)${recentWhen ? ` · ${recentWhen}` : ""}`}
                             </span>
-                          </>
-                        )}
-                        {p.brand ? ` · ${p.brand}` : ""}
-                      </p>
-                      {recentOutActive && recentInfo && (
-                        <p
-                          className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-primary tabular-nums"
-                          title={recentInfo.lastSoldIso ? formatBusinessDateTime(recentInfo.lastSoldIso, "") : undefined}
-                        >
-                          <Clock className="h-3 w-3 shrink-0" />
-                          <span>
-                            {`${formatNumber(recentInfo.sold30)} vend. (30 d)${recentWhen ? ` · ${recentWhen}` : ""}`}
-                          </span>
+                          )}
                         </p>
-                      )}
+                      </div>
                     </td>
                     <td className="px-3 py-3 text-muted-foreground">
                       {p.category}
@@ -753,7 +1149,7 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                       </td>
                     )}
                     {showActions && (
-                      <td className="px-5 py-3">
+                      <td className="px-5 py-3" onClick={(e) => e.stopPropagation()}>
                         <div className="mobile-touch-controls flex justify-end gap-1">
                           {onPrintBarcode && (
                             <Button
@@ -822,18 +1218,41 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                   </tr>
                 );
               })}
+              {bottomPad > 0 && (
+                <tr aria-hidden="true" data-virtual-spacer="bottom" style={{ height: `${bottomPad}px` }}>
+                  <td colSpan={colCount} style={{ padding: 0, border: 0 }} />
+                </tr>
+              )}
             </tbody>
           </table>
           </div>
+          {selectedIndex >= 0 && rows[selectedIndex] && (
+            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 border-t border-border bg-muted/35 px-5 py-2 text-xs">
+              <p className="min-w-0 flex-1 font-medium text-foreground">
+                {rows[selectedIndex].name}
+              </p>
+              <p className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
+                {rows[selectedIndex].code}
+                {rows[selectedIndex].reference ? ` · Ref. ${rows[selectedIndex].reference}` : ""}
+                {rows[selectedIndex].brand ? ` · ${rows[selectedIndex].brand}` : ""}
+                {` · Fila ${formatNumber(selectedIndex + 1)} de ${formatNumber(rows.length)}`}
+              </p>
+            </div>
+          )}
+          </>
       )}
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-5 py-3 text-xs text-muted-foreground">
         <div className="flex flex-wrap items-center gap-3">
           <p role="status" aria-live="polite">
             {recentOutActive && "Agotados recientes · "}
             {restock && "Reposición · "}
-            <span>{paginated
-              ? `Mostrando ${range} de ${formatNumber(rows.length)} ${rows.length === 1 ? "producto" : "productos"}`
-              : `Mostrando ${formatNumber(rows.length)} de ${formatNumber(products.length)} productos`}</span>
+            <span>
+              {rows.length === 0
+                ? "Mostrando 0 de 0 productos"
+                : rows.length === products.length && !hasActiveFilter
+                  ? `Mostrando ${formatNumber(rows.length)} ${rows.length === 1 ? "producto" : "productos"}`
+                  : `Mostrando ${formatNumber(rows.length)} de ${formatNumber(products.length)} ${products.length === 1 ? "producto" : "productos"}`}
+            </span>
           </p>
           {showShortageCopy && (
             <Button
@@ -848,31 +1267,17 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
             </Button>
           )}
         </div>
-        {paginated && (
-          <nav aria-label="Páginas del inventario" className="mobile-touch-controls flex gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              data-shortcut-prev="true"
-              className="rounded-xl bg-card"
-              disabled={page === 0}
-              onClick={() => setFilters({ ...filters, page: page - 1 })}
-            >
-              {"Anterior"}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              data-shortcut-next="true"
-              className="rounded-xl bg-card"
-              disabled={page === lastPage}
-              onClick={() => setFilters({ ...filters, page: page + 1 })}
-            >
-              {"Siguiente"}
-            </Button>
-          </nav>
+        {(query || category || location || stock !== "all" || scope !== "all") && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-8 rounded-xl bg-card px-3 text-xs"
+            onClick={clearAllFilters}
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            {"Limpiar filtros"}
+          </Button>
         )}
       </div>
     </section>

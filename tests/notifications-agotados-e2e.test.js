@@ -108,7 +108,7 @@ test('E2E campana de agotados: hora real, orden más reciente, filtro ?existenci
 
   // Simular un filtro previo activo que antes hacía quedar la tabla vacía al ir a Ver agotados
   await invSearch.fill('Aceite');
-  await page.getByText('Mostrando 1–1 de 1 producto').waitFor();
+  await page.getByText('Mostrando 1 de 5 productos').waitFor();
 
   // Abrir campana de notificaciones
   await page.getByRole('button', { name: 'Notificaciones' }).click();
@@ -145,7 +145,7 @@ test('E2E campana de agotados: hora real, orden más reciente, filtro ?existenci
   assert.match(bannerText, /Agotados con ventas recientes \(2\)/);
   assert.match(bannerText, /Último: Hoy \d{1,2}:\d{2}/);
 
-  await page.getByText('Agotados recientes · Mostrando 1–2 de 2 productos').waitFor();
+  await page.getByText('Agotados recientes · Mostrando 2 de 5 productos').waitFor();
   const tableRows = page.locator('tbody tr');
   assert.equal(await tableRows.count(), 2);
   assert.match(await tableRows.nth(0).innerText(), /Cadena Reciente Dos/);
@@ -161,13 +161,13 @@ test('E2E campana de agotados: hora real, orden más reciente, filtro ?existenci
 
   // Cambiar a "Ver todos los agotados" -> muestra los 3 (incluye COLD-0)
   await page.locator('[data-testid="recent-out-banner"]').getByRole('button', { name: 'Ver todos los agotados' }).click();
-  await page.getByText('Mostrando 1–3 de 3 productos').waitFor();
+  await page.getByText('Mostrando 3 de 5 productos').waitFor();
   assert.equal(await tableRows.count(), 3);
 
   // Clic en fila de la tarjeta lateral "Bajo inventario" -> filtra directo ese producto
   const lowCard = page.getByRole('heading', { name: /Bajo inventario/ }).locator('xpath=ancestor::section');
   await lowCard.getByRole('link', { name: /Filtro Bajo Mínimo/ }).click();
-  await page.getByText('Mostrando 1–1 de 1 producto').waitFor();
+  await page.getByText('Mostrando 1 de 5 productos').waitFor();
   assert.equal(await invSearch.inputValue(), 'LOW-1');
 
   assert.deepEqual(errors, [], `Errores de página: ${errors.join('; ')}`);

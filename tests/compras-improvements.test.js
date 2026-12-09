@@ -87,11 +87,18 @@ test('Puntos 1-5 de Compras: Referencia global, fecha de factura, descripción c
   delete backupV9.tables.ventas_espera_items;
   delete backupV9.tables.devoluciones_venta;
   delete backupV9.tables.devoluciones_venta_items;
+  delete backupV9.tables.devoluciones_compra;
+  delete backupV9.tables.devoluciones_compra_items;
   delete backupV9.tables.compras_espera;
   delete backupV9.tables.compras_espera_items;
   delete backupV9.tables.bitacora_actividad;
   for (const row of backupV9.tables.configuracion) delete row.pin_edicion_hash;
   for (const row of backupV9.tables.productos) delete row.referencia;
+  for (const row of backupV9.tables.ventas) delete row.referencia_pago;
+  for (const row of backupV9.tables.abonos_cuentas) {
+    delete row.ajuste_centavos;
+    delete row.lote_id;
+  }
   for (const row of backupV9.tables.compras) {
     for (const col of ['subtotal', 'ajuste', 'nota_ajuste']) delete row[col];
   }

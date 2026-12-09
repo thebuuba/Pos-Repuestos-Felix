@@ -4,7 +4,7 @@ import { businessTodayIso } from "../../lib/dates.js";
 import { MoneyDisplay } from "./money-display.jsx";
 import { formatCashMoney, formatMoney } from "../../lib/format.js";
 import { cn } from "../../lib/utils.js";
-import { Check, CircleCheck, FileText, History, Layers, Minus, RotateCcw, Search, X } from "lucide-react";
+import { Check, CircleCheck, Eye, History, Layers, Minus, RotateCcw, Search, X } from "lucide-react";
 import { Input } from "../ui/input.jsx";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.jsx";
 import { Switch } from "../ui/switch.jsx";
@@ -475,7 +475,7 @@ function AccountsView({
                           >
                             <p className="inline-flex items-center gap-1 font-semibold text-primary group-hover:underline">
                               <span>{d.document}</span>
-                              <FileText className="h-3.5 w-3.5 opacity-70 group-hover:opacity-100" />
+                              <Eye className="h-3.5 w-3.5 shrink-0 opacity-75 group-hover:opacity-100" />
                             </p>
                             <p className="text-xs text-muted-foreground">
                               {"Emitida "}

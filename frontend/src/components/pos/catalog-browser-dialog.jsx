@@ -10,7 +10,8 @@ import {
   Truck,
   X,
 } from "lucide-react";
-import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { RotateCcw } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../ui/dialog.jsx";
 import { Button } from "../ui/button.jsx";
 import { Input } from "../ui/input.jsx";
@@ -24,6 +25,47 @@ import { isTouchMobile } from "../../data/keyboard-shortcuts.js";
 const DESKTOP_ROW_HEIGHT = 46;
 const MOBILE_CARD_HEIGHT = 166;
 const OVERSCAN = 8;
+
+const catalogMemory = new Map();
+const CATALOG_MEMORY_PREFIX = "felix-catalog-browser:v1:";
+
+function readCatalogMemory(mode) {
+  const mem = catalogMemory.get(mode);
+  if (mem) return mem;
+  if (typeof sessionStorage === "undefined") return null;
+  try {
+    const raw = sessionStorage.getItem(`${CATALOG_MEMORY_PREFIX}${mode}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object") {
+      catalogMemory.set(mode, parsed);
+      return parsed;
+    }
+  } catch {
+    /* ignore storage errors */
+  }
+  return null;
+}
+
+function writeCatalogMemory(mode, state) {
+  const next = {
+    query: typeof state.query === "string" ? state.query : "",
+    scope: state.scope === "reference" ? "reference" : "all",
+    stockFilter: typeof state.stockFilter === "string" ? state.stockFilter : "all",
+    sortBy: typeof state.sortBy === "string" ? state.sortBy : "name",
+    sortDir: state.sortDir === "desc" ? "desc" : "asc",
+    selectedProductId: state.selectedProductId ?? null,
+    scrollTop: Number.isFinite(state.scrollTop) ? Math.max(0, state.scrollTop) : 0,
+  };
+  catalogMemory.set(mode, next);
+  if (typeof sessionStorage !== "undefined") {
+    try {
+      sessionStorage.setItem(`${CATALOG_MEMORY_PREFIX}${mode}`, JSON.stringify(next));
+    } catch {
+      /* ignore storage errors */
+    }
+  }
+}
 
 const SCOPE_OPTIONS = [
   { key: "all", label: "Todo" },
@@ -124,12 +166,48 @@ function CatalogBrowserBody({
   onGoSale,
   onGoPurchase,
 }) {
-  const [query, setQuery] = useState(initialQuery || "");
+  const [initialSession] = useState(() => {
+    const trimmedInitial = (initialQuery || "").trim();
+    const saved = readCatalogMemory(mode);
+    const defaultSortBy = initialSortBy && initialSortBy !== "default" ? initialSortBy : "name";
+    const defaultSortDir = initialSortDir || "asc";
+    const defaultScope = initialScope || "all";
+    const defaultStock = initialStockFilter || "all";
+
+    if (saved && (trimmedInitial === "" || saved.query.trim().toLowerCase() === trimmedInitial.toLowerCase())) {
+      return {
+        query: saved.query ?? "",
+        scope: initialScope || saved.scope || "all",
+        stockFilter: initialStockFilter || saved.stockFilter || "all",
+        sortBy: saved.sortBy && saved.sortBy !== "default" ? saved.sortBy : defaultSortBy,
+        sortDir: saved.sortDir || defaultSortDir,
+        selectedProductId: saved.selectedProductId ?? null,
+        scrollTop: Number.isFinite(saved.scrollTop) ? saved.scrollTop : 0,
+        restored: true,
+        openedWithNewQuery: false,
+      };
+    }
+
+    return {
+      query: initialQuery || "",
+      scope: defaultScope,
+      stockFilter: defaultStock,
+      sortBy: defaultSortBy,
+      sortDir: defaultSortDir,
+      selectedProductId: null,
+      scrollTop: 0,
+      restored: false,
+      openedWithNewQuery: trimmedInitial !== "",
+    };
+  });
+
+  const [query, setQuery] = useState(initialSession.query);
   const deferredQuery = useDeferredValue(query);
-  const [scope, setScope] = useState(initialScope || "all");
-  const [stockFilter, setStockFilter] = useState(initialStockFilter || "all");
-  const [sortBy, setSortBy] = useState(() => (initialSortBy && initialSortBy !== "default" ? initialSortBy : "name"));
-  const [sortDir, setSortDir] = useState(initialSortDir || "asc");
+  const [scope, setScope] = useState(initialSession.scope);
+  const [stockFilter, setStockFilter] = useState(initialSession.stockFilter);
+  const [sortBy, setSortBy] = useState(initialSession.sortBy);
+  const [sortDir, setSortDir] = useState(initialSession.sortDir);
+  const [selectedProductId, setSelectedProductId] = useState(initialSession.selectedProductId);
   const [highlight, setHighlight] = useState(0);
   const [draftQty, setDraftQty] = useState({});
   const [addedFlash, setAddedFlash] = useState(null);
@@ -139,10 +217,19 @@ function CatalogBrowserBody({
   );
   const [startIndex, setStartIndex] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(500);
+  const [scrollNode, setScrollNode] = useState(null);
 
   const searchRef = useRef(null);
   const scrollRef = useRef(null);
+  const scrollContainerRef = useCallback((node) => {
+    scrollRef.current = node;
+    setScrollNode(node);
+  }, []);
   const startIndexRef = useRef(0);
+  const scrollTopRef = useRef(initialSession.scrollTop);
+  const pendingScrollTopRef = useRef(initialSession.scrollTop);
+  const persistTimerRef = useRef(null);
+  const latestMemoryRef = useRef(null);
   const flashTimerRef = useRef(null);
   const keyboardNavRef = useRef(false);
   const keyboardScanRef = useRef(null);
@@ -185,17 +272,56 @@ function CatalogBrowserBody({
     [products, deferredQuery, scope, stockFilter, sortBy, sortDir, customSortValue],
   );
 
+  const selectedIndex = useMemo(() => {
+    if (selectedProductId == null) return -1;
+    return filtered.findIndex((p) => p.id === selectedProductId);
+  }, [filtered, selectedProductId]);
+
+  const activeHighlight = useMemo(() => {
+    if (filtered.length === 0) return 0;
+    if (selectedIndex >= 0) return selectedIndex;
+    return Math.min(highlight, filtered.length - 1);
+  }, [filtered.length, selectedIndex, highlight]);
+
+  latestMemoryRef.current = {
+    query,
+    scope,
+    stockFilter,
+    sortBy,
+    sortDir,
+    selectedProductId,
+    scrollTop: scrollTopRef.current,
+  };
+
+  useEffect(() => {
+    writeCatalogMemory(mode, {
+      query,
+      scope,
+      stockFilter,
+      sortBy,
+      sortDir,
+      selectedProductId,
+      scrollTop: scrollTopRef.current,
+    });
+  }, [mode, query, scope, stockFilter, sortBy, sortDir, selectedProductId]);
+
+  useEffect(() => () => {
+    if (persistTimerRef.current) window.clearTimeout(persistTimerRef.current);
+    if (latestMemoryRef.current) {
+      writeCatalogMemory(mode, latestMemoryRef.current);
+    }
+  }, [mode]);
+
   const hasRows = filtered.length > 0;
   useEffect(() => {
-    if (!hasRows || !scrollRef.current || typeof ResizeObserver === "undefined") return undefined;
-    const node = scrollRef.current;
+    if (!hasRows || !scrollNode || typeof ResizeObserver === "undefined") return undefined;
     const observer = new ResizeObserver(() => {
-      setViewportHeight(node.clientHeight || 500);
+      setViewportHeight(scrollNode.clientHeight || 500);
     });
-    observer.observe(node);
-    setViewportHeight(node.clientHeight || 500);
+    observer.observe(scrollNode);
+    setViewportHeight(scrollNode.clientHeight || 500);
     return () => observer.disconnect();
-  }, [hasRows]);
+  }, [hasRows, scrollNode]);
 
   useEffect(() => {
     setHighlight((h) => (filtered.length === 0 ? 0 : Math.min(h, filtered.length - 1)));
@@ -211,21 +337,56 @@ function CatalogBrowserBody({
     [filtered, clampedStart, endIndex],
   );
 
+  useLayoutEffect(() => {
+    const target = pendingScrollTopRef.current;
+    if (!scrollNode || !(target > 0) || !hasRows) return undefined;
+    const applyScroll = () => {
+      const maxScroll = Math.max(0, totalHeight - (scrollNode.clientHeight || viewportHeight));
+      const clampedTop = Math.min(target, maxScroll);
+      scrollNode.scrollTop = clampedTop;
+      scrollTopRef.current = scrollNode.scrollTop;
+      const nextStart = Math.max(0, Math.floor(scrollNode.scrollTop / rowHeight) - OVERSCAN);
+      startIndexRef.current = nextStart;
+      setStartIndex(nextStart);
+    };
+    applyScroll();
+    const raf = window.requestAnimationFrame(() => {
+      applyScroll();
+      pendingScrollTopRef.current = 0;
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [scrollNode, hasRows, rowHeight, totalHeight, viewportHeight]);
+
   const resetScroll = useCallback(() => {
     startIndexRef.current = 0;
+    pendingScrollTopRef.current = 0;
+    scrollTopRef.current = 0;
     setStartIndex(0);
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
   }, []);
 
+  const scheduleScrollPersist = useCallback(() => {
+    if (persistTimerRef.current) window.clearTimeout(persistTimerRef.current);
+    persistTimerRef.current = window.setTimeout(() => {
+      if (latestMemoryRef.current) {
+        writeCatalogMemory(mode, latestMemoryRef.current);
+      }
+    }, 120);
+  }, [mode]);
+
   const handleScroll = useCallback(
     (e) => {
-      const nextStart = Math.max(0, Math.floor(e.currentTarget.scrollTop / rowHeight) - OVERSCAN);
+      const top = e.currentTarget.scrollTop;
+      scrollTopRef.current = top;
+      if (latestMemoryRef.current) latestMemoryRef.current.scrollTop = top;
+      scheduleScrollPersist();
+      const nextStart = Math.max(0, Math.floor(top / rowHeight) - OVERSCAN);
       if (nextStart !== startIndexRef.current) {
         startIndexRef.current = nextStart;
         setStartIndex(nextStart);
       }
     },
-    [rowHeight],
+    [rowHeight, scheduleScrollPersist],
   );
 
   const scrollToIndex = useCallback(
@@ -241,6 +402,9 @@ function CatalogBrowserBody({
       }
       if (targetTop !== container.scrollTop) {
         container.scrollTop = targetTop;
+        scrollTopRef.current = container.scrollTop;
+        if (latestMemoryRef.current) latestMemoryRef.current.scrollTop = container.scrollTop;
+        scheduleScrollPersist();
         const nextStart = Math.max(0, Math.floor(targetTop / rowHeight) - OVERSCAN);
         if (nextStart !== startIndexRef.current) {
           startIndexRef.current = nextStart;
@@ -248,7 +412,7 @@ function CatalogBrowserBody({
         }
       }
     },
-    [filtered.length, rowHeight],
+    [filtered.length, rowHeight, scheduleScrollPersist],
   );
 
   const toggleSort = useCallback(
@@ -260,6 +424,7 @@ function CatalogBrowserBody({
         setSortDir("asc");
       }
       setHighlight(0);
+      setSelectedProductId(null);
       resetScroll();
     },
     [sortBy, resetScroll],
@@ -299,10 +464,11 @@ function CatalogBrowserBody({
       }
       triggerFlash(`+${raw} · ${product.name}`);
       if (advanceToIndex !== null && advanceToIndex < filtered.length) {
+        const nextProduct = filtered[advanceToIndex];
         setHighlight(advanceToIndex);
+        setSelectedProductId(nextProduct?.id ?? null);
         scrollToIndex(advanceToIndex);
         if (mode === "purchase" && isDesktop) {
-          const nextProduct = filtered[advanceToIndex];
           window.requestAnimationFrame(() => {
             const input = scrollRef.current?.querySelector(
               `input[data-catalog-qty="${nextProduct.id}"]`,
@@ -324,6 +490,7 @@ function CatalogBrowserBody({
       const target = filtered[index];
       if (!target) return;
       setHighlight(index);
+      setSelectedProductId(target.id);
       scrollToIndex(index);
       window.requestAnimationFrame(() => {
         const input = scrollRef.current?.querySelector(
@@ -368,9 +535,10 @@ function CatalogBrowserBody({
       const clamped = Math.max(0, Math.min(nextIndex, filtered.length - 1));
       keyboardNavRef.current = true;
       setHighlight(clamped);
+      setSelectedProductId(filtered[clamped]?.id ?? null);
       scrollToIndex(clamped);
     },
-    [filtered.length, scrollToIndex],
+    [filtered, scrollToIndex],
   );
 
   const handleDialogKeyDown = (e) => {
@@ -383,27 +551,27 @@ function CatalogBrowserBody({
     const isSearchInput = target === searchRef.current;
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      moveHighlight(highlight + 1);
+      moveHighlight(activeHighlight + 1);
       if (!isSearchInput && target !== scrollRef.current) {
         scrollRef.current?.focus({ preventScroll: true });
       }
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      moveHighlight(highlight - 1);
+      moveHighlight(activeHighlight - 1);
       if (!isSearchInput && target !== scrollRef.current) {
         scrollRef.current?.focus({ preventScroll: true });
       }
     } else if (e.key === "PageDown") {
       e.preventDefault();
       const step = Math.max(5, Math.floor(viewportHeight / rowHeight) - 1);
-      moveHighlight(highlight + step);
+      moveHighlight(activeHighlight + step);
       if (!isSearchInput && target !== scrollRef.current) {
         scrollRef.current?.focus({ preventScroll: true });
       }
     } else if (e.key === "PageUp") {
       e.preventDefault();
       const step = Math.max(5, Math.floor(viewportHeight / rowHeight) - 1);
-      moveHighlight(highlight - step);
+      moveHighlight(activeHighlight - step);
       if (!isSearchInput && target !== scrollRef.current) {
         scrollRef.current?.focus({ preventScroll: true });
       }
@@ -416,7 +584,7 @@ function CatalogBrowserBody({
     } else if (e.key === "Enter" && !isSearchInput && (target === scrollRef.current || target === e.currentTarget)) {
       if (!filtered.length) return;
       e.preventDefault();
-      const idx = Math.min(highlight, filtered.length - 1);
+      const idx = Math.min(activeHighlight, filtered.length - 1);
       handleAcceptRow(filtered[idx], idx);
     }
   };
@@ -457,7 +625,7 @@ function CatalogBrowserBody({
             });
       if (!activeList.length) return;
       e.preventDefault();
-      const idx = query === deferredQuery ? Math.min(highlight, activeList.length - 1) : 0;
+      const idx = query === deferredQuery ? Math.min(activeHighlight, activeList.length - 1) : 0;
       handleAcceptRow(activeList[idx], idx);
     } else {
       keyboardScanRef.current.push(e);
@@ -499,6 +667,27 @@ function CatalogBrowserBody({
           ? "catalog-grid catalog-grid-costs"
           : "catalog-grid catalog-grid-sales";
 
+  const clearCatalogFilters = useCallback(() => {
+    setQuery("");
+    setScope("all");
+    setStockFilter("all");
+    setHighlight(0);
+    setSelectedProductId(null);
+    resetScroll();
+    writeCatalogMemory(mode, {
+      query: "",
+      scope: "all",
+      stockFilter: "all",
+      sortBy,
+      sortDir,
+      selectedProductId: null,
+      scrollTop: 0,
+    });
+    if (!isTouchMobile()) searchRef.current?.focus({ preventScroll: true });
+  }, [mode, sortBy, sortDir, resetScroll]);
+
+  const hasActiveFilters = Boolean(query || scope !== "all" || stockFilter !== "all");
+
   return (
     <DialogContent
       instant
@@ -507,8 +696,14 @@ function CatalogBrowserBody({
       onOpenAutoFocus={(e) => {
         e.preventDefault();
         if (!isTouchMobile()) {
-          searchRef.current?.focus();
-          searchRef.current?.select();
+          if (initialSession.restored && initialSession.scrollTop > 0) {
+            scrollRef.current?.focus({ preventScroll: true });
+          } else {
+            searchRef.current?.focus({ preventScroll: true });
+            if (initialSession.openedWithNewQuery) {
+              searchRef.current?.select();
+            }
+          }
         }
       }}
     >
@@ -558,6 +753,7 @@ function CatalogBrowserBody({
               onChange={(e) => {
                 setQuery(e.target.value);
                 setHighlight(0);
+                setSelectedProductId(null);
                 resetScroll();
               }}
               onKeyDown={handleSearchKeyDown}
@@ -575,8 +771,9 @@ function CatalogBrowserBody({
                 onClick={() => {
                   setQuery("");
                   setHighlight(0);
+                  setSelectedProductId(null);
                   resetScroll();
-                  searchRef.current?.focus();
+                  searchRef.current?.focus({ preventScroll: true });
                 }}
                 className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
               >
@@ -595,8 +792,9 @@ function CatalogBrowserBody({
                   onClick={() => {
                     setScope(opt.key);
                     setHighlight(0);
+                    setSelectedProductId(null);
                     resetScroll();
-                    if (!isTouchMobile()) searchRef.current?.focus();
+                    if (!isTouchMobile()) searchRef.current?.focus({ preventScroll: true });
                   }}
                   className={cn(
                     "catalog-segmented-btn",
@@ -618,10 +816,15 @@ function CatalogBrowserBody({
               onValueChange={(val) => {
                 setStockFilter(val);
                 setHighlight(0);
+                setSelectedProductId(null);
                 resetScroll();
               }}
             >
-              <SelectTrigger aria-label="Filtrar existencias" className="h-10 w-[166px] rounded-xl bg-background text-xs">
+              <SelectTrigger
+                aria-label="Filtrar existencias"
+                className="h-10 rounded-xl bg-background text-xs"
+                style={{ width: 152 }}
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -646,10 +849,15 @@ function CatalogBrowserBody({
                 setSortBy(col);
                 setSortDir(dir);
                 setHighlight(0);
+                setSelectedProductId(null);
                 resetScroll();
               }}
             >
-              <SelectTrigger aria-label="Ordenar catálogo" className="h-10 min-w-[170px] rounded-xl bg-background text-xs">
+              <SelectTrigger
+                aria-label="Ordenar catálogo"
+                className="h-10 rounded-xl bg-background text-xs"
+                style={{ minWidth: 152 }}
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -665,6 +873,20 @@ function CatalogBrowserBody({
                 )}
               </SelectContent>
             </Select>
+
+            {hasActiveFilters && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={clearCatalogFilters}
+                className="h-10 rounded-xl bg-background px-2.5 text-xs font-medium"
+                aria-label="Limpiar filtros del catálogo"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>{"Limpiar"}</span>
+              </Button>
+            )}
           </div>
         </div>
       </div>
@@ -729,13 +951,7 @@ function CatalogBrowserBody({
                 variant="outline"
                 size="sm"
                 className="mt-4 rounded-xl"
-                onClick={() => {
-                  setQuery("");
-                  setScope("all");
-                  setStockFilter("all");
-                  resetScroll();
-                  searchRef.current?.focus();
-                }}
+                onClick={clearCatalogFilters}
               >
                 {"Ver todo el catálogo"}
               </Button>
@@ -743,7 +959,7 @@ function CatalogBrowserBody({
           </div>
         ) : (
           <div
-            ref={scrollRef}
+            ref={scrollContainerRef}
             tabIndex={-1}
             className="catalog-browser-scroll outline-none"
             role="listbox"
@@ -763,7 +979,7 @@ function CatalogBrowserBody({
               >
                 {visibleRows.map((p, offset) => {
                   const index = clampedStart + offset;
-                  const isActive = index === highlight;
+                  const isActive = index === activeHighlight;
                   const inDocQty = existingQtyOf(p.id);
                   const rowQtyValue = draftQty[p.id] ?? "1";
                   const p1 = p.pricesExact?.p1 ?? p.prices.p1;
@@ -775,10 +991,15 @@ function CatalogBrowserBody({
                     return (
                       <div key={p.id} style={{ height: `${MOBILE_CARD_HEIGHT}px` }} className="px-3 py-1.5">
                         <div
-                          onClick={() => setHighlight(index)}
+                          role="option"
+                          aria-selected={isActive}
+                          onClick={() => {
+                            setHighlight(index);
+                            setSelectedProductId(p.id);
+                          }}
                           className={cn(
                             "flex h-full flex-col justify-between overflow-hidden rounded-2xl border bg-card p-3",
-                            isActive ? "border-foreground/20 bg-muted/35" : "border-border",
+                            isActive ? "border-primary bg-accent/60" : "border-border",
                           )}
                         >
                           <div className="flex items-start justify-between gap-2">
@@ -914,9 +1135,9 @@ function CatalogBrowserBody({
                       role="option"
                       aria-selected={isActive}
                       style={{ height: `${DESKTOP_ROW_HEIGHT}px` }}
-                      onMouseEnter={() => { if (!keyboardNavRef.current) setHighlight(index); }}
                       onClick={() => {
                         setHighlight(index);
+                        setSelectedProductId(p.id);
                         if (!isTouchMobile()) scrollRef.current?.focus({ preventScroll: true });
                       }}
                       onDoubleClick={() => {
@@ -995,6 +1216,7 @@ function CatalogBrowserBody({
                               onClick={(e) => e.stopPropagation()}
                               onFocus={(e) => {
                                 setHighlight(index);
+                                setSelectedProductId(p.id);
                                 e.currentTarget.select();
                               }}
                               onChange={(e) =>
@@ -1116,19 +1338,20 @@ function CatalogBrowserBody({
         )}
       </div>
 
-      {/* Vista previa completa de la pieza bajo el mouse o seleccionada */}
-      {isDesktop && filtered[highlight] && (
+      {/* Vista previa completa de la pieza seleccionada */}
+      {isDesktop && filtered[activeHighlight] && (
         <div
           data-catalog-hover-desc="true"
           className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 border-t border-border bg-muted/40 px-4 py-1.5 text-xs"
         >
           <p className="min-w-0 flex-1 font-medium text-foreground">
-            {filtered[highlight].name}
+            {filtered[activeHighlight].name}
           </p>
-          <p className="shrink-0 font-mono text-[11px] text-muted-foreground">
-            {filtered[highlight].code}
-            {filtered[highlight].reference ? ` · Ref. ${filtered[highlight].reference}` : ""}
-            {filtered[highlight].brand ? ` · ${filtered[highlight].brand}` : ""}
+          <p className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
+            {filtered[activeHighlight].code}
+            {filtered[activeHighlight].reference ? ` · Ref. ${filtered[activeHighlight].reference}` : ""}
+            {filtered[activeHighlight].brand ? ` · ${filtered[activeHighlight].brand}` : ""}
+            {` · Fila ${formatNumber(activeHighlight + 1)} de ${formatNumber(filtered.length)}`}
           </p>
         </div>
       )}

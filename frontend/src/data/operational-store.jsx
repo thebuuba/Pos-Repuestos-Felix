@@ -119,8 +119,18 @@ function presentSalesAndReceivables(facturas, paymentsBySale, databaseId) {
   return { sales, receivables };
 }
 
-function presentPurchasesAndPayables(compras, paymentsByPurchase, databaseId) {
+function presentPurchasesAndPayables(compras, paymentsByPurchase, databaseId, products = []) {
   if (!Array.isArray(compras) || !compras.length) return { purchases: [], payables: [] };
+  const refById = new Map();
+  const refByCode = new Map();
+  if (Array.isArray(products)) {
+    for (let i = 0; i < products.length; i++) {
+      const p = products[i];
+      if (!p?.reference) continue;
+      if (p.id != null) refById.set(p.id, p.reference);
+      if (p.code) refByCode.set(String(p.code).toLowerCase(), p.reference);
+    }
+  }
   const purchases = compras.map(c => ({
     id: c.id, version: c.version ?? 1, databaseId, supplierId: c.suplidorId, supplierName: c.suplidor,
     number: formatPurchaseNumber(c.id), supplierInvoice: c.numero, date: c.fechaISO,
@@ -131,6 +141,7 @@ function presentPurchasesAndPayables(compras, paymentsByPurchase, databaseId) {
     total: c.total, paid: c.pagado ?? 0, returned: c.devuelto ?? 0, returnedCredit: c.devueltoCredito ?? 0,
     returns: c.devoluciones ?? [], payments: paymentsByPurchase.get(c.id) ?? [],
     lines: c.items.map(line => ({ ...documentLine(line),
+      reference: line.referencia || refById.get(line.productoId) || refByCode.get(String(line.codigo || '').toLowerCase()) || '',
       returned: line.devuelto ?? 0,
       cost: line.costo, costExact: line.costoExacto ?? line.costo.toFixed(4),
       pricesExact: line.preciosExactos, prices: { p1: line.p1, p2: line.p2, p3: line.p3 } })),
@@ -624,8 +635,8 @@ export function OperationalStoreProvider({ client, children }) {
     [rawState?.facturas, paymentsBySale, databaseId],
   );
   const { purchases, payables } = useMemo(
-    () => presentPurchasesAndPayables(rawState?.compras, paymentsByPurchase, databaseId),
-    [rawState?.compras, paymentsByPurchase, databaseId],
+    () => presentPurchasesAndPayables(rawState?.compras, paymentsByPurchase, databaseId, products),
+    [rawState?.compras, paymentsByPurchase, databaseId, products],
   );
   const cashData = useMemo(
     () => presentCashState(rawState?.caja, rawAbonos ?? [], sales, purchases),

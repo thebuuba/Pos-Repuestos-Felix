@@ -11,7 +11,7 @@ import { migrateDatabase } from '../src/db/migrations.js';
 import { createApp } from '../src/server.js';
 import { temporaryPostgres } from './postgres.js';
 
-test('inventario conectado pagina todo el catálogo, filtra existencias y conserva los importes exactos', { timeout: 90_000 }, async () => {
+test('inventario conectado muestra todo el catálogo continuo, filtra existencias y conserva los importes exactos', { timeout: 90_000 }, async () => {
   const directory = await mkdtemp(join(tmpdir(), 'felix-inventory-pagination-'));
   let database, admin, pool, server, browser;
   try {
@@ -43,31 +43,26 @@ test('inventario conectado pagina todo el catálogo, filtra existencias y conser
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(origin + '/inventario');
     const table = page.getByRole('table');
-    const rows = table.locator('tbody tr');
-    const previous = page.getByRole('button', { name: 'Anterior', exact: true });
-    const next = page.getByRole('button', { name: 'Siguiente', exact: true });
+    const rows = table.locator('tbody tr[data-product-row]');
+    const scroller = page.locator('.inv-virtual-scroll');
     const result = text => page.getByText(text, { exact: true }).waitFor({ timeout: 5500 });
     await table.waitFor();
-    assert.equal(await rows.count(), 50);
+    assert.equal(await page.getByRole('button', { name: 'Anterior', exact: true }).count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'Siguiente', exact: true }).count(), 0);
     const quantityCell = rows.nth(2).getByRole('cell').nth(3);
     const quantity = await quantityCell.getByText('1,234,567.25', { exact: true }).boundingBox();
     const minimum = await quantityCell.getByText('mín. 9,876,543.5', { exact: true }).boundingBox();
     const cell = await quantityCell.boundingBox();
     assert.ok(quantity.x + quantity.width < minimum.x && minimum.x + minimum.width <= cell.x + cell.width,
       'las cantidades grandes conservan su separación y se quedan dentro de la celda');
-    await result('Mostrando 1–50 de 123 productos');
-    assert.equal(await previous.isDisabled(), true);
-    await next.press('Enter');
-    await result('Mostrando 51–100 de 123 productos');
-    assert.match(await rows.first().innerText(), /Pieza sintética 051/);
-    await next.click();
-    await result('Mostrando 101–123 de 123 productos');
-    assert.equal(await rows.count(), 23);
-    assert.equal(await next.isDisabled(), true);
+    await result('Mostrando 123 productos');
+    await scroller.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await rows.filter({ hasText: /Pieza sintética 121/ }).waitFor();
+    await scroller.evaluate(el => { el.scrollTop = 0; });
 
     const search = page.getByRole('textbox', { name: 'Buscar por código, nombre o marca' });
     await search.fill('caso-ultimo');
-    await result('Mostrando 1–2 de 2 productos');
+    await result('Mostrando 2 de 123 productos');
     const lower = rows.filter({ hasText: /caso-ultimo/ });
     const upper = rows.filter({ hasText: /CASO-ULTIMO/ });
     assert.match(await lower.innerText(), /Pieza sintética 123/);
@@ -86,7 +81,7 @@ test('inventario conectado pagina todo el catálogo, filtra existencias y conser
     assert.equal(await upper.getByRole('cell', { name: 'RD$ 12.3456', exact: true }).count(), 1);
     await page.reload();
     await search.fill('CASO-ULTIMO');
-    await result('Mostrando 1–2 de 2 productos');
+    await result('Mostrando 2 de 123 productos');
     await lower.getByRole('button', { name: 'Editar', exact: true }).click();
     assert.equal(await price.inputValue(), '24.5678');
     const location = sheet.getByLabel('Ubicación', { exact: true });
@@ -104,19 +99,17 @@ test('inventario conectado pagina todo el catálogo, filtra existencias y conser
     await search.fill('no existe');
     await result('Mostrando 0 de 0 productos');
     await result('Sin resultados');
-    assert.equal(await next.isDisabled(), true);
     await search.fill('');
 
     const categories = page.getByRole('combobox', { name: 'Filtrar por categoría' });
-    await next.click();
     await categories.click();
     assert.equal(await page.getByRole('option', { name: 'Solo del maestro', exact: true }).count(), 0);
     assert.equal(await page.getByRole('option', { name: 'Motor', exact: true }).count(), 0);
     await page.getByRole('option', { name: 'Grupo B', exact: true }).click();
-    await result('Mostrando 1–23 de 23 productos');
+    await result('Mostrando 23 de 123 productos');
     await categories.click();
     await page.getByRole('option', { name: 'Grupo A', exact: true }).click();
-    await result('Mostrando 1–50 de 100 productos');
+    await result('Mostrando 100 de 123 productos');
 
     const restock = page.getByRole('heading', { name: /Bajo inventario/ }).locator('xpath=ancestor::section');
     await restock.getByRole('listitem').first().waitFor();
@@ -126,42 +119,32 @@ test('inventario conectado pagina todo el catálogo, filtra existencias y conser
     const outCard = page.getByRole('link', { name: 'Ver Agotados', exact: true }).locator('xpath=../..');
     assert.match(await lowCard.innerText(), /\b120\b/);
     assert.match(await outCard.innerText(), /\b2\b/);
-    await next.click();
     await restock.getByRole('link', { name: 'Ver inventario', exact: true }).click();
-    await result('Mostrando 1–50 de 121 productos');
+    await result('Mostrando 121 de 123 productos');
     assert.equal(await rows.filter({ hasText: 'Pieza sintética 001' }).count(), 0);
-    await next.click();
-    await next.click();
-    await result('Mostrando 101–121 de 121 productos');
+    await scroller.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await rows.filter({ hasText: 'Pieza sintética 121' }).waitFor();
     assert.equal(await upper.count(), 0);
-    assert.equal(await rows.filter({ hasText: 'Pieza sintética 121' }).count(), 1);
     await page.getByRole('button', { name: 'Bajo', exact: true }).click();
-    await result('Mostrando 1–50 de 120 productos');
+    await result('Mostrando 120 de 123 productos');
     await page.getByRole('button', { name: 'Agotado', exact: true }).click();
-    await result('Mostrando 1–2 de 2 productos');
+    await result('Mostrando 2 de 123 productos');
     assert.equal(await upper.count(), 1);
     await page.getByRole('button', { name: 'Todos', exact: true }).click();
     await page.getByRole('link', { name: 'Ver Bajo mínimo', exact: true }).click();
-    await result('Mostrando 1–50 de 120 productos');
+    await result('Mostrando 120 de 123 productos');
     await page.getByRole('link', { name: 'Ver Agotados', exact: true }).click();
-    await result('Mostrando 1–2 de 2 productos');
+    await result('Mostrando 2 de 123 productos');
     await page.getByRole('link', { name: 'Ver Artículos activos', exact: true }).click();
-    await result('Mostrando 1–50 de 123 productos');
+    await result('Mostrando 123 productos');
 
-    await next.click();
-    await result('Mostrando 51–100 de 123 productos');
-    await next.click();
-    await result('Mostrando 101–123 de 123 productos');
     const refresh = page.getByRole('button', { name: 'Actualizar datos', exact: true });
     await admin.query('UPDATE productos SET activo=false WHERE id > 70; UPDATE pos_privado.sistema SET revision=revision+1');
     await refresh.click();
-    await result('Mostrando 51–70 de 70 productos');
-    assert.equal(await next.isDisabled(), true);
+    await result('Mostrando 70 productos');
     await admin.query('UPDATE productos SET activo=true; UPDATE pos_privado.sistema SET revision=revision+1');
     await refresh.click();
-    await result('Mostrando 51–100 de 123 productos');
-    await previous.click();
-    await result('Mostrando 1–50 de 123 productos');
+    await result('Mostrando 123 productos');
 
     const valuation = page.getByRole('link', { name: 'Ver Valor del inventario' }).locator('xpath=../..');
     const money = valuation.getByText('RD$', { exact: true }).locator('xpath=../..');
@@ -200,8 +183,8 @@ test('inventario conectado pagina todo el catálogo, filtra existencias y conser
           await page.screenshot({ path: join(evidence, `inventario-${width}-${theme}.png`), animations: 'disabled' });
         }
         if (evidence && [390, 1440].includes(width)) {
-          await next.scrollIntoViewIfNeeded();
-          await page.screenshot({ path: join(evidence, `paginacion-${width}-${theme}.png`), animations: 'disabled' });
+          await page.getByRole('status').scrollIntoViewIfNeeded();
+          await page.screenshot({ path: join(evidence, `estado-continuo-${width}-${theme}.png`), animations: 'disabled' });
           await page.evaluate(() => window.scrollTo(0, 0));
           await page.getByRole('button', { name: 'Nuevo artículo', exact: true }).click();
           await sheet.waitFor();

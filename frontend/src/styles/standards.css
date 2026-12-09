@@ -2210,6 +2210,18 @@ label {
   align-items: center;
   gap: 8px;
 }
+@media (min-width: 1024px) {
+  .catalog-browser-toolbar {
+    flex-wrap: nowrap;
+  }
+  .catalog-browser-search {
+    flex: 1 1 220px;
+  }
+  .catalog-browser-chips {
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+  }
+}
 .catalog-segmented {
   display: inline-flex;
   align-items: center;
@@ -2309,8 +2321,10 @@ label {
 .catalog-grid-row:hover {
   background: hsl(var(--muted) / 0.35);
 }
-.catalog-grid-row-active {
-  background: hsl(var(--muted) / 0.55);
+.catalog-grid-row-active,
+.catalog-grid-row-active:hover {
+  background: hsl(var(--accent));
+  box-shadow: inset 3px 0 0 hsl(var(--primary));
 }
 .catalog-sort-btn {
   display: inline-flex;
@@ -2876,6 +2890,25 @@ label {
 .inv-desktop-table {
   width: 100%;
   border-collapse: collapse;
+}
+.inv-virtual-scroll {
+  height: clamp(440px, calc(100vh - 300px), 780px);
+  overflow-y: auto;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  outline: none;
+}
+.inv-sticky-thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: hsl(var(--muted));
+  box-shadow: inset 0 -1px 0 hsl(var(--border));
+}
+.inv-row-selected,
+.inv-row-selected:hover {
+  background: hsl(var(--accent));
+  box-shadow: inset 3px 0 0 hsl(var(--primary));
 }
 .inv-desktop-table td.tabular-nums,
 .inv-desktop-table th.text-right {

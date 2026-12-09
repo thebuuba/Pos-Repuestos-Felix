@@ -36,7 +36,7 @@ test('la navegación inferior comparte rutas, conserva todos los módulos y deja
     assert.equal(await nav.getByRole('link', { name: 'Ventas', exact: true }).getAttribute('aria-current'), 'page');
     await nav.getByRole('link', { name: 'Inventario' }).click();
     await page.getByRole('heading', { name: 'Catálogo de artículos e inventario' }).waitFor();
-    for (const label of ['Todos', 'OK', 'Bajo', 'Agotado', 'Anterior', 'Siguiente']) {
+    for (const label of ['Todos', 'OK', 'Bajo', 'Agotado']) {
       const bounds = await page.getByRole('button', { name: label, exact: true }).boundingBox();
       assert.ok(bounds.height >= 44, `Botón móvil ${label} conserva alto táctil`);
     }

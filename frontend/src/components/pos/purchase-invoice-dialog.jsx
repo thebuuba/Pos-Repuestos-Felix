@@ -202,47 +202,61 @@ export function PurchaseInvoiceDialog({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
-                  {purchase.lines.map((line, index) => (
-                    <tr key={line.id ?? index}>
-                      <td className="px-3 py-2.5">
-                        <p className="font-medium text-foreground">{line.name}</p>
-                        <p className="font-mono text-[11px] text-muted-foreground">{line.code}</p>
+                  {purchase.lines.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={onPrintBarcodes ? 6 : 5}
+                        className="px-3 py-6 text-center text-xs text-muted-foreground"
+                      >
+                        {"Esta factura histórica fue importada sin desglose individual de artículos."}
                       </td>
-                      <td className="px-2.5 py-2.5 text-center font-medium tabular-nums">
-                        <span>{formatNumber(line.quantity)}</span>
-                        {(line.returned ?? 0) > 0 && (
-                          <p className="text-[11px] text-amber-700 dark:text-amber-400">
-                            {`−${formatNumber(line.returned)} dev.`}
-                          </p>
-                        )}
-                      </td>
-                      <td className="px-2.5 py-2.5 text-right tabular-nums">
-                        {formatUnitMoney(line.costExact ?? line.cost)}
-                      </td>
-                      <td className="px-2.5 py-2.5 text-right text-[11px] text-muted-foreground tabular-nums">
-                        {formatUnitMoney(line.pricesExact?.p2 ?? line.prices.p2)} /{" "}
-                        {formatUnitMoney(line.pricesExact?.p1 ?? line.prices.p1)}
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-foreground">
-                        {formatMoney(line.subtotal)}
-                      </td>
-                      {onPrintBarcodes && (
-                        <td className="px-2 py-2.5 text-right print:hidden">
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            className="h-8 w-8 text-muted-foreground hover:bg-accent hover:text-foreground"
-                            onClick={() => onPrintBarcodes(purchase, line)}
-                            aria-label={`Etiqueta de ${line.code}`}
-                            title="Imprimir etiqueta individual"
-                          >
-                            <Barcode className="h-4 w-4" />
-                          </Button>
-                        </td>
-                      )}
                     </tr>
-                  ))}
+                  ) : (
+                    purchase.lines.map((line, index) => (
+                      <tr key={line.id ?? index}>
+                        <td className="px-3 py-2.5">
+                          <p className="font-medium text-foreground">{line.name}</p>
+                          <p className="font-mono text-[11px] text-muted-foreground">
+                            {line.code}
+                            {line.reference ? ` · Ref. ${line.reference}` : ""}
+                          </p>
+                        </td>
+                        <td className="px-2.5 py-2.5 text-center font-medium tabular-nums">
+                          <span>{formatNumber(line.quantity)}</span>
+                          {(line.returned ?? 0) > 0 && (
+                            <p className="text-[11px] text-amber-700 dark:text-amber-400">
+                              {`−${formatNumber(line.returned)} dev.`}
+                            </p>
+                          )}
+                        </td>
+                        <td className="px-2.5 py-2.5 text-right tabular-nums">
+                          {formatUnitMoney(line.costExact ?? line.cost)}
+                        </td>
+                        <td className="px-2.5 py-2.5 text-right text-[11px] text-muted-foreground tabular-nums">
+                          {formatUnitMoney(line.pricesExact?.p2 ?? line.prices.p2)} /{" "}
+                          {formatUnitMoney(line.pricesExact?.p1 ?? line.prices.p1)}
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-foreground">
+                          {formatMoney(line.subtotal)}
+                        </td>
+                        {onPrintBarcodes && (
+                          <td className="px-2 py-2.5 text-right print:hidden">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              className="h-8 w-8 text-muted-foreground hover:bg-accent hover:text-foreground"
+                              onClick={() => onPrintBarcodes(purchase, line)}
+                              aria-label={`Etiqueta de ${line.code}`}
+                              title="Imprimir etiqueta individual"
+                            >
+                              <Barcode className="h-4 w-4" />
+                            </Button>
+                          </td>
+                        )}
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
