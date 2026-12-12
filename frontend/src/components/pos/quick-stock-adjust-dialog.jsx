@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Eye, EyeOff, SlidersHorizontal } from "lucide-react";
+import { SlidersHorizontal } from "lucide-react";
 import { toast as ue } from "sonner";
 import {
   Dialog,
@@ -30,12 +30,11 @@ export function QuickStockAdjustDialog({
   pinEditActive = false,
   onSave,
 }) {
-  const [mode, setMode] = useState("remove"); // 'remove' | 'set'
+  const [mode, setMode] = useState("remove"); // 'remove' | 'add'
   const [value, setValue] = useState("");
   const [reason, setReason] = useState("Faltante / sin existencia");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState(null);
-  const [showQtyValue, setShowQtyValue] = useState(false);
   const [retryPayload, setRetryPayload] = useState(null);
 
   useEffect(() => {
@@ -44,23 +43,21 @@ export function QuickStockAdjustDialog({
     setValue(product.stock > 0 ? "1" : "0");
     setReason("Faltante / sin existencia");
     setError(null);
-    setShowQtyValue(false);
     setRetryPayload(null);
   }, [open, product?.id, product?.version]);
 
   const currentStock = Number(product?.stock) || 0;
   const trimmed = value.trim();
-  const isInlinePinCandidate = Boolean(mode === "set" && pinEditActive && /^\d{5,16}$/.test(trimmed));
   const parsed = Number(trimmed);
-  const validNum = isInlinePinCandidate || (trimmed !== "" && Number.isFinite(parsed) && parsed >= 0);
-  const nextStock = !validNum || isInlinePinCandidate
+  const validNum = trimmed !== "" && Number.isFinite(parsed) && parsed >= 0;
+  const nextStock = !validNum
     ? null
     : mode === "remove"
       ? Math.round((currentStock - parsed) * 100) / 100
-      : Math.round(parsed * 100) / 100;
+      : Math.round((currentStock + parsed) * 100) / 100;
   const delta = nextStock === null ? 0 : Math.round((nextStock - currentStock) * 100) / 100;
   const invalidNegative = nextStock !== null && nextStock < 0;
-  const noChange = !isInlinePinCandidate && nextStock !== null && delta === 0;
+  const noChange = nextStock !== null && delta === 0;
 
   const submitDisabled = sending || (!retryPayload && (!validNum || invalidNegative || noChange || !reason.trim()));
 
@@ -79,7 +76,7 @@ export function QuickStockAdjustDialog({
       category: product.category ?? "",
       location: product.location ?? "",
       cost: product.costExact ?? String(product.cost),
-      stock: isInlinePinCandidate ? trimmed : String(nextStock),
+      stock: String(nextStock),
       minStock: String(product.minStock ?? 0),
       notifyMinStock: product.notifyMinStock !== false,
       taxable: product.taxable,
@@ -133,7 +130,7 @@ export function QuickStockAdjustDialog({
           <div className="grid grid-cols-2 gap-1 rounded-xl bg-muted p-1">
             {[
               { id: "remove", label: "Sacar unidades" },
-              { id: "set", label: "Fijar cantidad real" },
+              { id: "add", label: "Agregar unidades" },
             ].map((tab) => (
               <button
                 key={tab.id}
@@ -142,8 +139,9 @@ export function QuickStockAdjustDialog({
                 aria-pressed={mode === tab.id}
                 onClick={() => {
                   setMode(tab.id);
-                  setValue(tab.id === "remove" ? (currentStock > 0 ? "1" : "0") : String(currentStock));
+                  setValue(tab.id === "remove" ? (currentStock > 0 ? "1" : "0") : "1");
                   if (tab.id === "remove" && !reason.trim()) setReason("Faltante / sin existencia");
+                  if (tab.id === "add" && (!reason.trim() || reason === "Faltante / sin existencia")) setReason("Conteo físico");
                 }}
                 className={cn(
                   "h-9 rounded-lg text-xs font-medium transition-colors",
@@ -159,15 +157,14 @@ export function QuickStockAdjustDialog({
 
           <div className="flex items-end gap-2">
             <Field
-              label={mode === "remove" ? "Unidades a sacar" : "Existencia física actual"}
+              label={mode === "remove" ? "Unidades a sacar" : "Unidades a agregar"}
               htmlFor="quick-stock-qty"
-              hint={mode === "set" && pinEditActive ? "Oculta para escribir cantidad real + PIN y Enter" : undefined}
               className="flex-1"
             >
               <div className="relative">
                 <Input
                   id="quick-stock-qty"
-                  type={mode === "set" && pinEditActive && !showQtyValue ? "password" : "text"}
+                  type="text"
                   inputMode="decimal"
                   autoComplete="off"
                   autoFocus
@@ -185,21 +182,8 @@ export function QuickStockAdjustDialog({
                       handleConfirm();
                     }
                   }}
-                  className={cn(inputClass, "tabular-nums", mode === "set" && pinEditActive && "pr-9")}
+                  className={cn(inputClass, "tabular-nums")}
                 />
-                {mode === "set" && pinEditActive && (
-                  <button
-                    type="button"
-                    tabIndex={-1}
-                    disabled={sending}
-                    aria-label={showQtyValue ? "Ocultar cantidad y clave" : "Mostrar cantidad"}
-                    title={showQtyValue ? "Ocultar" : "Mostrar"}
-                    onClick={() => setShowQtyValue((v) => !v)}
-                    className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
-                  >
-                    {showQtyValue ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                  </button>
-                )}
               </div>
             </Field>
             {currentStock > 0 && (
@@ -208,8 +192,8 @@ export function QuickStockAdjustDialog({
                 variant="outline"
                 disabled={sending}
                 onClick={() => {
-                  setMode("set");
-                  setValue("0");
+                  setMode("remove");
+                  setValue(String(currentStock));
                   setReason("Faltante / sin existencia");
                 }}
                 className="h-10 rounded-xl text-xs whitespace-nowrap"
@@ -226,24 +210,20 @@ export function QuickStockAdjustDialog({
             <span
               className={cn(
                 "font-semibold tabular-nums",
-                isInlinePinCandidate
-                  ? "text-emerald-700 dark:text-emerald-400"
-                  : invalidNegative
-                    ? "text-primary"
-                    : delta < 0
-                      ? "text-amber-700 dark:text-amber-400"
-                      : delta > 0
-                        ? "text-emerald-700 dark:text-emerald-400"
-                        : "text-muted-foreground",
+                invalidNegative
+                  ? "text-primary"
+                  : delta < 0
+                    ? "text-amber-700 dark:text-amber-400"
+                    : delta > 0
+                      ? "text-emerald-700 dark:text-emerald-400"
+                      : "text-muted-foreground",
               )}
             >
-              {isInlinePinCandidate
-                ? "Clave al final · se validará al guardar"
-                : nextStock === null
-                  ? "—"
-                  : invalidNegative
-                    ? "Supera la existencia actual"
-                    : `Quedará en ${formatNumber(nextStock)} uds. (${delta > 0 ? `+${formatNumber(delta)}` : formatNumber(delta)})`}
+              {nextStock === null
+                ? "—"
+                : invalidNegative
+                  ? "Supera la existencia actual"
+                  : `Quedará en ${formatNumber(nextStock)} uds. (${delta > 0 ? `+${formatNumber(delta)}` : formatNumber(delta)})`}
             </span>
           </div>
 
@@ -257,6 +237,12 @@ export function QuickStockAdjustDialog({
               value={reason}
               disabled={sending}
               onChange={(e) => setReason(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !submitDisabled) {
+                  e.preventDefault();
+                  handleConfirm();
+                }
+              }}
               placeholder="Ej. No había existencia en tramo"
               className={inputClass}
             />

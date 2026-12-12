@@ -1,7 +1,7 @@
 // Recovered from the approved Polymet reference; see docs/design/polymet-reference.json.
 import { cascadeFromCost, cascadeFromListPrice, formulaSummary, marginPct } from "../../lib/pricing.js";
 import { buildFormulaOptions, filterFormulaOptions } from "../../lib/suppliers.js";
-import { cleanPurchaseDecimal, evaluatePurchaseDivision } from "../../data/operational-purchases.js";
+import { cleanPurchaseDecimal, evaluatePurchaseMoneyExpression } from "../../data/operational-purchases.js";
 import { Sheet } from "../ui/sheet.jsx";
 import { SheetContent } from "../ui/sheet.jsx";
 import { SheetHeader } from "../ui/sheet.jsx";
@@ -17,7 +17,7 @@ import { formatMoney, formatNumber } from "../../lib/format.js";
 import { Switch } from "../ui/switch.jsx";
 import { SheetFooter } from "../ui/sheet.jsx";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { costUnits, OperationError } from "../../../../src/pos/operation-fields.js";
+import { costUnits, decimalUnits, OperationError } from "../../../../src/pos/operation-fields.js";
 const EMPTY = {
   code: "",
   reference: "",
@@ -131,17 +131,21 @@ function validUnit(value) {
 }
 function parseListPriceInput(raw) {
   const trimmed = String(raw ?? "").trim();
-  if (!trimmed) return { ok: true, value: "", division: false };
-  const parsed = evaluatePurchaseDivision(trimmed);
+  if (!trimmed) return { ok: true, value: "", division: false, directItbis: false };
+  const parsed = evaluatePurchaseMoneyExpression(trimmed);
   if (parsed.isExpression) {
-    if (parsed.error) return { ok: false, error: parsed.error, division: true };
-    return { ok: true, value: parsed.exactValue, division: true };
+    if (parsed.error) return { ok: false, error: parsed.error, division: true, directItbis: Boolean(parsed.directItbis) };
+    return { ok: true, value: parsed.exactValue, division: true, directItbis: Boolean(parsed.directItbis) };
   }
   const decimal = normalizeDecimal(parsed.value);
   if (!validUnit(decimal)) {
-    return { ok: false, error: "Usa un importe válido con hasta cuatro decimales", division: false };
+    return { ok: false, error: "Usa un importe válido con hasta cuatro decimales", division: false, directItbis: false };
   }
-  return { ok: true, value: decimal, division: false };
+  return { ok: true, value: decimal, division: false, directItbis: false };
+}
+function directItbisCostFromList(decimal) {
+  const scaled = (costUnits(normalizeDecimal(decimal), "el precio de lista") * 118n + 50n) / 100n;
+  return cleanPurchaseDecimal(decimalUnits(scaled, 4));
 }
 function ProductFormSheet({
   open,
@@ -187,6 +191,14 @@ function ProductFormSheet({
   const formulaSearchRef = useRef(null);
   const formulaListRef = useRef(null);
   const listPriceInputRef = useRef(null);
+  const codeRef = useRef(null);
+  const nameRef = useRef(null);
+  const referenceRef = useRef(null);
+  const stockRef = useRef(null);
+  const minStockRef = useRef(null);
+  const costRef = useRef(null);
+  const p2Ref = useRef(null);
+  const p1Ref = useRef(null);
   const formId = useId();
   const fieldId = (key) => `${formId}-${key}`;
   const locked = sending || retryPayload !== null;
@@ -265,12 +277,22 @@ function ProductFormSheet({
         suggestionError = listParsed.error;
       } else if (Number(listParsed.value) > 0) {
         try {
-          const calc = cascadeFromListPrice(listParsed.value, formula, rounding);
-          suggested = {
-            cost: cleanPurchaseDecimal(calc.costExact),
-            p1: Number(calc.prices.p1),
-            p2: Number(calc.prices.p2),
-          };
+          if (listParsed.directItbis) {
+            const directCost = directItbisCostFromList(listParsed.value);
+            const calc = cascadeFromCost(directCost, formula, rounding);
+            suggested = {
+              cost: directCost,
+              p1: Number(calc.prices.p1),
+              p2: Number(calc.prices.p2),
+            };
+          } else {
+            const calc = cascadeFromListPrice(listParsed.value, formula, rounding);
+            suggested = {
+              cost: cleanPurchaseDecimal(calc.costExact),
+              p1: Number(calc.prices.p1),
+              p2: Number(calc.prices.p2),
+            };
+          }
         } catch (cause) {
           suggestionError = cause.message;
         }
@@ -286,16 +308,46 @@ function ProductFormSheet({
         }
       }
     }
-  } else if (listTrimmed !== "" && !listParsed.ok) {
-    suggestionError = listParsed.error;
+  } else if (listTrimmed !== "") {
+    if (!listParsed.ok) {
+      suggestionError = listParsed.error;
+    } else if (listParsed.directItbis && Number(listParsed.value) > 0) {
+      try {
+        const directCost = directItbisCostFromList(listParsed.value);
+        suggested = {
+          cost: directCost,
+          ...(form.prices.p1 ? { p1: Number(form.prices.p1) } : {}),
+          ...(form.prices.p2 ? { p2: Number(form.prices.p2) } : {}),
+        };
+      } catch (cause) {
+        suggestionError = cause.message;
+      }
+    }
   }
   const applyFromListPrice = (rawList, activeFormula) => {
-    if (!activeFormula) return;
     const trimmed = String(rawList ?? "").trim();
     if (!trimmed) return;
     const parsed = parseListPriceInput(trimmed);
     if (!parsed.ok || !(Number(parsed.value) > 0)) return;
+    if (!activeFormula && !parsed.directItbis) return;
     try {
+      if (parsed.directItbis) {
+        const nextCost = directItbisCostFromList(parsed.value);
+        if (activeFormula) {
+          const calc = cascadeFromCost(nextCost, activeFormula, rounding);
+          const nextP2 = String(Number(calc.prices.p2));
+          const nextP1 = String(Number(calc.prices.p1));
+          setForm((prev) => ({
+            ...prev,
+            listPrice: rawList,
+            cost: nextCost,
+            prices: { p1: nextP1, p2: nextP2, p3: nextP2 },
+          }));
+        } else {
+          setForm((prev) => ({ ...prev, listPrice: rawList, cost: nextCost }));
+        }
+        return;
+      }
       const calc = cascadeFromListPrice(parsed.value, activeFormula, rounding);
       const nextCost = cleanPurchaseDecimal(calc.costExact);
       const nextP2 = String(Number(calc.prices.p2));
@@ -327,11 +379,8 @@ function ProductFormSheet({
       applyFromListPrice(form.listPrice, option.formula);
     }
     window.requestAnimationFrame(() => {
-      if (form.listPrice.trim() === "" && form.cost === "") {
-        listPriceInputRef.current?.focus();
-      } else {
-        formulaTriggerRef.current?.focus();
-      }
+      listPriceInputRef.current?.focus();
+      listPriceInputRef.current?.select();
     });
   };
   const clearFormulaSelection = () => {
@@ -454,6 +503,20 @@ function ProductFormSheet({
       setSending(false);
     }
   };
+  const focusAndSelect = (ref) => {
+    const node = ref?.current;
+    if (!node) return;
+    node.focus();
+    if (typeof node.select === "function") node.select();
+  };
+  const enterAdvance = (action) => (event) => {
+    if (event.key !== "Enter") return;
+    if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.nativeEvent?.isComposing) return;
+    if (locked) return;
+    event.preventDefault();
+    action();
+  };
   return (
     <Sheet
       open={open}
@@ -485,10 +548,12 @@ function ProductFormSheet({
             >
               <Input
                 id={fieldId("code")}
+                ref={codeRef}
                 disabled={locked}
                 aria-invalid={submitted && !!errors.code}
                 value={form.code}
                 onChange={(e) => set("code", e.target.value)}
+                onKeyDown={enterAdvance(() => focusAndSelect(nameRef))}
                 placeholder="Ej. BUJ-C7HSA"
                 className={cn(inputClass, "font-mono")}
                 autoCapitalize="none"
@@ -519,10 +584,12 @@ function ProductFormSheet({
             >
               <Input
                 id={fieldId("name")}
+                ref={nameRef}
                 disabled={locked}
                 aria-invalid={submitted && !!errors.name}
                 value={form.name}
                 onChange={(e) => set("name", e.target.value)}
+                onKeyDown={enterAdvance(() => focusAndSelect(referenceRef))}
                 placeholder="Ej. Bujía NGK C7HSA"
                 className={inputClass}
               />
@@ -536,10 +603,12 @@ function ProductFormSheet({
             >
               <Input
                 id={fieldId("reference")}
+                ref={referenceRef}
                 disabled={locked}
                 aria-invalid={submitted && !!errors.reference}
                 value={form.reference}
                 onChange={(e) => set("reference", e.target.value)}
+                onKeyDown={enterAdvance(() => focusAndSelect(stockRef))}
                 placeholder="Ej. 94701-00242 / código de pieza"
                 className={cn(inputClass, "font-mono")}
                 autoCapitalize="none"
@@ -665,6 +734,7 @@ function ProductFormSheet({
               <div className="relative">
                 <Input
                   id={fieldId("stock")}
+                  ref={stockRef}
                   disabled={locked}
                   aria-invalid={submitted && !!errors.stock}
                   type={product && pinEditActive && !showStockValue ? "password" : "text"}
@@ -678,12 +748,10 @@ function ProductFormSheet({
                   onBlur={() => {
                     if (form.stock === "") set("stock", "0");
                   }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && product && !locked) {
-                      e.preventDefault();
-                      handleSubmit();
-                    }
-                  }}
+                  onKeyDown={enterAdvance(() => {
+                    if (isInlinePinStock) handleSubmit();
+                    else focusAndSelect(minStockRef);
+                  })}
                   onChange={(e) => set("stock", sanitizeStockDraft(e.target.value, Boolean(product && pinEditActive)))}
                   placeholder="0"
                   className={cn(inputClass, product && pinEditActive && "pr-9")}
@@ -711,6 +779,7 @@ function ProductFormSheet({
             >
               <Input
                 id={fieldId("minStock")}
+                ref={minStockRef}
                 disabled={locked}
                 aria-invalid={submitted && !!errors.minStock}
                 type="number"
@@ -724,6 +793,10 @@ function ProductFormSheet({
                 onBlur={() => {
                   if (form.minStock === "") set("minStock", "0");
                 }}
+                onKeyDown={enterAdvance(() => {
+                  if (formulaOptions.length > 0) focusAndSelect(formulaTriggerRef);
+                  else focusAndSelect(listPriceInputRef);
+                })}
                 onChange={(e) => set("minStock", normalizeNonNegativeDraft(e.target.value))}
                 placeholder="0"
                 className={inputClass}
@@ -842,7 +915,8 @@ function ProductFormSheet({
                       setFormulaHighlight(currentIdx >= 0 ? currentIdx : 0);
                     }}
                     onKeyDown={(e) => {
-                      if (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ") {
+                      if (e.nativeEvent?.isComposing || locked) return;
+                      if (e.key === "ArrowDown" || e.key === " ") {
                         e.preventDefault();
                         setFormulaOpen(true);
                         setFormulaQuery("");
@@ -850,6 +924,18 @@ function ProductFormSheet({
                           ? formulaOptions.findIndex((o) => o.key === selectedFormulaOption.key)
                           : 0;
                         setFormulaHighlight(currentIdx >= 0 ? currentIdx : 0);
+                      } else if (e.key === "Enter") {
+                        e.preventDefault();
+                        if (e.shiftKey) {
+                          setFormulaOpen(true);
+                          setFormulaQuery("");
+                          const currentIdx = selectedFormulaOption
+                            ? formulaOptions.findIndex((o) => o.key === selectedFormulaOption.key)
+                            : 0;
+                          setFormulaHighlight(currentIdx >= 0 ? currentIdx : 0);
+                        } else {
+                          focusAndSelect(listPriceInputRef);
+                        }
                       }
                     }}
                     className={cn(
@@ -1001,9 +1087,9 @@ function ProductFormSheet({
                 hint={
                   listTrimmed && listParsed.ok && listParsed.division
                     ? `= ${formatMoney(Number(listParsed.value))}`
-                    : listTrimmed && !formula
+                    : listTrimmed && !formula && !listParsed.directItbis
                       ? "Elige una fórmula arriba para calcular"
-                      : "Opcional · admite 1440/144"
+                      : "Opcional · admite 53*2, *100 o 1440/144"
                 }
               >
                 <Input
@@ -1014,7 +1100,8 @@ function ProductFormSheet({
                   inputMode="decimal"
                   value={form.listPrice}
                   onChange={(e) => handleListPriceChange(e.target.value)}
-                  placeholder="0.00 o 1440/144"
+                  onKeyDown={enterAdvance(() => focusAndSelect(costRef))}
+                  placeholder="0.00, 53*2 o 1440/144"
                   className={inputClass}
                 />
               </Field>
@@ -1030,6 +1117,7 @@ function ProductFormSheet({
               >
                 <Input
                   id={fieldId("cost")}
+                  ref={costRef}
                   disabled={locked}
                   aria-invalid={submitted && !!errors.cost}
                   type="number"
@@ -1037,6 +1125,7 @@ function ProductFormSheet({
                   step="0.0001"
                   value={form.cost}
                   onChange={(e) => handleCostChange(e.target.value)}
+                  onKeyDown={enterAdvance(() => focusAndSelect(p2Ref))}
                   placeholder="0.00"
                   className={inputClass}
                 />
@@ -1068,6 +1157,7 @@ function ProductFormSheet({
                   >
                     <Input
                       id={fieldId(k)}
+                      ref={k === "p2" ? p2Ref : p1Ref}
                       disabled={locked}
                       aria-invalid={submitted && !!errors[k]}
                       type="number"
@@ -1080,6 +1170,10 @@ function ProductFormSheet({
                           [k]: e.target.value,
                         })
                       }
+                      onKeyDown={enterAdvance(() => {
+                        if (k === "p1") handleSubmit();
+                        else focusAndSelect(p1Ref);
+                      })}
                       placeholder={suggested ? String(suggested[k]) : "0.00"}
                       className={inputClass}
                     />

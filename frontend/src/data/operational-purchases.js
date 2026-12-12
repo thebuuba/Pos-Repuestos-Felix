@@ -4,7 +4,6 @@ import { costUnits, decimalUnits, money, quantityUnits, signedCents } from '../.
 export const purchaseDecimal = value => String(value).replace(/^\./, '0.').replace(/^0+(?=\d)/, '');
 
 const MAX_COST_UNITS = 9_999_999_999_999_900n; // 999999999999.9900
-const DIVISION_RE = /^\s*(\d+(?:\.\d{1,4})?|\.\d{1,4})\s*\/\s*(\d+(?:\.\d{1,2})?|\.\d{1,2})\s*$/;
 const MULTIPLY_RE = /^\s*(\d+(?:\.\d{1,2})?|\.\d{1,2})\s*[*xX]\s*(\d+(?:\.\d{1,2})?|\.\d{1,2})\s*$/;
 
 export function cleanPurchaseDecimal(value) {
@@ -18,53 +17,117 @@ export function cleanPurchaseDecimal(value) {
 }
 
 /**
- * Evaluates a package division expression like "1440/144" or "500/10" using
- * exact integer math (4 decimal places) so unit cost never suffers float drift.
+ * Evaluates a money expression for purchases using exact integer math (4 decimals):
+ * - Package division "1440/144" or "1/144".
+ * - Multiplication "53*2" or "100x2".
+ * - Mixed left-to-right steps "53*2/10" or "1440/12*2".
+ * - A leading "*" marks ITBIS directo (×1.18) for the amount: "*100".
  */
-export function evaluatePurchaseDivision(raw) {
+export function evaluatePurchaseMoneyExpression(raw) {
   const text = raw === null || raw === undefined ? '' : String(raw).trim();
-  if (!text) return { isExpression: false, value: '', exactValue: '' };
-  if (!text.includes('/')) {
-    return { isExpression: false, value: text, exactValue: text };
+  if (!text) return { isExpression: false, directItbis: false, value: '', exactValue: '' };
+  const directItbis = text.startsWith('*');
+  const body = directItbis ? text.slice(1).trim() : text;
+  if (directItbis && !body) {
+    return { isExpression: true, directItbis: true, incomplete: true, error: 'Escribe el precio después de * (ej. *100 para ×1.18).' };
   }
-  const match = DIVISION_RE.exec(text);
+  if (!/[*xX/]/.test(body)) {
+    if (!directItbis) {
+      return { isExpression: false, directItbis: false, value: text, exactValue: text };
+    }
+    try {
+      const base = purchaseDecimal(body);
+      const clean4 = decimalUnits(costUnits(base, 'el importe'), 4);
+      return {
+        isExpression: true,
+        directItbis: true,
+        baseExactValue: clean4,
+        exactValue: clean4,
+        value: cleanPurchaseDecimal(clean4),
+        numerator: base,
+      };
+    } catch (err) {
+      return { isExpression: true, directItbis: true, error: err?.message || 'Importe inválido.' };
+    }
+  }
+  const match = /^\s*(\d+(?:\.\d{1,4})?|\.\d{1,4})((?:\s*[*/xX]\s*(?:\d+(?:\.\d{1,4})?|\.\d{1,4}))+)\s*$/.exec(body);
   if (!match) {
-    return { isExpression: true, incomplete: true, error: 'Escribe monto/unidades (ej. 1440/144).' };
+    return { isExpression: true, directItbis, incomplete: true, error: 'Escribe expresión válida (ej. 53*2 o 1440/144).' };
   }
   try {
     const left = purchaseDecimal(match[1]);
-    const right = purchaseDecimal(match[2]);
-    const numerator = costUnits(left, 'el monto del paquete');
-    const divisor = quantityUnits(right, 'las unidades por paquete', 0.01);
-    const scaled = (numerator * 100n + divisor / 2n) / divisor;
-    if (scaled > MAX_COST_UNITS) {
-      return { isExpression: true, error: 'El costo unitario resultante supera el máximo admitido.' };
+    let acc = costUnits(left, 'el importe');
+    let hasMul = false;
+    let hasDiv = false;
+    let right = left;
+    const pairRe = /([*/xX])\s*(\d+(?:\.\d{1,4})?|\.\d{1,4})/g;
+    let pair;
+    while ((pair = pairRe.exec(match[2]))) {
+      const op = pair[1];
+      const rhs = purchaseDecimal(pair[2]);
+      const factor4 = costUnits(rhs, 'el factor');
+      if (factor4 <= 0n) {
+        return { isExpression: true, directItbis, error: 'El factor debe ser mayor que cero.' };
+      }
+      if (op === '/') {
+        hasDiv = true;
+        acc = (acc * 10000n + factor4 / 2n) / factor4;
+      } else {
+        hasMul = true;
+        acc = (acc * factor4 + 5000n) / 10000n;
+      }
+      if (acc > MAX_COST_UNITS) {
+        return { isExpression: true, directItbis, error: 'El costo unitario resultante supera el máximo admitido.' };
+      }
+      right = rhs;
     }
-    const exactValue = decimalUnits(scaled, 4);
-    return {
+    const exactValue = decimalUnits(acc, 4);
+    const result = {
       isExpression: true,
-      numerator: left,
-      divisor: right,
+      directItbis,
+      operator: hasDiv && !hasMul ? '/' : '*',
+      left,
+      right,
       exactValue,
       value: cleanPurchaseDecimal(exactValue),
     };
+    if (hasDiv && !hasMul) {
+      result.numerator = left;
+      result.divisor = right;
+    }
+    return result;
   } catch (err) {
-    return { isExpression: true, error: err?.message || 'División inválida.' };
+    return { isExpression: true, directItbis, error: err?.message || 'Expresión inválida.' };
   }
 }
 
+export const evaluatePurchaseDivision = evaluatePurchaseMoneyExpression;
+
 /**
  * Evaluates an optional package quantity expression like "2*144" or "3x12".
+ * A leading "*" marks ITBIS directo (×1.18), e.g. "*10" or "*2*12".
  */
 export function evaluatePurchaseQuantity(raw) {
   const text = raw === null || raw === undefined ? '' : String(raw).trim();
-  if (!text) return { isExpression: false, value: '' };
-  if (!/[*xX]/.test(text)) {
-    return { isExpression: false, value: text };
+  if (!text) return { isExpression: false, directItbis: false, value: '' };
+  const directItbis = text.startsWith('*');
+  const body = directItbis ? text.slice(1).trim() : text;
+  if (directItbis && !body) {
+    return { isExpression: true, directItbis: true, incomplete: true, error: 'Escribe la cantidad después de * (ej. *10).' };
   }
-  const match = MULTIPLY_RE.exec(text);
+  if (!/[*xX]/.test(body)) {
+    if (directItbis) {
+      try {
+        quantityUnits(purchaseDecimal(body), 'la cantidad', 0.01);
+      } catch (err) {
+        return { isExpression: true, directItbis: true, error: err?.message || 'Cantidad inválida.' };
+      }
+    }
+    return { isExpression: directItbis, directItbis, value: body };
+  }
+  const match = MULTIPLY_RE.exec(body);
   if (!match) {
-    return { isExpression: true, incomplete: true, error: 'Escribe paquetes*unidades (ej. 2*144).' };
+    return { isExpression: true, directItbis, incomplete: true, error: 'Escribe paquetes*unidades (ej. 2*144).' };
   }
   try {
     const a = quantityUnits(purchaseDecimal(match[1]), 'la cantidad', 0.01);
@@ -75,17 +138,18 @@ export function evaluatePurchaseQuantity(raw) {
     const cleaned = formatted.replace(/\.00$/, '').replace(/(\.\d)0$/, '$1');
     return {
       isExpression: true,
+      directItbis,
       left: purchaseDecimal(match[1]),
       right: purchaseDecimal(match[2]),
       value: cleaned,
     };
   } catch (err) {
-    return { isExpression: true, error: err?.message || 'Cantidad inválida.' };
+    return { isExpression: true, directItbis, error: err?.message || 'Cantidad inválida.' };
   }
 }
 
 export function resolvePurchaseMoneyInput(raw) {
-  const parsed = evaluatePurchaseDivision(raw);
+  const parsed = evaluatePurchaseMoneyExpression(raw);
   if (parsed.isExpression) {
     if (parsed.error) throw new Error(parsed.error);
     return parsed.exactValue;
@@ -332,9 +396,18 @@ export function purchaseLineAmounts(cost, quantity) {
   return { units, cents, subtotal: money(cents) };
 }
 
-export function purchaseCostFromList(listPrice, formula) {
-  const decimal = resolvePurchaseMoneyInput(listPrice);
+export function purchaseCostFromList(listPrice, formula, options = {}) {
+  const parsed = evaluatePurchaseMoneyExpression(listPrice);
+  if (parsed.isExpression && parsed.error) throw new Error(parsed.error);
+  const decimal = parsed.isExpression ? parsed.exactValue : purchaseDecimal(parsed.value);
   if (!decimal) return '';
+  const useDirectItbis = Boolean(options?.directItbis || parsed.directItbis);
+  if (useDirectItbis) {
+    const base4 = costUnits(decimal, 'el precio de lista');
+    const withItbis4 = (base4 * 118n + 50n) / 100n;
+    if (withItbis4 > MAX_COST_UNITS) throw new Error('El costo con ITBIS resultante supera el máximo admitido.');
+    return cleanPurchaseDecimal(decimalUnits(withItbis4, 4));
+  }
   if (!formula) {
     costUnits(decimal, 'el precio de lista');
     return cleanPurchaseDecimal(decimal);

@@ -46,6 +46,7 @@ export function CustomerPicker({
   const [newName, setNewName] = useState("");
   const [newPhone, setNewPhone] = useState("");
   const [newRnc, setNewRnc] = useState("");
+  const [newAddress, setNewAddress] = useState("");
   const [newLimit, setNewLimit] = useState("");
   const [switchToCredit, setSwitchToCredit] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -114,6 +115,7 @@ export function CustomerPicker({
     setNewName(trimmedQuery);
     setNewPhone("");
     setNewRnc("");
+    setNewAddress("");
     setNewLimit("");
     setSwitchToCredit(true);
     setCreateError(null);
@@ -144,7 +146,7 @@ export function CustomerPicker({
         rnc: newRnc.trim(),
         phone: newPhone.trim(),
         email: "",
-        address: "",
+        address: newAddress.trim(),
         ...(isOwner ? { creditLimit: cleanLimit === "" ? null : cleanLimit } : {}),
       };
       const response = await saveCustomer(dto);
@@ -356,6 +358,17 @@ export function CustomerPicker({
                 />
               </Field>
             </div>
+            <Field label="Dirección (opcional)" htmlFor="quick-customer-address">
+              <Input
+                id="quick-customer-address"
+                maxLength={2000}
+                disabled={saving}
+                value={newAddress}
+                onChange={(e) => setNewAddress(e.target.value)}
+                placeholder="Calle, sector o ciudad"
+                className={inputClass}
+              />
+            </Field>
             {isOwner && (
               <Field
                 label="Límite de crédito RD$ (opcional)"

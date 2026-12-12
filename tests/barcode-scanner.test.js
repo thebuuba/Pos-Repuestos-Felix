@@ -94,6 +94,7 @@ test('el lector global agrega fuera de Ventas y conserva el borrador sin cobrar'
   await page.getByRole('button', { name: 'Ver venta', exact: true }).click();
   const row = page.locator('.sale-cart tbody tr').filter({ hasText: product.nombre });
   assert.equal(await rowQty(row), '1');
+  await page.locator('[data-sale-summary-trigger="true"]').click();
   await page.getByRole('button', { name: 'Tarjeta', exact: true }).click();
   await navigateModule(page, '/caja');
   await page.getByRole('heading').first().click();
@@ -101,6 +102,7 @@ test('el lector global agrega fuera de Ventas y conserva el borrador sin cobrar'
   await navigateModule(page, '/ventas');
   await row.waitFor();
   assert.equal(await rowQty(row), '2');
+  await page.locator('[data-sale-summary-trigger="true"]').click();
   assert.match(await page.getByRole('button', { name: 'Tarjeta', exact: true }).getAttribute('class'), /bg-card/);
   // A third read is accepted; a fourth exceeds the exact available stock.
   await page.getByRole('heading', { name: 'Agregar productos', exact: true }).click();
@@ -148,6 +150,7 @@ test('el lector global respeta formularios, diálogos, escritura lenta y su inte
   await row.waitFor();
   assert.equal(await rowQty(row), '1');
   // A reader's Enter must never activate a focused checkout button.
+  await page.locator('[data-sale-summary-trigger="true"]').click();
   await page.getByRole('button', { name: 'Tarjeta', exact: true }).click();
   await page.getByRole('button', { name: /Registrar venta/ }).focus();
   await physicalScan(page);
@@ -314,6 +317,9 @@ test('la pantalla de venta 60/40 adapta 14 pulgadas sin scroll derecho, permite 
   await search.press('Enter');
   assert.match(await rows.nth(0).innerText(), /Repuesto del taller 19/);
   assert.equal(await rowQty(rows.nth(0)), '2');
+
+  // Abrir columna Datos de factura (Enter / botón CTA) para operar descuento, método y verificar layout 60/40 (#5).
+  await page.locator('[data-sale-summary-trigger="true"]').click();
 
   // Los botones de modo % / RD$ seleccionan su modo sin borrar ni alternar al revés al pulsar el activo.
   const pctBtn = page.getByRole('button', { name: 'Descuento en porcentaje', exact: true });
@@ -510,6 +516,7 @@ test('la lectura no modifica una venta mientras su confirmación está pendiente
   });
   await search.fill(product.codigo);
   await search.press('Enter');
+  await page.locator('[data-sale-summary-trigger="true"]').click();
   await page.getByRole('button', { name: 'Tarjeta', exact: true }).click();
   await page.getByRole('button', { name: /Registrar venta/ }).click();
   await page.getByRole('status').filter({ hasText: 'Confirmando la venta…' }).waitFor();
@@ -540,11 +547,14 @@ test('tres pestañas permiten agregar productos mientras otra confirma su propia
   });
   try {
     await search.fill(product.codigo); await search.press('Enter');
+    await page.locator('[data-sale-summary-trigger="true"]').click();
     await page.getByRole('button', { name: 'Tarjeta', exact: true }).click();
     await page.getByRole('button', { name: /Registrar venta/ }).click();
     await sent.promise;
     for (const other of [second, third]) {
       await other.getByText('Solicitud pendiente de confirmación', { exact: true }).waitFor();
+      const minBtn = other.getByRole('button', { name: 'Minimizar', exact: true });
+      if (await minBtn.isVisible().catch(() => false)) await minBtn.click();
       const input = other.getByLabel('Código o nombre del producto', { exact: true });
       assert.equal(await input.isDisabled(), false, 'La espera de otra pestaña no debe bloquear el borrador actual');
     }
@@ -555,6 +565,7 @@ test('tres pestañas permiten agregar productos mientras otra confirma su propia
     await thirdSearch.fill(product.codigo); await thirdSearch.press('Enter');
     for (const other of [second, third]) {
       await other.getByRole('row').filter({ hasText: product.nombre }).waitFor();
+      await other.locator('[data-sale-summary-trigger="true"]').click();
       assert.equal(await other.getByRole('button', { name: /Registrar venta/ }).isDisabled(), true, 'El guardado espera una confirmación, pero permite preparar la siguiente venta');
     }
     assert.equal(await search.isDisabled(), true, 'La venta que ya se envió conserva sus datos');

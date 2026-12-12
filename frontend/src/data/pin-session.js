@@ -1,8 +1,29 @@
 // Caché estrictamente en memoria RAM (esta pestaña) para el desbloqueo temporal del PIN.
 // El PIN nunca persiste en localStorage, sessionStorage ni disco; se borra al vencer, recargar o bloquear manualmente.
-// Solo la duración predeterminada en minutos se guarda como preferencia visual.
+// Solo la duración predeterminada y la longitud del PIN se guardan como preferencias.
 
 const DURATION_PREF_KEY = "felix-pin-remember-minutes";
+const PIN_LENGTH_PREF_KEY = "felix-owner-pin-length";
+
+export function getRememberedPinLength() {
+  try {
+    const n = Number.parseInt(window.localStorage.getItem(PIN_LENGTH_PREF_KEY), 10);
+    return Number.isInteger(n) && n >= 4 && n <= 8 ? n : null;
+  } catch {
+    return null;
+  }
+}
+
+export function rememberPinLength(length) {
+  try {
+    if (Number.isInteger(length) && length >= 4 && length <= 8) {
+      window.localStorage.setItem(PIN_LENGTH_PREF_KEY, String(length));
+    }
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
 export const MIN_PIN_REMEMBER_MINUTES = 1;
 export const MAX_PIN_REMEMBER_MINUTES = 480;
 export const DEFAULT_PIN_REMEMBER_MINUTES = 5;

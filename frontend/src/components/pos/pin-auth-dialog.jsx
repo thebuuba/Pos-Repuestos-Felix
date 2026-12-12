@@ -21,6 +21,8 @@ import {
   getCachedEditPinRemainingMs,
   getDefaultPinRememberMinutes,
   rememberEditPin,
+  getRememberedPinLength,
+  rememberPinLength,
   setDefaultPinRememberMinutes,
   subscribePinSession,
 } from "../../data/pin-session.js";
@@ -50,8 +52,10 @@ export function PinAuthDialog({
   const [remember, setRemember] = useState(false);
   const [rememberMinutes, setRememberMinutes] = useState(() => String(getDefaultPinRememberMinutes()));
   const inputRef = useRef(null);
+  const autoTriggeredRef = useRef(false);
 
   useEffect(() => {
+    autoTriggeredRef.current = false;
     if (!open) {
       setPin("");
       setRemember(false);
@@ -66,6 +70,7 @@ export function PinAuthDialog({
 
   useEffect(() => {
     if (open && error) {
+      autoTriggeredRef.current = false;
       setPin("");
       const raf = window.requestAnimationFrame(() => {
         inputRef.current?.focus();
@@ -87,7 +92,19 @@ export function PinAuthDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange?.(next)}>
-      <DialogContent className="max-w-sm rounded-2xl">
+      <DialogContent
+        className="max-w-sm rounded-2xl"
+        onOpenAutoFocus={(e) => {
+          e.preventDefault();
+          inputRef.current?.focus();
+        }}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" || e.target.closest('[data-pin-cancel]')) return;
+          e.preventDefault();
+          if (e.target.id === "owner-pin-duration-minutes") return;
+          if (validFormat && !busy) handleSubmit(e);
+        }}
+      >
         <DialogHeader>
           <div className="flex items-center gap-2.5">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent text-primary">
@@ -115,7 +132,15 @@ export function PinAuthDialog({
               disabled={busy}
               placeholder="••••"
               value={pin}
-              onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 8))}
+              onChange={(e) => {
+                const next = e.target.value.replace(/\D/g, "").slice(0, 8);
+                setPin(next);
+                const targetLen = getRememberedPinLength();
+                if (targetLen && next.length === targetLen && !remember && !busy && !autoTriggeredRef.current) {
+                  autoTriggeredRef.current = true;
+                  onConfirm?.(next, remember, resolvedMinutes);
+                }
+              }}
               className="h-12 rounded-xl text-center text-lg font-semibold tabular-nums"
               style={{ letterSpacing: "0.35em" }}
             />
@@ -192,6 +217,7 @@ export function PinAuthDialog({
               variant="outline"
               disabled={busy}
               className="h-10 rounded-xl"
+              data-pin-cancel="true"
               onClick={() => onOpenChange?.(false)}
             >
               Cancelar
@@ -345,6 +371,7 @@ export function usePinAuthorization(pinEditActive) {
     setError(null);
     try {
       const result = await invokeWithRetryTracking(current.execute, pin, current.retryKey);
+      rememberPinLength(String(pin ?? "").trim().length);
       if (remember) {
         const mins = setDefaultPinRememberMinutes(durationMinutes);
         rememberEditPin(pin, mins);

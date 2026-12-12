@@ -102,3 +102,74 @@ test('SQLite conserva ventas offline, reinicios, respuestas perdidas, IDs y conf
   assert.equal((await engine.snapshot()).state.caja.summary.expected, 112);
   assert.equal(engine.status().pending, 2);
 });
+
+test('Compra en espera eliminada en otro equipo se auto-omite en DELETE y puede descartarse individualmente en PUT sin perder la cola', { timeout: 120_000 }, async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'felix-desktop-hold-'));
+  const database = await temporaryPostgres();
+  const cloud = new pg.Pool({ connectionString: database.connectionString });
+  let engine;
+  t.after(async () => { await engine?.close(); await cloud.end(); await database.stop(); await rm(directory, { recursive: true, force: true }); });
+  await migrateDatabase(cloud);
+
+  const actor = { id: randomUUID(), name: 'Caja 2', role: 'dueno' };
+  const remote = (path, options) => path === '/api/sync/bootstrap' ? readSyncBootstrap(cloud, 'Prueba') : writeSyncOperation(cloud, options.body, 'Prueba', actor);
+
+  // Crear 2 compras en espera y abrir caja en el servidor
+  const init = await readSnapshot(cloud, 'Prueba');
+  const databaseId = init.databaseId;
+  const holdItem = { codigo: 'HLD-1', nombre: 'Pieza espera', cantidad: '1', costo: '10', precio1: '20', precio2: '15', precio3: '12' };
+  const holdDel = await writeOperation(cloud, 'POST', '/api/compras-espera', {
+    databaseId, etiqueta: 'Hold para borrar', condicion: 'credito', items: [holdItem],
+  }, randomUUID(), 'Prueba', actor);
+  const holdPut = await writeOperation(cloud, 'POST', '/api/compras-espera', {
+    databaseId, etiqueta: 'Hold para editar', condicion: 'credito', items: [holdItem],
+  }, randomUUID(), 'Prueba', actor);
+  const cash = await writeOperation(cloud, 'POST', '/api/caja/abrir', {
+    databaseId, monto: '50',
+  }, randomUUID(), 'Prueba', actor);
+
+  engine = new DesktopEngine(new DesktopLedger(directory));
+  await engine.adopt(await remote('/api/sync/bootstrap'));
+
+  // Caso 1: Otro equipo retira holdDel, mientras este equipo offline también la retira y luego registra un movimiento de caja
+  await writeOperation(cloud, 'DELETE', `/api/compras-espera/${holdDel.result.id}`, {
+    databaseId, version: 1,
+  }, randomUUID(), 'Prueba', actor);
+
+  await engine.write('DELETE', `/api/compras-espera/${holdDel.result.id}`, { databaseId, version: 1 }, randomUUID(), actor);
+  await engine.write('POST', '/api/caja/movimiento', {
+    databaseId, cajaId: cash.result.id, version: 1, tipo: 'entrada', monto: '5', concepto: 'Venta prueba',
+  }, randomUUID(), actor);
+
+  const st1 = await engine.synchronize(remote, actor);
+  assert.equal(st1.pending, 0, `DELETE 404 de compra en espera debe auto-resolverse y dejar sincronizar el movimiento siguiente (${JSON.stringify(st1)} | ${JSON.stringify(engine.ledger.pending())})`);
+  assert.equal(st1.connection, 'online');
+
+  // Caso 2: Otro equipo retira holdPut, mientras este equipo offline la edita (PUT -> 404 conflicto) y luego registra otro movimiento válido
+  await writeOperation(cloud, 'DELETE', `/api/compras-espera/${holdPut.result.id}`, {
+    databaseId, version: 1,
+  }, randomUUID(), 'Prueba', actor);
+
+  await engine.write('PUT', `/api/compras-espera/${holdPut.result.id}`, {
+    databaseId, version: 1, etiqueta: 'Hold editado offline', condicion: 'credito', items: [holdItem],
+  }, randomUUID(), actor);
+  await engine.write('POST', '/api/caja/movimiento', {
+    databaseId, cajaId: cash.result.id, version: 2, tipo: 'entrada', monto: '8', concepto: 'Abono válido',
+  }, randomUUID(), actor);
+
+  const st2 = await engine.synchronize(remote, actor);
+  assert.equal(st2.connection, 'conflict');
+  assert.equal(st2.pending, 2);
+  const pendingList = engine.ledger.pending();
+  assert.equal(pendingList[0].status, 'conflict');
+  assert.equal(pendingList[1].status, 'pending');
+
+  // Omitir solo el conflicto de la compra en espera sin perder el abono/movimiento válido
+  await engine.discardConflict(pendingList[0].operation_id, actor);
+  const st3 = await engine.synchronize(remote, actor);
+  assert.equal(st3.pending, 0, 'Al descartar solo el conflicto, la operación siguiente debe sincronizarse');
+  assert.equal(st3.connection, 'online');
+  assert.equal(engine.ledger.archives().length, 1);
+  assert.equal(engine.ledger.archives()[0].singleConflict, true);
+  assert.equal((await readSnapshot(cloud, 'Prueba')).state.caja.summary.expected, 63);
+});

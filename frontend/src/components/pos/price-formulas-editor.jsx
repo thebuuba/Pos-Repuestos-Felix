@@ -258,8 +258,9 @@ function PriceFormulasEditor({ formulas, rounding, usage, onSave, onDelete, runt
       <ConfirmDialog
         open={Boolean(toDelete)}
         onOpenChange={(o) => !o && setToDelete(null)}
-        title="¿Eliminar fórmula?"
+        title="¿Eliminar fórmula de precios?"
         description={`Se eliminará "${toDelete?.name ?? ""}".`}
+        confirmLabel="Eliminar"
         onConfirm={async () => {
           if (toDelete) await onDelete(runtime ? toDelete : toDelete.id);
           setToDelete(null);

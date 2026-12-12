@@ -28,7 +28,7 @@ export function allowedOperation(role, method, path) {
     '/api/caja/movimiento', '/api/clientes', '/api/cuentas/cobros',
     '/api/taller', '/api/recordatorios', '/api/espera',
     '/api/sync/operations', '/api/sync/retire',
-    '/api/desktop/sync', '/api/desktop/reconcile', '/api/desktop/drawer/open'].includes(path)) return true;
+    '/api/desktop/sync', '/api/desktop/conflict/discard', '/api/desktop/reconcile', '/api/desktop/drawer/open'].includes(path)) return true;
   if (method === 'POST' && /^\/api\/taller\/[1-9]\d*\/(despachar|devolver|cancelar|facturar)$/.test(path)) return true;
   if (method === 'PUT' && /^\/api\/clientes\/[1-9]\d*$/.test(path)) return true;
   if ((method === 'PUT' || method === 'DELETE') && /^\/api\/(recordatorios|espera)\/[1-9]\d*$/.test(path)) return true;

@@ -36,6 +36,17 @@ function daysOverdue(doc, now = new Date(), todayDate = null) {
   }
   return Math.floor((now.getTime() - new Date(doc.dueDate).getTime()) / DAY);
 }
+function daysSinceIssued(doc, now = new Date(), todayDate = null) {
+  if (!doc?.date) return null;
+  const issued = documentaryDate(doc.date);
+  const today = todayDate ?? documentaryDate(businessTodayIso(now));
+  if (issued && today) {
+    return Math.max(0, Math.round((today.getTime() - issued.getTime()) / DAY));
+  }
+  const ms = Date.parse(doc.date);
+  if (!Number.isFinite(ms)) return null;
+  return Math.max(0, Math.floor((now.getTime() - ms) / DAY));
+}
 function bucketFromDays(d) {
   if (d <= 0) return "corriente";
   if (d <= 30) return "1-30";
@@ -133,4 +144,5 @@ export {
   documentaryDate,
   AGING_BUCKETS,
   daysOverdue,
+  daysSinceIssued,
 };

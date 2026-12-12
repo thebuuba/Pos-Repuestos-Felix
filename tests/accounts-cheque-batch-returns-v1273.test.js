@@ -495,8 +495,10 @@ test('E2E navegador: pago múltiple, Cheque, ajuste de centavos, concepto Saldo/
   // ===== 1. VENTAS: CHEQUE + NO. DE CHEQUE (1440x1000 y 1366x768) =====
   await page.goto(`${origin}/ventas`, { waitUntil: 'networkidle' });
   const searchInput = page.locator('[data-sale-search]');
+  // Preguntar si abre Datos de factura con Enter tras agregar el artículo (Punto 5)
   await searchInput.fill('CAD-428');
   await page.getByRole('button', { name: /Cadena Reforzada 428H/ }).first().click();
+  await page.keyboard.press('Enter');
 
   await page.getByRole('button', { name: /Cheque/ }).click();
   const chequeInput = page.locator('[data-sale-cheque-ref]');
@@ -556,6 +558,7 @@ test('E2E navegador: pago múltiple, Cheque, ajuste de centavos, concepto Saldo/
   await bulkRegion.getByRole('button', { name: /Cobrar 2 facturas/ }).click();
   const payDialog = page.getByRole('dialog');
   await payDialog.waitFor({ state: 'visible' });
+  assert.equal(await payDialog.getByRole('spinbutton').inputValue(), '', 'En CxC el monto a abonar debe iniciar vacío (#12)');
 
   // Verificar ausencia de campo de texto "Nota (opcional)" y presencia de Saldo / Abono / Devolución + Cheque + Ajuste de centavos
   const payDialogText = await payDialog.innerText();

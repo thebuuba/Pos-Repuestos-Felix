@@ -336,6 +336,11 @@ export function desktopServer(engine, remote, assetsDirectory, desktopHost = nul
         return send(200, { ok: true, printer: outcome?.printer || printer });
       }
       if (path === '/api/desktop/sync' && request.method === 'POST') return send(200, await synchronize(!body?.background));
+      if (path === '/api/desktop/conflict/discard' && request.method === 'POST') {
+        const profile = requireAccess();
+        await engine.discardConflict(body?.operationId, profile);
+        return send(200, await synchronize(true));
+      }
       if (path === '/api/desktop/pending' && request.method === 'GET') return send(200, pendingRows());
       if (path === '/api/desktop/reconciliation' && request.method === 'GET') {
         const intent = ledger.get('reconciliation');

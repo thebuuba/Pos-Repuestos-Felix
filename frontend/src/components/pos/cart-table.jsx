@@ -6,6 +6,7 @@ import { cn } from "../../lib/utils.js";
 import { formatMoney, formatNumber, formatUnitMoney } from "../../lib/format.js";
 import { parseCartQuantityExpression } from "../../data/operational-sales.js";
 import { focusFirstSelector, isTouchMobile } from "../../data/keyboard-shortcuts.js";
+import { ConfirmDialog } from "./confirm-dialog.jsx";
 const CART_QTY_SELECTOR = ".sale-cart-qty-input, .sale-cart-add-qty-input";
 var LEVEL_LABEL = {
   p1: "P1",
@@ -519,7 +520,9 @@ function CartTable({
     onClear();
     focusSaleSearch();
   };
+  const [pendingDelete, setPendingDelete] = useState(null);
   return (
+    <>
     <section className="sale-cart overflow-hidden rounded-2xl border border-border bg-card">
       <div className="sale-cart-heading flex items-center justify-between px-5 py-4">
         <div className="flex items-center gap-2.5">
@@ -532,7 +535,7 @@ function CartTable({
           <Button
             variant="ghost"
             size="sm"
-            onClick={clearAll}
+            onClick={() => setPendingDelete({ type: "clear" })}
             className="text-muted-foreground"
           >
             <Trash2 />
@@ -711,7 +714,7 @@ function CartTable({
                       <Button
                         variant="ghost"
                         size="icon"
-                        onClick={() => removeLine(line.key)}
+                        onClick={() => setPendingDelete({ type: "line", key: line.key, name: line.product.name })}
                         className="h-8 w-8 text-muted-foreground hover:bg-accent hover:text-primary"
                         aria-label="Eliminar"
                       >
@@ -726,6 +729,29 @@ function CartTable({
         </div>
       )}
     </section>
+    <ConfirmDialog
+      open={Boolean(pendingDelete)}
+      onOpenChange={(next) => {
+        if (!next) setPendingDelete(null);
+      }}
+      title={
+        pendingDelete?.type === "clear"
+          ? "¿Vaciar carrito de venta?"
+          : "¿Quitar artículo del carrito?"
+      }
+      description={
+        pendingDelete?.type === "clear"
+          ? "Se quitarán todos los artículos del carrito."
+          : `Se quitará "${pendingDelete?.name ?? "este artículo"}" del carrito.`
+      }
+      confirmLabel={pendingDelete?.type === "clear" ? "Vaciar" : "Quitar"}
+      onConfirm={() => {
+        if (!pendingDelete) return;
+        if (pendingDelete.type === "clear") clearAll();
+        else removeLine(pendingDelete.key);
+      }}
+    />
+    </>
   );
 }
 export { CartTable };

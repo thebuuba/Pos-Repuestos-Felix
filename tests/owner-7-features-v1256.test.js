@@ -374,13 +374,15 @@ test('E2E navegador: las 7 mejoras solicitadas por el dueño en vivo', { timeout
   assert.equal(await page.locator('#owner-edit-pin-input').count(), 0);
   await page.locator('tbody tr').first().getByText(/^17$/).waitFor();
 
-  // Ajustar existencia -> Fijar cantidad real también oculto
+  // Ajustar existencia -> Agregar unidades (reemplaza "Fijar cantidad real") -> sumar 2 unidades con Enter y confirmar PIN
   await page.getByRole('table').getByRole('button', { name: /Ajustar existencia/i }).first().click();
   const quickDlg = page.getByRole('dialog');
-  await quickDlg.getByRole('button', { name: 'Fijar cantidad real' }).click();
-  assert.equal(await quickDlg.locator('#quick-stock-qty').getAttribute('type'), 'password');
-  await quickDlg.locator('#quick-stock-qty').fill('193260');
+  await quickDlg.getByRole('button', { name: 'Agregar unidades' }).click();
+  await quickDlg.locator('#quick-stock-qty').fill('2');
   await quickDlg.locator('#quick-stock-qty').press('Enter');
+  await page.locator('#owner-edit-pin-input').waitFor();
+  await page.locator('#owner-edit-pin-input').fill('3260');
+  await page.getByRole('button', { name: 'Confirmar PIN' }).click();
   await quickDlg.waitFor({ state: 'hidden' });
   await page.locator('tbody tr').first().getByText(/^19$/).waitFor();
 
@@ -424,6 +426,7 @@ test('E2E navegador: las 7 mejoras solicitadas por el dueño en vivo', { timeout
   const saleSearch = page.locator('[data-shortcut-search="true"]');
   await saleSearch.fill('ACE-01');
   await saleSearch.press('Enter');
+  await page.locator('[data-sale-summary-trigger="true"]').click();
   await page.locator('.sale-summary').getByText(/100\.00/).first().waitFor();
 
   // === 2 + 5. Hora en ventas en espera + Guardado automático inmediato antes de F11 ===
@@ -457,12 +460,14 @@ test('E2E navegador: las 7 mejoras solicitadas por el dueño en vivo', { timeout
   assert.ok(autoSavedHold, 'La venta en espera debe existir en servidor');
   assert.equal(autoSavedHold.items.length, 2, 'El segundo artículo debe guardarse automáticamente antes de F11');
   // Verificar redondeo combinado de 5 en 5: 100.50 + 102.50 = 203.00 -> RD$ 205.00
+  await page.locator('[data-sale-summary-trigger="true"]').click();
   await page.locator('.sale-summary').getByText(/205\.00/).first().waitFor();
 
   // Probar 102.50 solo -> redondea hacia arriba a RD$ 105.00
   await page.getByRole('button', { name: /Nueva venta|Limpiar/i }).click();
   await saleSearch.fill('FIL-01');
   await saleSearch.press('Enter');
+  await page.locator('[data-sale-summary-trigger="true"]').click();
   await page.locator('.sale-summary').getByText(/105\.00/).first().waitFor();
 
   // === 3. Compras en espera: F11, hora último artículo, auto-guardado y cierre automático al subir ===

@@ -193,6 +193,7 @@ function DesktopStatus({ onSync }) {
   const [error, setError] = useState('');
   const [syncing, setSyncing] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [discardingRef, setDiscardingRef] = useState(null);
   const [open, setOpen] = useState(false);
   const [review, setReview] = useState(null);
   const [reviewing, setReviewing] = useState(false);
@@ -293,6 +294,35 @@ function DesktopStatus({ onSync }) {
       await load();
       inFlight.current = false;
       if (mounted.current) { setSyncing(false); if (failure) setError(failure); }
+    }
+  }
+
+  async function discardConflict(operationId) {
+    if (inFlight.current || !operationId) return;
+    inFlight.current = true;
+    setDiscardingRef(operationId);
+    setSyncing(true);
+    setError('');
+    let failure = '';
+    try {
+      const response = await fetch('/api/desktop/conflict/discard', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ operationId }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) failure = data.error || 'No se pudo omitir la operación en conflicto.';
+    } catch {
+      failure = 'No se pudo omitir la operación en conflicto.';
+    } finally {
+      await load();
+      inFlight.current = false;
+      if (mounted.current) {
+        setDiscardingRef(null);
+        setSyncing(false);
+        if (failure) setError(failure);
+      }
     }
   }
 
@@ -424,6 +454,9 @@ function DesktopStatus({ onSync }) {
           <PendingOperations
             refreshKey={[status?.pending, status?.lastSync, status?.conflict].join(':')}
             hasPendingHint={Boolean(status?.pending > 0 || status?.conflict || status?.connection === 'conflict')}
+            discardingRef={discardingRef}
+            busy={syncing || reviewing}
+            onDiscardConflict={discardConflict}
           />
         )}
 
@@ -562,7 +595,7 @@ function DesktopStatus({ onSync }) {
   </Dialog>;
 }
 
-function PendingOperations({ refreshKey, hasPendingHint = false }) {
+function PendingOperations({ refreshKey, hasPendingHint = false, discardingRef = null, busy = false, onDiscardConflict }) {
   const [rows, setRows] = useState(null);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -620,6 +653,20 @@ function PendingOperations({ refreshKey, hasPendingHint = false }) {
             </div>
             {row.error && (
               <p className="mt-1 text-destructive" style={{ overflowWrap: 'anywhere' }}>{row.error}</p>
+            )}
+            {row.status === 'conflict' && onDiscardConflict && (
+              <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 rounded-lg text-xs"
+                  disabled={busy || Boolean(discardingRef)}
+                  onClick={() => onDiscardConflict(row.reference)}
+                >
+                  {discardingRef === row.reference ? 'Omitiendo y sincronizando…' : 'Omitir conflicto y sincronizar'}
+                </Button>
+              </div>
             )}
           </li>
         ))}

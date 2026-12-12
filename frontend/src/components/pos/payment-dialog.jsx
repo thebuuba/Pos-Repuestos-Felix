@@ -1,5 +1,5 @@
 // Recovered from the approved Polymet reference; see docs/design/polymet-reference.json.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { RotateCcw } from "lucide-react";
 import { balanceOf, formatDate } from "../../lib/accounts.js";
 import { formatCashMoney, formatMoney } from "../../lib/format.js";
@@ -64,10 +64,11 @@ function PaymentDialog({
   const singleDoc = targetDocs.length === 1 ? targetDocs[0] : null;
   const docsKey = targetDocs.map((d) => d.id).join(",");
 
+  const amountInputRef = useRef(null);
   const [amount, setAmount] = useState("");
   const [method, setMethod] = useState("efectivo");
   const [checkRef, setCheckRef] = useState("");
-  const [concept, setConcept] = useState("Saldo");
+  const [concept, setConcept] = useState(() => (verb === "Cobrar" ? "Abono" : "Saldo"));
   const [conceptTouched, setConceptTouched] = useState(false);
   const [cashRoundMode, setCashRoundMode] = useState("none"); // 'none' | 'down' | 'up'
   const [sending, setSending] = useState(false);
@@ -105,7 +106,10 @@ function PaymentDialog({
       setCheckRef("");
       setCashRoundMode("none");
       setConceptTouched(false);
-      if (nextMethod === "efectivo" && nextHasCents) {
+      if (verb === "Cobrar") {
+        setAmount("");
+        setConcept("Abono");
+      } else if (nextMethod === "efectivo" && nextHasCents) {
         setAmount(nextFloor > 0 ? String(nextFloor) : "");
         setConcept("Abono");
       } else {
@@ -116,8 +120,10 @@ function PaymentDialog({
       setRetryFn(null);
       setSnapshotBalance(null);
       setSending(false);
+      const raf = window.requestAnimationFrame(() => amountInputRef.current?.focus());
+      return () => window.cancelAnimationFrame(raf);
     }
-  }, [docsKey]);
+  }, [docsKey, verb]);
 
   const isCashMethod = method === "efectivo";
   const usingCentAdjustment = isCashMethod && balanceHasCents && cashRoundMode !== "none";
@@ -264,6 +270,8 @@ function PaymentDialog({
           }
         >
           <Input
+            ref={amountInputRef}
+            placeholder={isCashMethod ? String(floorPesos || totalBalance) : totalBalance.toFixed(2)}
             type="number"
             step={isCashMethod ? "1" : "0.01"}
             min={isCashMethod ? "1" : "0.01"}

@@ -33,6 +33,8 @@ function ProductSearchBar({
   onPriceLevelChange,
   onAdd,
   onEmptyEnter,
+  onSearchActivate = null,
+  summaryOpen = false,
   cartQuantities = null,
   initialSearch = "",
   operational = false,
@@ -59,6 +61,8 @@ function ProductSearchBar({
   const keyboardNavRef = useRef(false);
   const keyboardScanRef = useRef(createKeyboardScan());
   const typedByHumanRef = useRef(false);
+  const summaryOpenRef = useRef(summaryOpen);
+  summaryOpenRef.current = summaryOpen;
   const { prepareScanAudio, confirmScan, dismissScan } = useScanFeedback();
   const focusSearch = (select = false) => {
     if (isTouchMobile()) inputRef.current?.blur();
@@ -85,8 +89,9 @@ function ProductSearchBar({
     focusSearch(true);
   }, [operational, initialSearch]);
   useEffect(() => {
-    if (!operational || disabled || isTouchMobile()) return undefined;
+    if (!operational || disabled || isTouchMobile() || summaryOpenRef.current) return undefined;
     const raf = window.requestAnimationFrame(() => {
+      if (summaryOpenRef.current) return;
       const active = document.activeElement;
       if (!hasOpenModal() && (!active || active === document.body || !isEditableElement(active))) {
         inputRef.current?.focus();
@@ -99,6 +104,7 @@ function ProductSearchBar({
     const onShortcut = (event) => {
       if (event.detail?.action === "open-catalog" && !disabled) {
         event.preventDefault();
+        onSearchActivate?.();
         setOpen(false);
         setCameraOpen(false);
         setCatalogSeed(query.trim());
@@ -107,12 +113,13 @@ function ProductSearchBar({
       }
       if (event.detail?.action === "focus-search" && !disabled) {
         event.preventDefault();
+        onSearchActivate?.();
         focusSearch(true);
       }
     };
     window.addEventListener("felix:shortcut", onShortcut);
     return () => window.removeEventListener("felix:shortcut", onShortcut);
-  }, [operational, disabled, query]);
+  }, [operational, disabled, query, onSearchActivate]);
   useEffect(() => {
     if (!operational || !open) return undefined;
     const onPointerDown = (event) => {
@@ -139,7 +146,8 @@ function ProductSearchBar({
     setHighlight(0);
     setSelected(false);
   };
-  const deferredQuery = useDeferredValue(query);
+  const deferredRawQuery = useDeferredValue(query);
+  const deferredQuery = products.length > 400 ? deferredRawQuery : query;
   const results = useMemo(
     () =>
       searchTopProducts(products, deferredQuery, operational ? 12 : 6, {
@@ -407,12 +415,17 @@ function ProductSearchBar({
                     setSelected(false);
                     setError("");
                     setOpen(true);
+                    onSearchActivate?.();
                   }}
                   onPaste={() => {
                     typedByHumanRef.current = true;
                     keyboardScanRef.current.reset();
+                    onSearchActivate?.();
                   }}
-                  onFocus={() => setOpen(true)}
+                  onFocus={() => {
+                    setOpen(true);
+                    onSearchActivate?.();
+                  }}
                   onKeyDown={handleKeyDown}
                   placeholder="Escanea o escribe código, referencia o nombre…"
                   className={cn("h-11 rounded-xl bg-card pl-9", query && "pr-9")}
@@ -448,6 +461,7 @@ function ProductSearchBar({
               className="catalog-trigger-btn h-11 shrink-0 rounded-xl bg-card px-3 text-xs font-medium text-foreground"
               onClick={() => {
                 dismissScan();
+                onSearchActivate?.();
                 setOpen(false);
                 setError("");
                 setCatalogSeed(query.trim());
@@ -630,7 +644,7 @@ function ProductSearchBar({
                       </span>
                       <span
                         className={cn(
-                          "shrink-0 text-xs",
+                          "shrink-0 text-xs tabular-nums",
                           p.stock === 0
                             ? "text-primary"
                             : p.notifyMinStock !== false && p.stock <= p.minStock
@@ -640,8 +654,26 @@ function ProductSearchBar({
                       >
                         {p.stock === 0 ? "Agotado" : `${p.stock} disp.`}
                       </span>
-                      <span className="shrink-0 whitespace-nowrap text-right font-semibold tabular-nums">
-                        {formatUnitMoney((p.pricesExact ?? p.prices)[priceLevel])}
+                      {showCosts && (
+                        <span className="hidden shrink-0 whitespace-nowrap text-right text-xs text-muted-foreground tabular-nums sm:inline-flex">
+                          {`C ${formatUnitMoney(p.costExact ?? p.cost)}`}
+                        </span>
+                      )}
+                      <span
+                        className={cn(
+                          "hidden shrink-0 whitespace-nowrap text-right text-xs tabular-nums sm:inline-flex",
+                          priceLevel === "p2" ? "font-semibold text-primary" : "text-muted-foreground",
+                        )}
+                      >
+                        {`May ${formatUnitMoney((p.pricesExact ?? p.prices).p2)}`}
+                      </span>
+                      <span
+                        className={cn(
+                          "shrink-0 whitespace-nowrap text-right font-semibold tabular-nums",
+                          priceLevel === "p1" ? "text-primary" : "text-foreground",
+                        )}
+                      >
+                        {formatUnitMoney((p.pricesExact ?? p.prices).p1)}
                       </span>
                     </button>
                   </li>

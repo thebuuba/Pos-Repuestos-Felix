@@ -9,10 +9,11 @@ import { PAYMENT_METHODS } from "../data/sales-options.js";
 import { PageHeader } from "../components/pos/page-header.jsx";
 import { Button } from "../components/ui/button.jsx";
 import { CirclePause, RotateCcw, Lock, ChevronDown, LayoutGrid, Printer } from "lucide-react";
+import { cn } from "../lib/utils.js";
+import { formatMoney, formatNumber } from "../lib/format.js";
 import { Link, useSearchParams } from "react-router-dom";
 import { InvoiceSettingsCard } from "../components/pos/invoice-settings-card.jsx";
 import { formatTime } from "../lib/accounts.js";
-import { formatNumber } from "../lib/format.js";
 import { HeldSalesDialog } from "../components/pos/held-sales-dialog.jsx";
 import { SalesHistoryDialog } from "../components/pos/sales-history-dialog.jsx";
 import { SaleReturnDialog } from "../components/pos/sale-return-dialog.jsx";
@@ -49,12 +50,15 @@ function MobileSaleDetails({ label, children }) {
     <div id={id} className="sale-details-content">{children}</div>
   </div>;
 }
-function SaleLayout({ operational = false, invoice, selection, selectionActions, cart, catalog, summary, locked = false }) {
+function SaleLayout({ operational = false, summaryHidden = false, invoice, selection, selectionActions, cart, catalog, summary, locked = false }) {
   const SelectionHeading = operational ? 'h1' : 'h2';
   return (
     <div
       inert={locked ? "" : undefined}
-      className="sale-layout grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_360px] 2xl:grid-cols-[minmax(0,1fr)_400px]"
+      className={cn(
+        "sale-layout grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_360px] 2xl:grid-cols-[minmax(0,1fr)_400px]",
+        summaryHidden && "sale-layout-expanded",
+      )}
     >
       <div className="sale-items min-w-0 space-y-6">
         {!operational && invoice}
@@ -71,7 +75,9 @@ function SaleLayout({ operational = false, invoice, selection, selectionActions,
         {cart}
         {!operational && catalog}
       </div>
-      <div className="sale-summary-rail lg:sticky lg:top-24">{summary}</div>
+      {!summaryHidden && (
+        <div className="sale-summary-rail lg:sticky lg:top-24">{summary}</div>
+      )}
     </div>
   );
 }
@@ -411,6 +417,12 @@ export function OperationalPointOfSalePage() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [reprintSale, setReprintSale] = useState(null);
   const [returnSaleId, setReturnSaleId] = useState(null);
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  const summaryOpenRef = useRef(false);
+  summaryOpenRef.current = summaryOpen;
+  useEffect(() => {
+    if (items.length === 0 && summaryOpen) setSummaryOpen(false);
+  }, [items.length, summaryOpen]);
   const saleToReturn = useMemo(
     () => (returnSaleId != null ? (sales ?? []).find((s) => s.id === returnSaleId) ?? null : null),
     [sales, returnSaleId],
@@ -465,7 +477,7 @@ export function OperationalPointOfSalePage() {
   }, [currentTotalQty]);
   const anyOverlayOpen = Boolean(receipt || heldOpen || historyOpen || reprintSale || saleToReturn);
   useEffect(() => {
-    if (wasOverlayOpenRef.current && !anyOverlayOpen && !locked && !isTouchMobile()) {
+    if (wasOverlayOpenRef.current && !anyOverlayOpen && !locked && !isTouchMobile() && !summaryOpenRef.current) {
       window.requestAnimationFrame(() => focusFirstSelector("[data-sale-search]"));
     }
     wasOverlayOpenRef.current = anyOverlayOpen;
@@ -502,11 +514,19 @@ export function OperationalPointOfSalePage() {
   };
   const tryEnterCheckoutRef = useRef(null);
   tryEnterCheckoutRef.current = () => {
+    if (document.hidden || (typeof document.hasFocus === "function" && !document.hasFocus())) return;
     const st = shortcutStateRef.current;
     if (st.locked || st.sending || st.lines.length === 0) return;
     if (hasOpenModal() || hasOpenMenuOrListbox()) return;
-    if (Date.now() - lastAddedAtRef.current < 400) return;
     const isCash = st.condition === "contado" && st.paymentMethod === "efectivo";
+    if (!summaryOpenRef.current) {
+      setSummaryOpen(true);
+      window.requestAnimationFrame(() => {
+        focusFirstSelector(isCash ? "[data-sale-received]" : ".sale-checkout-btn", { select: true });
+      });
+      return;
+    }
+    if (Date.now() - lastAddedAtRef.current < 400) return;
     const receivedNum = Number(st.received) || 0;
     if (isCash && receivedNum < st.totals.total) {
       focusFirstSelector("[data-sale-received]", { select: true });
@@ -534,6 +554,7 @@ export function OperationalPointOfSalePage() {
     const applyPaymentKey = (letter) => {
       const st = shortcutStateRef.current;
       if (!st || st.locked || hasOpenModal() || hasOpenMenuOrListbox()) return;
+      if (!summaryOpenRef.current) setSummaryOpen(true);
       if (st.condition !== "contado") st.setCondition("contado");
       if (letter === "e") {
         st.setPaymentMethod("efectivo");
@@ -554,6 +575,7 @@ export function OperationalPointOfSalePage() {
 
     const onKey = (event) => {
       if (event.defaultPrevented || event.isComposing) return;
+      if (document.hidden || (typeof document.hasFocus === "function" && !document.hasFocus())) return;
       if (hasOpenModal()) return;
       const now = Date.now();
       const nonEditable = !isEditableElement(event.target);
@@ -644,6 +666,7 @@ export function OperationalPointOfSalePage() {
       if (event.key === "F7" && noMods) {
         event.preventDefault();
         if (event.repeat) return;
+        if (!summaryOpenRef.current) setSummaryOpen(true);
         if (st.condition !== "contado") {
           st.setCondition("contado");
           st.setPaymentMethod("efectivo");
@@ -658,6 +681,7 @@ export function OperationalPointOfSalePage() {
       if (event.key === "F8" && noMods) {
         event.preventDefault();
         if (event.repeat) return;
+        if (!summaryOpenRef.current) setSummaryOpen(true);
         if (st.condition !== "contado") st.setCondition("contado");
         if (st.paymentMethod !== "efectivo") st.setPaymentMethod("efectivo");
         const active = document.activeElement;
@@ -681,6 +705,7 @@ export function OperationalPointOfSalePage() {
         if (event.code === "KeyE") {
           event.preventDefault();
           if (event.repeat || st.totals.total <= 0) return;
+          if (!summaryOpenRef.current) setSummaryOpen(true);
           if (st.condition !== "contado") st.setCondition("contado");
           if (st.paymentMethod !== "efectivo") st.setPaymentMethod("efectivo");
           st.setReceived(String(st.totals.total));
@@ -690,16 +715,20 @@ export function OperationalPointOfSalePage() {
         if (event.code === "KeyC") {
           event.preventDefault();
           if (event.repeat) return;
-          const trigger = document.querySelector("[data-sale-customer]");
-          if (trigger instanceof HTMLElement) {
-            trigger.focus();
-            trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
-          }
+          if (!summaryOpenRef.current) setSummaryOpen(true);
+          window.requestAnimationFrame(() => {
+            const trigger = document.querySelector("[data-sale-customer]");
+            if (trigger instanceof HTMLElement) {
+              trigger.focus();
+              trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+            }
+          });
           return;
         }
         if (event.code === "KeyB") {
           event.preventDefault();
           if (event.repeat) return;
+          if (!summaryOpenRef.current) setSummaryOpen(true);
           const next = COMP_ORDER[(COMP_ORDER.indexOf(st.comprobante) + 1) % COMP_ORDER.length];
           st.setComprobante(next);
           ue(`Comprobante: ${COMP_NAMES[next]}`);
@@ -708,6 +737,7 @@ export function OperationalPointOfSalePage() {
         if (event.code === "KeyK") {
           event.preventDefault();
           if (event.repeat) return;
+          if (!summaryOpenRef.current) setSummaryOpen(true);
           const next = st.condition === "contado" ? "credito" : "contado";
           st.setCondition(next);
           ue(`Condición: ${next === "contado" ? "Contado" : "Crédito"}`);
@@ -716,7 +746,8 @@ export function OperationalPointOfSalePage() {
         if (event.code === "KeyD") {
           event.preventDefault();
           if (event.repeat) return;
-          focusFirstSelector("[data-sale-discount]", { select: true });
+          if (!summaryOpenRef.current) setSummaryOpen(true);
+          window.requestAnimationFrame(() => focusFirstSelector("[data-sale-discount]", { select: true }));
           return;
         }
       }
@@ -778,6 +809,7 @@ export function OperationalPointOfSalePage() {
       </div>}
       <SaleLayout
         operational
+        summaryHidden={!summaryOpen}
         locked={locked}
         selectionActions={<>
           {activeHoldLabel && items.length > 0 && (
@@ -835,6 +867,8 @@ export function OperationalPointOfSalePage() {
             products={products}
             priceLevel={priceLevel}
             onPriceLevelChange={setPriceLevel}
+            onSearchActivate={() => setSummaryOpen(false)}
+            summaryOpen={summaryOpen}
             cartQuantities={operationalCartQuantities}
             initialSearch={posInitialSearch}
             onAdd={(p, qty, meta) => {
@@ -858,46 +892,79 @@ export function OperationalPointOfSalePage() {
           />
         }
         cart={
-          <CartTable
-            operational
-            lines={lines}
-            onQuantityChange={(key, quantity, meta) => {
-              const item = items.find((row) => row.key === key);
-              if (!item) return false;
-              let ok;
-              if (meta?.addedDelta > 0) {
-                const sameBase = Math.round(Number(meta.previousQty) * 100) === Math.round(Number(item.quantity) * 100);
-                ok = sameBase
-                  ? editQuantity(item.product, item.priceLevel, meta.addedDelta, false, { keepOrder: true })
-                  : editQuantity(item.product, item.priceLevel, quantity, true, {
-                      batches: [meta.previousQty, meta.addedDelta],
+          <>
+            <CartTable
+              operational
+              lines={lines}
+              onQuantityChange={(key, quantity, meta) => {
+                const item = items.find((row) => row.key === key);
+                if (!item) return false;
+                let ok;
+                if (meta?.addedDelta > 0) {
+                  const sameBase = Math.round(Number(meta.previousQty) * 100) === Math.round(Number(item.quantity) * 100);
+                  ok = sameBase
+                    ? editQuantity(item.product, item.priceLevel, meta.addedDelta, false, { keepOrder: true })
+                    : editQuantity(item.product, item.priceLevel, quantity, true, {
+                        batches: [meta.previousQty, meta.addedDelta],
+                      });
+                } else if (meta?.stepperDelta) {
+                  ok = editQuantity(item.product, item.priceLevel, quantity, true, {
+                    stepperDelta: meta.stepperDelta,
+                  });
+                } else {
+                  ok = editQuantity(item.product, item.priceLevel, quantity, true);
+                }
+                if (ok && meta?.addedDelta > 0) {
+                  const nextQty = Number(quantity);
+                  ue.info(
+                    `${item.product.name}: ${formatNumber(meta.previousQty)} + ${formatNumber(meta.addedDelta)} = ${formatNumber(nextQty)} uds.`,
+                    { id: "sale-qty-sum", duration: 2800 },
+                  );
+                }
+                return ok;
+              }}
+              onRemoveBatch={(key, batchIndex) => removeBatch(key, batchIndex)}
+              onPriceChange={(key, nextPrice) => editPrice(key, nextPrice)}
+              onUpdateCatalogPriceChange={(key, checked) => setLineUpdateCatalogPrice(key, checked)}
+              canUpdateCatalogPrice={Boolean(runtime.isOwner)}
+              staleByKey={staleByKey}
+              onRemove={(key) =>
+                setItems((prev) => prev.filter((row) => row.key !== key))
+              }
+              onClear={() => setItems([])}
+            />
+            {!summaryOpen && items.length > 0 && (
+              <div
+                className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card px-5 py-3.5 shadow-sm"
+              >
+                <div className="flex flex-wrap items-baseline gap-2.5 text-sm tabular-nums">
+                  <span className="text-muted-foreground">
+                    {`${formatNumber(totals.items)} ${totals.items === 1 ? "ud." : "uds."}`}
+                  </span>
+                  <span className="text-base font-bold text-foreground">
+                    {`Total ${formatMoney(totals.total)}`}
+                  </span>
+                  <span className="text-xs text-muted-foreground">
+                    {`· ${customer?.name ?? "Contado"}`}
+                  </span>
+                </div>
+                <Button
+                  type="button"
+                  data-sale-summary-trigger="true"
+                  className="h-11 rounded-xl px-5 font-semibold"
+                  onClick={() => {
+                    setSummaryOpen(true);
+                    const isCash = condition === "contado" && paymentMethod === "efectivo";
+                    window.requestAnimationFrame(() => {
+                      focusFirstSelector(isCash ? "[data-sale-received]" : ".sale-checkout-btn", { select: true });
                     });
-              } else if (meta?.stepperDelta) {
-                ok = editQuantity(item.product, item.priceLevel, quantity, true, {
-                  stepperDelta: meta.stepperDelta,
-                });
-              } else {
-                ok = editQuantity(item.product, item.priceLevel, quantity, true);
-              }
-              if (ok && meta?.addedDelta > 0) {
-                const nextQty = Number(quantity);
-                ue.info(
-                  `${item.product.name}: ${formatNumber(meta.previousQty)} + ${formatNumber(meta.addedDelta)} = ${formatNumber(nextQty)} uds.`,
-                  { id: "sale-qty-sum", duration: 2800 },
-                );
-              }
-              return ok;
-            }}
-            onRemoveBatch={(key, batchIndex) => removeBatch(key, batchIndex)}
-            onPriceChange={(key, nextPrice) => editPrice(key, nextPrice)}
-            onUpdateCatalogPriceChange={(key, checked) => setLineUpdateCatalogPrice(key, checked)}
-            canUpdateCatalogPrice={Boolean(runtime.isOwner)}
-            staleByKey={staleByKey}
-            onRemove={(key) =>
-              setItems((prev) => prev.filter((row) => row.key !== key))
-            }
-            onClear={() => setItems([])}
-          />
+                  }}
+                >
+                  {"Datos de factura y cobrar (Enter)"}
+                </Button>
+              </div>
+            )}
+          </>
         }
         summary={
           <OrderSummaryPanel

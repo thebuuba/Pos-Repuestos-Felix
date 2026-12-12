@@ -587,7 +587,8 @@ test('E2E navegador: Ctrl K, notificaciones, códigos alternativos, espera, coti
     await page.getByRole('button', { name: 'Retomar' }).click();
     await page.getByText('Pastilla de freno delantera').first().waitFor();
 
-    // Cotización (no modifica stock)
+    // Abrir columna Datos de factura (#5) y probar Cotización (no modifica stock)
+    await page.locator('[data-sale-summary-trigger="true"]').click();
     await page.getByRole('button', { name: 'Cotización' }).click();
     await page.getByRole('dialog').getByRole('heading', { name: 'Cotización' }).waitFor();
     await page.keyboard.press('Escape');
@@ -626,6 +627,7 @@ test('E2E navegador: Ctrl K, notificaciones, códigos alternativos, espera, coti
     // 5. Venta a crédito y cobro en Cuentas x cobrar
     await posSearch.fill('PAS-900');
     await posSearch.press('Enter');
+    await page.locator('[data-sale-summary-trigger="true"]').click();
     await page.getByRole('combobox', { name: 'Cliente' }).click();
     await page.getByRole('option', { name: 'Taller Moto Feliz' }).click();
     await page.getByRole('combobox', { name: 'Condición' }).click();
@@ -692,6 +694,9 @@ test('E2E navegador: Ctrl K, notificaciones, códigos alternativos, espera, coti
     await page.locator('[data-activity-log-card="true"]').getByRole('heading', { name: 'Actividad' }).waitFor();
     await page.screenshot({ path: join(verifyDir, 'desktop-1440-dashboard-light.png'), fullPage: true });
     await page.goto(origin + '/ventas');
+    await page.getByLabel('Código o nombre del producto').fill('PAS-900');
+    await page.getByLabel('Código o nombre del producto').press('Enter');
+    await page.locator('[data-sale-summary-trigger="true"]').click();
     await page.getByText('B0200000001', { exact: true }).waitFor();
     await page.screenshot({ path: join(verifyDir, 'desktop-1440-ventas-light.png'), fullPage: true });
     await page.getByRole('button', { name: 'Cambiar tema' }).click();

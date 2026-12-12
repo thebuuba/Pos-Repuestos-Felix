@@ -1,5 +1,5 @@
 // Recovered from the approved Polymet reference; see docs/design/polymet-reference.json.
-import { AGING_BUCKETS, agingBucket, agingSummary, balanceOf, bucketFromDays, daysOverdue, documentaryDate, formatDate } from "../../lib/accounts.js";
+import { AGING_BUCKETS, agingBucket, agingSummary, balanceOf, bucketFromDays, daysOverdue, daysSinceIssued, documentaryDate, formatDate } from "../../lib/accounts.js";
 import { businessTodayIso } from "../../lib/dates.js";
 import { MoneyDisplay } from "./money-display.jsx";
 import { formatCashMoney, formatMoney } from "../../lib/format.js";
@@ -40,12 +40,20 @@ var BUCKET_STYLE = {
   },
 };
 
+function normalizeSearchText(value) {
+  return String(value || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
+
 function AccountsView({
   readOnly = false,
   unavailable = false,
   operational = false,
   cashOpen = true,
   canReturn = false,
+  showPendingDays = false,
   docs,
   parties,
   partyLabel,
@@ -109,7 +117,7 @@ function AccountsView({
   }, [externalPayDocId, docsById, onExternalPayHandled]);
 
   const rows = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const tokens = normalizeSearchText(query).trim().split(/\s+/).filter(Boolean);
     const now = new Date();
     const todayDate = documentaryDate(businessTodayIso(now));
     return docs
@@ -122,12 +130,12 @@ function AccountsView({
             ? d.dueDate && balanceOf(d) > 0 && daysOverdue(d, now, todayDate) > 0
             : d.dueDate && balanceOf(d) > 0 && agingBucket(d, now, todayDate) === bucket),
       )
-      .filter(
-        (d) =>
-          !q ||
-          d.document.toLowerCase().includes(q) ||
-          (partyNames.get(d.partyId) ?? "—").toLowerCase().includes(q),
-      )
+      .filter((d) => {
+        if (tokens.length === 0) return true;
+        const party = partyNames.get(d.partyId) ?? "—";
+        const haystack = normalizeSearchText(`${d.document || ""} ${d.number || ""} ${d.ncf || ""} ${party} ${d.customerRnc || ""}`);
+        return tokens.every((tok) => haystack.includes(tok));
+      })
       .sort((a, b) => {
         const ka = a.dueDate ?? a.date ?? "";
         const kb = b.dueDate ?? b.date ?? "";
@@ -427,6 +435,7 @@ function AccountsView({
               <tbody>
                 {visibleRows.map((d) => {
                   const bal = balanceOf(d);
+                  const pendingDays = bal > 0 && (showPendingDays || verb === "Pagar") ? daysSinceIssued(d, renderNow, renderToday) : null;
                   const days = d.dueDate ? daysOverdue(d, renderNow, renderToday) : 0;
                   const b = bucketFromDays(days);
                   const isSelected = selectedIds.has(d.id);
@@ -518,6 +527,11 @@ function AccountsView({
                               : days < 0
                                 ? `Vence en ${Math.abs(days)} ${Math.abs(days) === 1 ? "día" : "días"}`
                                 : `${days} ${days === 1 ? "día vencida" : "días vencida"}`}
+                          </span>
+                        )}
+                        {bal > 0 && pendingDays !== null && (
+                          <span className="block text-[11px] text-muted-foreground tabular-nums">
+                            {pendingDays === 0 ? "Hoy (0 días pendiente)" : pendingDays === 1 ? "1 día pendiente" : `${pendingDays} días pendiente`}
                           </span>
                         )}
                       </td>

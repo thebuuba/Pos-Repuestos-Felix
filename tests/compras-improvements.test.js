@@ -409,25 +409,22 @@ test('Puntos 1-5 de Compras: Referencia global, fecha de factura, descripción c
   );
   await page.keyboard.press('Escape');
 
-  // Cambiar a vista Tarjetas, confirmar persistencia al recargar, editar cálculo y volver a Lista
+  // Confirmar que Suplidores muestra solo vista en Lista (sin botón Tarjetas), permite editar fórmula y abrir Compras (#11)
   await page.goto(origin + '/suplidores');
   await main.getByRole('table').waitFor();
-  await main.getByRole('button', { name: 'Tarjetas', exact: true }).click();
-  assert.equal(await main.getByRole('table').count(), 0);
+  assert.equal(await main.getByRole('button', { name: 'Tarjetas', exact: true }).count(), 0);
   await page.reload();
-  await main.getByRole('button', { name: 'Editar cálculo de Suplidor Cálculo Directo' }).waitFor();
-  assert.equal(await main.getByRole('table').count(), 0);
-  const suppCard = main.getByRole('button', { name: 'Editar cálculo de Suplidor Cálculo Directo' }).locator('xpath=..');
-  await suppCard.getByText(/×1\.15/).waitFor();
-  await suppCard.getByRole('button', { name: 'Editar cálculo de Suplidor Cálculo Directo' }).click();
+  await main.getByRole('table').waitFor();
+  const suppRow = main.locator('tbody tr', { hasText: 'Suplidor Cálculo Directo' });
+  await suppRow.getByText(/×1\.15/).waitFor();
+  await suppRow.getByRole('button', { name: /Editar cálculo de Suplidor Cálculo Directo/i }).click();
   await sheet.getByLabel('Factor de costo').fill('1.1092');
   await sheet.getByRole('button', { name: 'Guardar cambios' }).click();
   await sheet.waitFor({ state: 'hidden' });
-  await suppCard.getByText(/×1\.1092/).waitFor();
-  await suppCard.getByRole('link', { name: 'Registrar compra' }).click();
+  await suppRow.getByText(/×1\.1092/).waitFor();
+  await suppRow.getByRole('link', { name: /Registrar compra/i }).click();
   await page.waitForURL(new RegExp(`/compras\\?suplidor=${customSupp.result.id}$`));
   await page.goto(origin + '/suplidores');
-  await main.getByRole('button', { name: 'Lista', exact: true }).click();
   await main.getByRole('table').waitFor();
   const finalState = (await (await fetch(origin + '/api/state')).json()).state;
   const linkedFormula = finalState.formulas.find(f => f.nombre === 'Fórmula Suplidor Cálculo Directo');

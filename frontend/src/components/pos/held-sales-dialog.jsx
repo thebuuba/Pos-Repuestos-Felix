@@ -13,6 +13,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../ui/dialog.jsx";
+import { ConfirmDialog } from "./confirm-dialog.jsx";
 
 function normalizeSearchText(value) {
   return String(value ?? "")
@@ -42,6 +43,7 @@ export function HeldSalesDialog({
   const [searchQuery, setSearchQuery] = useState("");
   const [editingId, setEditingId] = useState(null);
   const [draftName, setDraftName] = useState("");
+  const [pendingDelete, setPendingDelete] = useState(null);
   const inputRef = useRef(null);
   const searchRef = useRef(null);
   const listRef = useRef(null);
@@ -118,6 +120,7 @@ export function HeldSalesDialog({
   }
 
   return (
+    <>
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         onCloseAutoFocus={(event) => {
@@ -380,7 +383,7 @@ export function HeldSalesDialog({
                             className="h-9 w-9 rounded-lg text-muted-foreground hover:text-primary"
                             aria-label={`Eliminar venta en espera de ${displayName}`}
                             title="Eliminar"
-                            onClick={() => onRemove(entry.id)}
+                            onClick={() => setPendingDelete({ id: entry.id, name: displayName })}
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </Button>
@@ -395,5 +398,17 @@ export function HeldSalesDialog({
         </div>
       </DialogContent>
     </Dialog>
+    <ConfirmDialog
+      open={Boolean(pendingDelete)}
+      onOpenChange={(next) => {
+        if (!next) setPendingDelete(null);
+      }}
+      title="¿Eliminar venta en espera?"
+      description={`Se eliminará "${pendingDelete?.name ?? ""}".`}
+      onConfirm={() => {
+        if (pendingDelete) onRemove(pendingDelete.id);
+      }}
+    />
+    </>
   );
 }

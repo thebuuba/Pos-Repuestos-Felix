@@ -22,6 +22,8 @@ function ConfirmDialog({
   const [uncertain, setUncertain] = useState(false);
   const inFlight = useRef(false);
   const opener = useRef(null);
+  const confirmButtonRef = useRef(null);
+  const cancelButtonRef = useRef(null);
   useEffect(() => {
     if (open) {
       setError(null);
@@ -56,8 +58,23 @@ function ConfirmDialog({
       <AlertDialogContent
         className="rounded-2xl"
         aria-busy={sending}
-        onOpenAutoFocus={() => {
+        onOpenAutoFocus={(event) => {
           opener.current = document.activeElement;
+          event.preventDefault();
+          window.requestAnimationFrame(() => confirmButtonRef.current?.focus());
+        }}
+        onKeyDown={(event) => {
+          if (
+            event.key === "Enter" &&
+            !event.ctrlKey &&
+            !event.altKey &&
+            !event.metaKey &&
+            !inFlight.current
+          ) {
+            if (document.activeElement === cancelButtonRef.current) return;
+            event.preventDefault();
+            confirm(event);
+          }
         }}
         onCloseAutoFocus={(event) => {
           const previous = opener.current;
@@ -79,10 +96,11 @@ function ConfirmDialog({
           </p>
         )}
         <AlertDialogFooter>
-          <AlertDialogCancel className="rounded-xl" disabled={sending}>
+          <AlertDialogCancel ref={cancelButtonRef} className="rounded-xl" disabled={sending}>
             {"Cancelar"}
           </AlertDialogCancel>
           <AlertDialogAction
+            ref={confirmButtonRef}
             className="rounded-xl bg-primary text-primary-foreground hover:bg-primary/90"
             aria-disabled={sending || undefined}
             onClick={confirm}

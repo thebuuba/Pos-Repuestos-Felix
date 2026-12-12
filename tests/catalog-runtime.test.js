@@ -61,8 +61,17 @@ async function write(route, payload, method = 'POST') {
   });
 }
 async function openInventory() {
-  assert.equal((await page.goto(origin + '/inventario')).status(), 200);
-  await page.getByRole('heading', { name: 'Catálogo de artículos e inventario', exact: true }).waitFor({ timeout: 6000 });
+  assert.equal((await page.goto(origin + '/inventario', { waitUntil: 'networkidle' })).status(), 200);
+  const heading = page.getByRole('heading', { name: 'Catálogo de artículos e inventario', exact: true });
+  const pendingDialog = page.locator('[data-pending-dialog="true"]');
+  await heading.waitFor({ timeout: 2500 }).catch(async () => {
+    if (await pendingDialog.isVisible().catch(() => false)) {
+      const discardBtn = pendingDialog.getByRole('button', { name: /Descartar|Minimizar/i }).first();
+      await discardBtn.click();
+      await pendingDialog.waitFor({ state: 'hidden', timeout: 3000 }).catch(() => {});
+    }
+    await heading.waitFor({ timeout: 6000 });
+  });
   assert.equal(new URL(page.url()).pathname, '/inventario');
   await page.getByRole('button', { name: 'Nuevo artículo', exact: true }).waitFor();
 }
@@ -178,7 +187,7 @@ test('creating with blank optional attributes and zero amounts renders an empty 
   await sheet.waitFor({ state: 'hidden', timeout: 5_000 });
   await page.reload();
   const row = page.getByRole('row').filter({ hasText: 'UI-CEROS' });
-  assert.equal(await row.getByRole('cell').nth(7).innerText(), '—');
+  assert.equal(await row.getByRole('cell').nth(8).innerText(), '—');
   assert.equal(await row.locator('div.h-full.rounded-full').evaluate(el => el.style.width), '0%');
   const lowStockItem = page.getByRole('listitem').filter({ hasText: 'Sin mínimo ni precios' });
   assert.equal(await lowStockItem.locator('div.h-full.rounded-full').evaluate(el => el.style.width), '0%');
@@ -238,12 +247,13 @@ test('a lost response after COMMIT is recovered after page reload with the same 
     await discarded;
     assert.ok(await confirmedProduct('UI-PERDIDA'));
     await page.reload();
-    await page.getByRole('heading', { name: 'Catálogo de artículos e inventario', exact: true }).waitFor();
     const retry = page.getByRole('button', { name: /Reintentar/i }).first();
+    await retry.waitFor();
     const replayResponse = page.waitForResponse(response => response.url() === origin + '/api/productos' && response.request().method() === 'POST' && response.status() === 200);
     await retry.click();
     await replayResponse;
     await retry.waitFor({ state: 'hidden' });
+    await page.getByRole('heading', { name: 'Catálogo de artículos e inventario', exact: true }).waitFor();
     assert.equal(packets.length, 2);
     assert.ok(packets[0].key);
     assert.deepEqual(packets[1], packets[0], 'recovery must resend the exact original UUID and JSON body');
@@ -292,8 +302,16 @@ test('inventory reflows on mobile, private paths stay private and sales use the 
   assert.equal((await fetch(origin + '/.env')).status, 404);
   assert.equal((await fetch(origin + '/frontend/reference.jsx')).status, 404);
   assert.equal((await fetch(origin + '/desconocido')).status, 404);
-  await page.goto(origin + '/ventas');
-  await page.getByRole('heading', { name: 'Agregar productos', exact: true }).waitFor();
+  await page.goto(origin + '/ventas', { waitUntil: 'networkidle' });
+  const ventasHeading = page.getByRole('heading', { name: 'Agregar productos', exact: true });
+  const pendingVentas = page.locator('[data-pending-dialog="true"]');
+  await ventasHeading.waitFor({ timeout: 2500 }).catch(async () => {
+    if (await pendingVentas.isVisible().catch(() => false)) {
+      await pendingVentas.getByRole('button', { name: /Descartar|Minimizar/i }).first().click();
+      await pendingVentas.waitFor({ state: 'hidden', timeout: 3000 }).catch(() => {});
+    }
+    await ventasHeading.waitFor({ timeout: 6000 });
+  });
   assert.equal(await page.getByText(/El módulo de .*está en preparación/).count(),0);
   assert.deepEqual(browserErrors, []);
   assert.deepEqual(externalRequests, []);

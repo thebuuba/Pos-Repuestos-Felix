@@ -55,6 +55,7 @@ function PayablesPage() {
         parties={suppliers}
         partyLabel="Suplidor"
         verb="Pagar"
+        showPendingDays
         initialPartyId={initial}
         initialBucket={initialBucket}
         operational={Boolean(runtime)}

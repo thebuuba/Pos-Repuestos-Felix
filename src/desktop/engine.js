@@ -11,6 +11,7 @@ import {
   operationEffect,
 } from '../pos/sync-operations.js';
 import { stateTag } from '../pos/state-tag.js';
+import { isOwner as isOwnerRole } from '../pos/roles.js';
 
 const label = 'Este equipo · almacenamiento local';
 const failure = (message, status = 409) => Object.assign(new Error(message), { status });
@@ -351,6 +352,25 @@ export class DesktopEngine {
         let reply;
         try { reply = await remote('/api/sync/operations', { method: 'POST', body: envelope, key: envelope.operationId, receiptOnly: true, backupVersion: inferWireBackupVersion(envelope) }); }
         catch (error) {
+          if (
+            error.status === 404 &&
+            envelope.method === 'DELETE' &&
+            (/^\/api\/compras-espera\/[1-9]\d*$/.test(envelope.path) || /^\/api\/espera\/[1-9]\d*$/.test(envelope.path))
+          ) {
+            await this.serial(() => {
+              assertActor();
+              this.ledger.transaction(() => {
+                this.ledger.database.prepare("UPDATE operations SET status='synced',receipt=?,error=NULL WHERE operation_id=?")
+                  .run(JSON.stringify({ operationId: envelope.operationId, deviceId: envelope.deviceId, sequence: envelope.sequence, skippedStaleDelete: true }), operation.operation_id);
+                this.ledger.database.prepare("UPDATE operations SET wire=NULL WHERE sequence>? AND status IN ('pending','conflict')")
+                  .run(operation.sequence);
+                this.ledger.set('streamStart', operation.sequence);
+                this.ledger.set('deviceId', randomUUID());
+                this.ledger.set('needsRefresh', true);
+              });
+            });
+            continue;
+          }
           await this.serial(() => {
             assertActor();
             if ([400, 403, 404, 409].includes(error.status)) this.ledger.conflict(operation.operation_id, error.message);
@@ -472,6 +492,56 @@ export class DesktopEngine {
       });
       await this.rebuild({ reuse: true });
       this.connection = 'online'; this.lastError = null;
+      return this.status();
+    });
+  }
+  async discardConflict(operationId, actor) {
+    if (!operationId || typeof operationId !== 'string') throw failure('Falta el identificador de la operación.', 400);
+    await this.syncFlight;
+    if (this.reconciliationFlight || this.ledger.get('reconciliation')) {
+      throw failure('Hay una revisión general en curso. Complétala o reanúdala antes de omitir una operación.');
+    }
+    return this.serial(() => {
+      const op = this.ledger.operation(operationId);
+      if (!op || op.status !== 'conflict') {
+        throw failure('La operación ya no está en conflicto o no existe.', 404);
+      }
+      if (op.record?.actor?.id !== actor.id && !isOwnerRole(actor.role)) {
+        throw failure('Inicia sesión con la cuenta que registró esta operación o como dueño para omitirla.', 403);
+      }
+      const referencedTables = new Set([
+        'clientes', 'suplidores', 'formulas_precios', 'productos', 'turnos_caja',
+        'ventas', 'compras', 'cuentas_taller', 'cuentas_taller_items',
+        'ventas_espera', 'compras_espera', 'venta_detalles', 'compra_detalles',
+      ]);
+      const createdEntries = Object.entries(op.record?.created || {}).filter(
+        ([table, ids]) => referencedTables.has(table) && Array.isArray(ids) && ids.length > 0,
+      );
+      if (createdEntries.length > 0 && this.ledger.pending().length > 1) {
+        throw failure('Esta operación creó registros usados por otras operaciones pendientes. Usa «Revisar pendientes» para conciliar la cola.');
+      }
+      this.ledger.transaction(() => {
+        const archiveRecord = {
+          id: randomUUID(),
+          date: new Date().toISOString(),
+          actorId: actor.id,
+          deviceId: this.ledger.get('deviceId'),
+          databaseId: this.ledger.get('databaseId'),
+          operationIds: [operationId],
+          operations: [op],
+          singleConflict: true,
+        };
+        this.ledger.database.prepare('INSERT INTO reconciliation_archives VALUES(?,?)').run(archiveRecord.id, JSON.stringify(archiveRecord));
+        this.ledger.database.prepare("UPDATE operations SET status='archived',error=NULL WHERE operation_id=?").run(operationId);
+        this.ledger.database.prepare("UPDATE operations SET wire=NULL WHERE sequence>? AND status IN ('pending','conflict')").run(op.sequence);
+        this.ledger.set('streamStart', op.sequence);
+        this.ledger.set('deviceId', randomUUID());
+        this.ledger.set('needsRefresh', true);
+        if (this.ledger.pending().every((row) => row.status !== 'conflict')) {
+          this.lastError = null;
+          if (this.connection === 'conflict') this.connection = 'online';
+        }
+      });
       return this.status();
     });
   }

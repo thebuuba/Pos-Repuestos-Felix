@@ -404,7 +404,6 @@ test('E2E navegador: Bitácora en Panel, activar PIN en Configuración, validaci
   await stockDlg2.getByRole('button', { name: 'Guardar ajuste' }).click();
   await page.locator('#owner-edit-pin-input').waitFor();
   await page.locator('#owner-edit-pin-input').fill('4820');
-  await page.getByRole('button', { name: 'Confirmar PIN' }).click();
   await page.locator('#owner-edit-pin-input').waitFor({ state: 'hidden' });
 
   // 5b. Atajo rápido con PIN pegado al final de Existencia:
@@ -419,14 +418,17 @@ test('E2E navegador: Bitácora en Panel, activar PIN en Configuración, validaci
   const stockCell = page.getByRole('table').locator('.inv-stock-meter .font-semibold').first();
   await stockCell.filter({ hasText: /^17$/ }).waitFor();
 
-  // Ajustar existencia -> Fijar cantidad real -> escribir '04820' (cero!) y Enter -> guarda directo en 0 sin modal
+  // Ajustar existencia -> Agregar unidades visible por #1 -> Poner en 0 y confirmar con PIN auto-enviado -> queda en 0
   await page.getByRole('table').getByRole('button', { name: /Ajustar existencia/i }).first().click();
   const stockDlg3 = page.getByRole('dialog');
-  await stockDlg3.getByRole('button', { name: 'Fijar cantidad real' }).click();
-  await stockDlg3.locator('#quick-stock-qty').fill('04820');
-  await stockDlg3.locator('#quick-stock-qty').press('Enter');
+  await stockDlg3.getByRole('button', { name: 'Agregar unidades' }).waitFor();
+  assert.equal(await stockDlg3.getByRole('button', { name: 'Fijar cantidad real' }).count(), 0);
+  await stockDlg3.getByRole('button', { name: /Poner en 0/i }).click();
+  await stockDlg3.getByRole('button', { name: 'Guardar ajuste' }).click();
+  await page.locator('#owner-edit-pin-input').waitFor();
+  await page.locator('#owner-edit-pin-input').fill('4820');
+  await page.locator('#owner-edit-pin-input').waitFor({ state: 'hidden' });
   await stockDlg3.waitFor({ state: 'hidden' });
-  assert.equal(await page.locator('#owner-edit-pin-input').count(), 0, '0 + PIN válido debe guardar 0 directo sin modal');
   await stockCell.filter({ hasText: /^0$/ }).waitFor();
 
   // Error de dedo al final ('304829') -> NO guarda 304,829; abre modal con aviso claro del número para cancelar

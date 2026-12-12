@@ -21,6 +21,7 @@ import { formatNumber, formatUnitMoney } from "../../lib/format.js";
 import { filterAndSortCatalog } from "../../data/product-search.js";
 import { createKeyboardScan, productForBarcode } from "../../data/barcode-scanner.js";
 import { isTouchMobile } from "../../data/keyboard-shortcuts.js";
+import { readRememberedListPrice } from "../../data/purchase-list-price-cache.js";
 
 const DESKTOP_ROW_HEIGHT = 46;
 const MOBILE_CARD_HEIGHT = 166;
@@ -247,17 +248,36 @@ function CatalogBrowserBody({
     if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current);
   }, []);
 
+  const resolveListPrice = useCallback((p) => {
+    if (!p) return null;
+    if (typeof listPriceForProduct === "function") {
+      const computed = listPriceForProduct(p);
+      if (computed !== null && computed !== undefined && computed !== "") {
+        const computedNumber = Number(computed);
+        if (Number.isFinite(computedNumber) && computedNumber > 0) return computed;
+      }
+    }
+    const remembered = readRememberedListPrice(p.databaseId, p);
+    const rememberedValue = remembered?.unitList ?? remembered?.exactUnitList ?? null;
+    if (rememberedValue !== null && rememberedValue !== undefined && rememberedValue !== "") {
+      const rememberedNumber = Number(rememberedValue);
+      if (Number.isFinite(rememberedNumber) && rememberedNumber > 0) return rememberedValue;
+    }
+    const fallback = p.pricesExact?.p3 ?? p.prices?.p3;
+    const fallbackNumber = Number(fallback);
+    return Number.isFinite(fallbackNumber) && fallbackNumber > 0 ? fallback : null;
+  }, [listPriceForProduct]);
+
   const customSortValue = useMemo(() => {
-    if (sortBy === "p3" && mode === "purchase" && typeof listPriceForProduct === "function") {
+    if (sortBy === "p3" && showCosts) {
       return (p) => {
-        const computed = listPriceForProduct(p);
-        const raw = computed ?? p.pricesExact?.p3 ?? p.prices?.p3;
+        const raw = resolveListPrice(p);
         const n = Number(raw);
         return Number.isFinite(n) ? n : 0;
       };
     }
     return null;
-  }, [sortBy, mode, listPriceForProduct]);
+  }, [sortBy, showCosts, resolveListPrice]);
 
   const filtered = useMemo(
     () =>
@@ -653,7 +673,6 @@ function CatalogBrowserBody({
   }, [existingQuantities]);
 
   const canShowCosts = Boolean(showCosts);
-  const canShowThirdPrice = canShowCosts && mode !== "sale";
   const gridClass =
     mode === "browse"
       ? canShowCosts
@@ -900,17 +919,11 @@ function CatalogBrowserBody({
             <SortHeaderButton column="name" label="Descripción" activeSort={sortBy} sortDir={sortDir} onSort={toggleSort} />
             <SortHeaderButton column="stock" label="Exist." activeSort={sortBy} sortDir={sortDir} onSort={toggleSort} align="right" />
             {canShowCosts && (
+              <SortHeaderButton column="p3" label="P/Lista" activeSort={sortBy} sortDir={sortDir} onSort={toggleSort} align="right" />
+            )}
+            {canShowCosts && (
               <SortHeaderButton column="cost" label="Costo" activeSort={sortBy} sortDir={sortDir} onSort={toggleSort} align="right" />
             )}
-            <SortHeaderButton
-              column="p1"
-              label="Detalle"
-              activeSort={sortBy}
-              sortDir={sortDir}
-              onSort={toggleSort}
-              align="right"
-              className={mode === "sale" && priceLevel === "p1" ? "text-primary" : ""}
-            />
             <SortHeaderButton
               column="p2"
               label="P/Mayor"
@@ -920,16 +933,15 @@ function CatalogBrowserBody({
               align="right"
               className={mode === "sale" && priceLevel === "p2" ? "text-primary" : ""}
             />
-            {canShowThirdPrice && (
-              <SortHeaderButton
-                column="p3"
-                label={mode === "purchase" && listPriceForProduct ? "P/Lista" : "Tarifa 3"}
-                activeSort={sortBy}
-                sortDir={sortDir}
-                onSort={toggleSort}
-                align="right"
-              />
-            )}
+            <SortHeaderButton
+              column="p1"
+              label="Detalle"
+              activeSort={sortBy}
+              sortDir={sortDir}
+              onSort={toggleSort}
+              align="right"
+              className={mode === "sale" && priceLevel === "p1" ? "text-primary" : ""}
+            />
             <div className="text-right text-[11px] font-medium text-muted-foreground">
               {mode === "purchase" ? "Pedir" : mode === "sale" ? "Acción" : "Ir a"}
             </div>
@@ -984,8 +996,7 @@ function CatalogBrowserBody({
                   const rowQtyValue = draftQty[p.id] ?? "1";
                   const p1 = p.pricesExact?.p1 ?? p.prices.p1;
                   const p2 = p.pricesExact?.p2 ?? p.prices.p2;
-                  const computedList = mode === "purchase" && listPriceForProduct ? listPriceForProduct(p) : null;
-                  const p3 = computedList || (p.pricesExact?.p3 ?? p.prices.p3);
+                  const listVal = canShowCosts ? resolveListPrice(p) : null;
 
                   if (!isDesktop) {
                     return (
@@ -1032,17 +1043,25 @@ function CatalogBrowserBody({
                             <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs tabular-nums">
                               {canShowCosts && (
                                 <span className="text-muted-foreground">
+                                  {"P/Lista "}
+                                  <strong className="font-medium text-foreground">
+                                    {listVal == null ? "—" : formatUnitMoney(listVal)}
+                                  </strong>
+                                </span>
+                              )}
+                              {canShowCosts && (
+                                <span className="text-muted-foreground">
                                   {"Costo "}
                                   <strong className="font-medium text-foreground">{formatUnitMoney(p.costExact ?? p.cost)}</strong>
                                 </span>
                               )}
                               <span className="text-muted-foreground">
-                                {"P1 "}
-                                <strong className="font-medium text-foreground">{formatUnitMoney(p1)}</strong>
+                                {"P/Mayor "}
+                                <strong className="font-medium text-foreground">{formatUnitMoney(p2)}</strong>
                               </span>
                               <span className="text-muted-foreground">
-                                {"P2 "}
-                                <strong className="font-medium text-foreground">{formatUnitMoney(p2)}</strong>
+                                {"Detalle "}
+                                <strong className="font-medium text-foreground">{formatUnitMoney(p1)}</strong>
                               </span>
                             </div>
                             <div className="flex shrink-0 items-center gap-1.5">
@@ -1188,20 +1207,24 @@ function CatalogBrowserBody({
                       </div>
                       {canShowCosts && (
                         <div className="truncate text-right text-xs">
+                          {listVal == null ? (
+                            <span className="text-muted-foreground opacity-50">{"—"}</span>
+                          ) : (
+                            <PriceText value={listVal} />
+                          )}
+                        </div>
+                      )}
+                      {canShowCosts && (
+                        <div className="truncate text-right text-xs">
                           <PriceText value={p.costExact ?? p.cost} />
                         </div>
                       )}
                       <div className="truncate text-right text-xs">
-                        <PriceText value={p1} emphasis active={mode === "sale" && priceLevel === "p1"} />
-                      </div>
-                      <div className="truncate text-right text-xs">
                         <PriceText value={p2} active={mode === "sale" && priceLevel === "p2"} />
                       </div>
-                      {canShowThirdPrice && (
-                        <div className="truncate text-right text-xs">
-                          <PriceText value={p3} />
-                        </div>
-                      )}
+                      <div className="truncate text-right text-xs">
+                        <PriceText value={p1} emphasis active={mode === "sale" && priceLevel === "p1"} />
+                      </div>
                       <div className="flex items-center justify-end gap-1.5">
                         {mode === "purchase" && (
                           <div className="catalog-order-capsule">

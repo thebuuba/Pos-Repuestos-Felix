@@ -15,10 +15,11 @@ import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMem
 import { useLocation, useSearchParams } from "react-router-dom";
 import { filterAndSortCatalog } from "../../data/product-search.js";
 import { formatRestockOrderText } from "../../data/smart-notifications.js";
+import { readRememberedListPrice } from "../../data/purchase-list-price-cache.js";
 import { useIsDesktop } from "../../lib/use-media-query.js";
 
 const locationCollator = new Intl.Collator("es", { sensitivity: "base" });
-const OWNER_ONLY_SORT_PREFIXES = new Set(["cost", "margin"]);
+const OWNER_ONLY_SORT_PREFIXES = new Set(["cost", "margin", "p3"]);
 
 async function copyListToClipboard(text) {
   if (navigator.clipboard?.writeText) {
@@ -105,12 +106,14 @@ const INV_SORT_OPTIONS = [
   { value: "name:desc", label: "Nombre (Z–A)" },
   { value: "category:asc", label: "Categoría (A–Z)" },
   { value: "category:desc", label: "Categoría (Z–A)" },
+  { value: "p3:asc", label: "P/Lista: menor" },
+  { value: "p3:desc", label: "P/Lista: mayor" },
   { value: "cost:asc", label: "Costo: menor" },
   { value: "cost:desc", label: "Costo: mayor" },
-  { value: "p1:asc", label: "Precio 1: menor" },
-  { value: "p1:desc", label: "Precio 1: mayor" },
-  { value: "p2:asc", label: "Precio 2: menor" },
-  { value: "p2:desc", label: "Precio 2: mayor" },
+  { value: "p2:asc", label: "P/Mayor: menor" },
+  { value: "p2:desc", label: "P/Mayor: mayor" },
+  { value: "p1:asc", label: "Detalle: menor" },
+  { value: "p1:desc", label: "Detalle: mayor" },
   { value: "margin:asc", label: "Margen: menor" },
   { value: "margin:desc", label: "Margen: mayor" },
 ];
@@ -127,6 +130,18 @@ function stockState(p) {
   if (p.stock <= 0) return "out";
   if (needsRestock(p)) return "low";
   return "ok";
+}
+function resolveInventoryListPrice(p) {
+  if (!p) return null;
+  const remembered = readRememberedListPrice(p.databaseId, p);
+  const rememberedValue = remembered?.unitList ?? remembered?.exactUnitList ?? null;
+  if (rememberedValue !== null && rememberedValue !== undefined && rememberedValue !== "") {
+    const rememberedNumber = Number(rememberedValue);
+    if (Number.isFinite(rememberedNumber) && rememberedNumber > 0) return rememberedValue;
+  }
+  const fallback = p.pricesExact?.p3 ?? p.prices?.p3;
+  const fallbackNumber = Number(fallback);
+  return Number.isFinite(fallbackNumber) && fallbackNumber > 0 ? fallback : null;
 }
 var STATE_UI = {
   ok: {
@@ -215,6 +230,14 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
   }, [products]);
   const category = categories.includes(filters.category) ? filters.category : "";
   const location = locations.includes(filters.location) ? filters.location : "";
+  const customSortValue = useMemo(() => {
+    if (sortBy !== "p3") return null;
+    return (p) => {
+      const raw = resolveInventoryListPrice(p);
+      const n = Number(raw);
+      return Number.isFinite(n) ? n : 0;
+    };
+  }, [sortBy]);
   const rows = useMemo(
     () =>
       filterAndSortCatalog(recentOutActive ? recentOutProducts : products, {
@@ -225,8 +248,9 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
         location,
         sortBy,
         sortDir,
+        customSortValue,
       }),
-    [products, recentOutActive, recentOutProducts, deferredQuery, scope, category, location, stock, restock, sortBy, sortDir],
+    [products, recentOutActive, recentOutProducts, deferredQuery, scope, category, location, stock, restock, sortBy, sortDir, customSortValue],
   );
 
   const scrollRef = useRef(null);
@@ -579,7 +603,7 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
   const latestRecentOutIso = recentOutItems[0]?.lastSoldIso ?? null;
   const showShortageCopy = rows.length > 0 && (stock === "out" || stock === "low" || restock);
   const hasActiveFilter = Boolean(deferredQuery.trim() || category || location || stock !== "all" || scope !== "all");
-  const colCount = 6 + (showCosts ? 2 : 0) + (showActions ? 1 : 0);
+  const colCount = 6 + (showCosts ? 3 : 0) + (showActions ? 1 : 0);
   return (
     <section className="overflow-hidden rounded-2xl border border-border bg-card">
       <div className="inv-toolbar">
@@ -777,6 +801,7 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
               const ui = STATE_UI[state];
               const isSelected = p.id === selectedProductId;
               const margin = p.prices.p1 > 0 ? ((p.prices.p1 - p.cost) / p.prices.p1) * 100 : null;
+              const listVal = showCosts ? resolveInventoryListPrice(p) : null;
               const fill = p.minStock > 0 ? Math.max(3, Math.min(100, (Math.max(0, p.stock) / (p.minStock * 3)) * 100)) : 0;
               const recentInfo = recentOutById?.get(p.id) ?? null;
               const recentWhen = recentInfo?.lastSoldIso ? formatAlertTime(recentInfo.lastSoldIso) : "";
@@ -840,33 +865,41 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                   </div>
                   <div className="space-y-2 rounded-xl bg-muted/50 p-2.5 text-xs tabular-nums">
                     <div className="grid grid-cols-2 gap-2">
-                      <div className="min-w-0">
-                        <p className="text-[11px] text-muted-foreground">{"P1 · Detalle"}</p>
-                        <p className="truncate font-semibold text-foreground">
-                          {formatUnitMoney(p.pricesExact?.p1 ?? p.prices.p1)}
-                        </p>
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-[11px] text-muted-foreground">{"P2 · P/Mayor"}</p>
-                        <p className="truncate font-medium text-foreground">
-                          {formatUnitMoney(p.pricesExact?.p2 ?? p.prices.p2)}
-                        </p>
-                      </div>
-                    </div>
-                    {showCosts && (
-                      <div className="grid grid-cols-2 gap-2 border-t border-border/60 pt-2">
+                      {showCosts && (
+                        <div className="min-w-0">
+                          <p className="text-[11px] text-muted-foreground">{"P/Lista"}</p>
+                          <p className="truncate font-medium text-muted-foreground">
+                            {listVal == null ? "—" : formatUnitMoney(listVal)}
+                          </p>
+                        </div>
+                      )}
+                      {showCosts && (
                         <div className="min-w-0">
                           <p className="text-[11px] text-muted-foreground">{"Costo"}</p>
                           <p className="truncate font-medium text-muted-foreground">
                             {formatUnitMoney(p.costExact ?? p.cost)}
                           </p>
                         </div>
-                        <div className="min-w-0 text-right">
-                          <p className="text-[11px] text-muted-foreground">{"Margen"}</p>
-                          <p className="truncate font-medium text-muted-foreground">
-                            {margin === null ? "—" : `${margin.toFixed(1)}%`}
-                          </p>
-                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <p className="text-[11px] text-muted-foreground">{"P/Mayor"}</p>
+                        <p className="truncate font-medium text-foreground">
+                          {formatUnitMoney(p.pricesExact?.p2 ?? p.prices.p2)}
+                        </p>
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-[11px] text-muted-foreground">{"Detalle"}</p>
+                        <p className="truncate font-semibold text-foreground">
+                          {formatUnitMoney(p.pricesExact?.p1 ?? p.prices.p1)}
+                        </p>
+                      </div>
+                    </div>
+                    {showCosts && (
+                      <div className="border-t border-border/60 pt-2 text-right">
+                        <p className="text-[11px] text-muted-foreground">{"Margen"}</p>
+                        <p className="truncate font-medium text-muted-foreground">
+                          {margin === null ? "—" : `${margin.toFixed(1)}%`}
+                        </p>
                       </div>
                     )}
                   </div>
@@ -996,6 +1029,16 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                 {showCosts && (
                   <th className="px-3 py-2.5 text-right font-medium">
                     {connected ? (
+                      <button type="button" onClick={() => toggleSort("p3")} className={cn("inv-sort-btn ml-auto", sortBy === "p3" && "inv-sort-btn-active")}>
+                        <span>{"P/Lista"}</span>
+                        {renderSortIcon("p3")}
+                      </button>
+                    ) : "P/Lista"}
+                  </th>
+                )}
+                {showCosts && (
+                  <th className="px-3 py-2.5 text-right font-medium">
+                    {connected ? (
                       <button type="button" onClick={() => toggleSort("cost")} className={cn("inv-sort-btn ml-auto", sortBy === "cost" && "inv-sort-btn-active")}>
                         <span>{"Costo"}</span>
                         {renderSortIcon("cost")}
@@ -1005,19 +1048,19 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                 )}
                 <th className="px-3 py-2.5 text-right font-medium">
                   {connected ? (
-                    <button type="button" onClick={() => toggleSort("p1")} className={cn("inv-sort-btn ml-auto", sortBy === "p1" && "inv-sort-btn-active")}>
-                      <span>{"Precio 1"}</span>
-                      {renderSortIcon("p1")}
+                    <button type="button" onClick={() => toggleSort("p2")} className={cn("inv-sort-btn ml-auto", sortBy === "p2" && "inv-sort-btn-active")}>
+                      <span>{"P/Mayor"}</span>
+                      {renderSortIcon("p2")}
                     </button>
-                  ) : "Precio 1"}
+                  ) : "P/Mayor"}
                 </th>
                 <th className="px-3 py-2.5 text-right font-medium">
                   {connected ? (
-                    <button type="button" onClick={() => toggleSort("p2")} className={cn("inv-sort-btn ml-auto", sortBy === "p2" && "inv-sort-btn-active")}>
-                      <span>{"Precio 2"}</span>
-                      {renderSortIcon("p2")}
+                    <button type="button" onClick={() => toggleSort("p1")} className={cn("inv-sort-btn ml-auto", sortBy === "p1" && "inv-sort-btn-active")}>
+                      <span>{"Detalle"}</span>
+                      {renderSortIcon("p1")}
                     </button>
-                  ) : "Precio 2"}
+                  ) : "Detalle"}
                 </th>
                 {showCosts && (
                   <th className="px-3 py-2.5 text-right font-medium">
@@ -1047,6 +1090,7 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                 const ui = STATE_UI[state];
                 const isSelected = p.id === selectedProductId;
                 const margin = p.prices.p1 > 0 ? ((p.prices.p1 - p.cost) / p.prices.p1) * 100 : null;
+                const listVal = showCosts ? resolveInventoryListPrice(p) : null;
                 const fill = p.minStock > 0 ? Math.max(3, Math.min(100, (Math.max(0, p.stock) / (p.minStock * 3)) * 100)) : 0;
                 const recentInfo = recentOutById?.get(p.id) ?? null;
                 const recentWhen = recentInfo?.lastSoldIso ? formatAlertTime(recentInfo.lastSoldIso) : "";
@@ -1134,14 +1178,19 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                     </td>
                     {showCosts && (
                       <td className="px-3 py-3 text-right tabular-nums text-muted-foreground">
+                        {listVal == null ? "—" : formatUnitMoney(listVal)}
+                      </td>
+                    )}
+                    {showCosts && (
+                      <td className="px-3 py-3 text-right tabular-nums text-muted-foreground">
                         {formatUnitMoney(p.costExact ?? p.cost)}
                       </td>
                     )}
-                    <td className="px-3 py-3 text-right font-semibold tabular-nums">
-                      {formatUnitMoney(p.pricesExact?.p1 ?? p.prices.p1)}
-                    </td>
                     <td className="px-3 py-3 text-right tabular-nums">
                       {formatUnitMoney(p.pricesExact?.p2 ?? p.prices.p2)}
+                    </td>
+                    <td className="px-3 py-3 text-right font-semibold tabular-nums">
+                      {formatUnitMoney(p.pricesExact?.p1 ?? p.prices.p1)}
                     </td>
                     {showCosts && (
                       <td className="px-3 py-3 text-right tabular-nums text-muted-foreground">

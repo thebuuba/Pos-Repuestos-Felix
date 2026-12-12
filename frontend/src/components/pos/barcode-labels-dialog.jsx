@@ -21,6 +21,7 @@ import {
 import { renderCode128Svg, sanitizeBarcodeText } from "../../lib/barcode-code128.js";
 import { formatUnitMoney } from "../../lib/format.js";
 import { searchTopProducts } from "../../data/product-search.js";
+import { ConfirmDialog } from "./confirm-dialog.jsx";
 
 function normalizeQueueEntry(raw) {
   const code = sanitizeBarcodeText(raw?.code ?? raw?.codigo ?? "");
@@ -50,9 +51,13 @@ export function BarcodeLabelsDialog({
   const [queue, setQueue] = useState([]);
   const [previewCode, setPreviewCode] = useState("");
   const [search, setSearch] = useState("");
+  const [pendingRemove, setPendingRemove] = useState(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setPendingRemove(null);
+      return;
+    }
     setConfig(readBarcodeLabelSettings());
     setSearch("");
     const normalized = [];
@@ -217,6 +222,7 @@ export function BarcodeLabelsDialog({
   };
 
   return (
+    <>
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className="flex max-w-2xl flex-col gap-0 overflow-hidden rounded-2xl p-0"
@@ -439,7 +445,7 @@ export function BarcodeLabelsDialog({
                         variant="ghost"
                         size="icon"
                         className="h-8 w-8 text-muted-foreground hover:bg-accent hover:text-primary"
-                        onClick={() => removeEntry(entry.code)}
+                        onClick={() => setPendingRemove(entry)}
                         aria-label={`Quitar ${entry.code}`}
                       >
                         <Trash2 className="h-4 w-4" />
@@ -478,5 +484,17 @@ export function BarcodeLabelsDialog({
         </div>
       </DialogContent>
     </Dialog>
+    <ConfirmDialog
+      open={Boolean(pendingRemove)}
+      onOpenChange={(next) => {
+        if (!next) setPendingRemove(null);
+      }}
+      title="¿Quitar etiqueta de la lista?"
+      description={`Se quitará "${pendingRemove?.name ?? pendingRemove?.code ?? ""}" de la tanda de etiquetas.`}
+      onConfirm={() => {
+        if (pendingRemove) removeEntry(pendingRemove.code);
+      }}
+    />
+    </>
   );
 }

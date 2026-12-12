@@ -6,6 +6,7 @@ import {
   cleanPurchaseDecimal,
   computePaperInvoiceComparison,
   evaluatePurchaseDivision,
+  evaluatePurchaseMoneyExpression,
   evaluatePurchaseQuantity,
   prorateCostsAcrossLines,
   purchaseCostFromList,
@@ -48,6 +49,7 @@ import { countMatchingProducts, searchTopProducts } from "../../data/product-sea
 import { CatalogBrowserDialog } from "./catalog-browser-dialog.jsx";
 import { RestockRecommendationsDialog } from "./restock-recommendations-dialog.jsx";
 import { HeldPurchasesDialog } from "./held-purchases-dialog.jsx";
+import { ConfirmDialog } from "./confirm-dialog.jsx";
 import { hasOpenModal, isEditableElement, isPlainAlt, isPrimaryMod, isTouchMobile } from "../../data/keyboard-shortcuts.js";
 import { clearPurchaseDraft, hasPurchaseDraftContent, readPurchaseDraft, writePurchaseDraft } from "../../data/purchase-draft.js";
 import { readRememberedListPrice, rememberProductListPrice, resolveProductListPrice } from "../../data/purchase-list-price-cache.js";
@@ -66,6 +68,7 @@ var EMPTY_ENTRY = {
   listPriceAuto: false,
   cost: "",
   costManual: false,
+  directItbis: false,
 };
 function formatMinStockDraft(value) {
   if (value === null || value === undefined || value === "") return "";
@@ -164,11 +167,22 @@ function normalizeHeldMoneyDraft(raw, allowSigned = false) {
 function normalizeHeldListPriceDraft(raw) {
   const trimmed = String(raw ?? "").trim();
   if (!trimmed) return "";
-  const parsed = evaluatePurchaseDivision(trimmed);
+  const parsed = evaluatePurchaseMoneyExpression(trimmed);
   if (parsed.isExpression) {
     if (parsed.error) return "";
-    const compact = `${parsed.numerator}/${parsed.divisor}`;
-    return compact.length <= 40 ? compact : normalizeHeldMoneyDraft(parsed.exactValue);
+    if (trimmed.startsWith("*")) {
+      const compact = trimmed.replace(/\s+/g, "");
+      return compact.length <= 40 ? compact : normalizeHeldMoneyDraft(parsed.exactValue);
+    }
+    if (parsed.operator === "/" && parsed.numerator !== undefined && parsed.divisor !== undefined) {
+      const compact = `${parsed.numerator}/${parsed.divisor}`;
+      return compact.length <= 40 ? compact : normalizeHeldMoneyDraft(parsed.exactValue);
+    }
+    if (parsed.operator === "*" && parsed.left !== undefined && parsed.right !== undefined) {
+      const compact = `${parsed.left}*${parsed.right}`;
+      return compact.length <= 40 ? compact : normalizeHeldMoneyDraft(parsed.exactValue);
+    }
+    return normalizeHeldMoneyDraft(parsed.exactValue);
   }
   return normalizeHeldMoneyDraft(trimmed);
 }
@@ -275,6 +289,7 @@ function PurchaseEntryForm({
   const [listFilter, setListFilter] = useState("");
   const [onlyDuplicates, setOnlyDuplicates] = useState(false);
   const [activeRowKey, setActiveRowKey] = useState(null);
+  const [lineToRemove, setLineToRemove] = useState(null);
   const [paperTotal, setPaperTotal] = useState(() => savedDraft?.paperTotal ?? "");
   const [invoiceAdjustment, setInvoiceAdjustment] = useState(() => savedDraft?.invoiceAdjustment ?? "");
   const [invoiceAdjustmentNote, setInvoiceAdjustmentNote] = useState(() => savedDraft?.invoiceAdjustmentNote ?? "");
@@ -325,6 +340,8 @@ function PurchaseEntryForm({
   const appliedInitialSearchRef = useRef("");
   const linesRef = useRef(lines);
   linesRef.current = lines;
+  const activeRowKeyRef = useRef(activeRowKey);
+  activeRowKeyRef.current = activeRowKey;
   const [error, setError] = useState(null);
   const [retryInput, setRetryInput] = useState(null);
   const [sending, setSending] = useState(false);
@@ -619,7 +636,7 @@ function PurchaseEntryForm({
       }
       if (!e.listPrice.trim() || e.costManual) return e;
       try {
-        return { ...e, cost: purchaseCostFromList(e.listPrice, nextFormula) };
+        return { ...e, cost: purchaseCostFromList(e.listPrice, nextFormula, { directItbis: e.directItbis || evaluatePurchaseQuantity(e.quantity).directItbis }) };
       } catch {
         return e;
       }
@@ -636,7 +653,7 @@ function PurchaseEntryForm({
       }
       if (!l.listPrice || !String(l.listPrice).trim() || l.costManual) return l;
       try {
-        return { ...l, cost: purchaseCostFromList(l.listPrice, nextFormula) };
+        return { ...l, cost: purchaseCostFromList(l.listPrice, nextFormula, { directItbis: l.directItbis || evaluatePurchaseQuantity(l.quantity).directItbis }) };
       } catch {
         return l;
       }
@@ -814,8 +831,8 @@ function PurchaseEntryForm({
   const searchingMatches = productMenuOpen && productResults.length > 0;
   const showNewDescription = Boolean(entry.code.trim() && !match && !altCodeOwner && !searchingMatches);
   const entryQtyEval = useMemo(() => evaluatePurchaseQuantity(entry.quantity), [entry.quantity]);
-  const entryListEval = useMemo(() => evaluatePurchaseDivision(entry.listPrice), [entry.listPrice]);
-  const entryCostEval = useMemo(() => evaluatePurchaseDivision(entry.cost), [entry.cost]);
+  const entryListEval = useMemo(() => evaluatePurchaseMoneyExpression(entry.listPrice), [entry.listPrice]);
+  const entryCostEval = useMemo(() => evaluatePurchaseMoneyExpression(entry.cost), [entry.cost]);
   const evaluate = (line, catalogPrices) => {
     let prices = {}, amounts = {}, suggested = null;
     try {
@@ -847,7 +864,7 @@ function PurchaseEntryForm({
   const entryResult = entry.cost === "" ? {} : evaluate(entry, match?.pricesExact ?? match?.prices);
   const entryError = altCodeOwner
     ? `Este código es alternativo de «${altCodeOwner.name}» (${altCodeOwner.code}). Usa el código principal.`
-    : !runtime && entryResult.prices && Number(evaluatePurchaseDivision(entry.cost).exactValue || entry.cost) === 0
+    : !runtime && entryResult.prices && Number(evaluatePurchaseMoneyExpression(entry.cost).exactValue || entry.cost) === 0
       ? "Indica un costo unitario mayor que cero." : entryResult.error;
   const entrySuggested = !entryError ? entryResult.suggested : null;
   const canAddLine = !locked && !entryChanged && !altCodeOwner && !entryError && entryResult.units && entry.code.trim() && entry.name.trim() && lines.length < 1000;
@@ -1164,41 +1181,52 @@ function PurchaseEntryForm({
   const onEntryListPriceChange = (raw) => {
     setEntry((e) => {
       const trimmed = raw.trim();
+      const parsed = evaluatePurchaseMoneyExpression(raw);
+      const qtyParsed = evaluatePurchaseQuantity(e.quantity);
+      const directItbis = Boolean(e.directItbis || parsed.directItbis || qtyParsed.directItbis);
       if (!trimmed) {
         return {
           ...e,
           listPrice: raw,
           listPriceAuto: false,
           costManual: false,
+          directItbis,
           cost: match ? cleanPurchaseDecimal(match.costExact ?? String(match.cost)) : "",
         };
       }
       try {
-        const computed = purchaseCostFromList(raw, formula);
-        return { ...e, listPrice: raw, listPriceAuto: false, cost: computed, costManual: false };
+        const computed = purchaseCostFromList(raw, formula, { directItbis });
+        return { ...e, listPrice: raw, listPriceAuto: false, cost: computed, costManual: false, directItbis };
       } catch {
-        return { ...e, listPrice: raw, listPriceAuto: false, costManual: false };
+        return { ...e, listPrice: raw, listPriceAuto: false, costManual: false, directItbis };
       }
     });
   };
   const commitEntryListPrice = () => {
     setEntry((e) => {
       const trimmed = String(e.listPrice ?? "").trim();
-      const parsed = evaluatePurchaseDivision(trimmed);
+      const parsed = evaluatePurchaseMoneyExpression(trimmed);
       if (!parsed.isExpression || parsed.error) return e;
       const preservedExpr = trimmed.replace(/\s*\/\s*/, "/");
+      const directItbis = Boolean(e.directItbis || parsed.directItbis);
       try {
-        const computed = purchaseCostFromList(parsed.exactValue, formula);
-        return { ...e, listPrice: preservedExpr, listPriceAuto: false, cost: computed, costManual: false };
+        const computed = purchaseCostFromList(parsed.exactValue, formula, { directItbis });
+        return { ...e, listPrice: preservedExpr, listPriceAuto: false, cost: computed, costManual: false, directItbis };
       } catch {
-        return { ...e, listPrice: preservedExpr, listPriceAuto: false };
+        return { ...e, listPrice: preservedExpr, listPriceAuto: false, directItbis };
       }
     });
   };
   const commitEntryCost = () => {
     setEntry((e) => {
-      const parsed = evaluatePurchaseDivision(e.cost);
+      const parsed = evaluatePurchaseMoneyExpression(e.cost);
       if (!parsed.isExpression || parsed.error) return e;
+      if (parsed.directItbis) {
+        try {
+          const computed = purchaseCostFromList(parsed.exactValue, formula, { directItbis: true });
+          return { ...e, cost: computed, costManual: true, listPriceAuto: false, directItbis: true };
+        } catch { /* fall back to the plain value */ }
+      }
       return { ...e, cost: parsed.value, costManual: true, listPriceAuto: false };
     });
   };
@@ -1206,41 +1234,72 @@ function PurchaseEntryForm({
     setEntry((e) => {
       const parsed = evaluatePurchaseQuantity(e.quantity);
       if (!parsed.isExpression || parsed.error) return e;
-      return { ...e, quantity: parsed.value };
+      const directItbis = Boolean(e.directItbis || parsed.directItbis);
+      const next = { ...e, quantity: parsed.value, directItbis };
+      if (directItbis && String(e.listPrice ?? "").trim()) {
+        try {
+          next.cost = purchaseCostFromList(e.listPrice, formula, { directItbis: true });
+          next.costManual = false;
+        } catch { /* keep current cost */ }
+      }
+      return next;
     });
   };
   const onLineListPriceChange = (lineKey, raw) => {
     const trimmed = raw.trim();
+    const line = linesRef.current.find((l) => l.key === lineKey);
+    const parsed = evaluatePurchaseMoneyExpression(raw);
+    const qtyParsed = evaluatePurchaseQuantity(line?.quantity);
+    const directItbis = Boolean(line?.directItbis || parsed.directItbis || qtyParsed.directItbis);
     if (!trimmed) {
-      updateLine(lineKey, { listPrice: raw, listPriceAuto: false, costManual: false });
+      updateLine(lineKey, { listPrice: raw, listPriceAuto: false, costManual: false, directItbis });
       return;
     }
     try {
-      const computed = purchaseCostFromList(raw, formula);
-      updateLine(lineKey, { listPrice: raw, listPriceAuto: false, cost: computed, costManual: false });
+      const computed = purchaseCostFromList(raw, formula, { directItbis });
+      updateLine(lineKey, { listPrice: raw, listPriceAuto: false, cost: computed, costManual: false, directItbis });
     } catch {
-      updateLine(lineKey, { listPrice: raw, listPriceAuto: false, costManual: false });
+      updateLine(lineKey, { listPrice: raw, listPriceAuto: false, costManual: false, directItbis });
     }
   };
   const commitLineExpression = (lineKey, field, raw) => {
+    const line = linesRef.current.find((l) => l.key === lineKey);
     if (field === "qty") {
       const parsed = evaluatePurchaseQuantity(raw);
-      if (parsed.isExpression && !parsed.error) updateLine(lineKey, { quantity: parsed.value });
+      if (parsed.isExpression && !parsed.error) {
+        const directItbis = Boolean(line?.directItbis || parsed.directItbis);
+        const patch = { quantity: parsed.value, directItbis };
+        if (directItbis && String(line?.listPrice ?? "").trim()) {
+          try {
+            patch.cost = purchaseCostFromList(line.listPrice, formula, { directItbis: true });
+            patch.costManual = false;
+          } catch { /* keep current cost */ }
+        }
+        updateLine(lineKey, patch);
+      }
     } else if (field === "list") {
       const trimmed = String(raw ?? "").trim();
-      const parsed = evaluatePurchaseDivision(trimmed);
+      const parsed = evaluatePurchaseMoneyExpression(trimmed);
       if (parsed.isExpression && !parsed.error) {
         const preservedExpr = trimmed.replace(/\s*\/\s*/, "/");
+        const directItbis = Boolean(line?.directItbis || parsed.directItbis);
         try {
-          const computed = purchaseCostFromList(parsed.exactValue, formula);
-          updateLine(lineKey, { listPrice: preservedExpr, listPriceAuto: false, cost: computed, costManual: false });
+          const computed = purchaseCostFromList(parsed.exactValue, formula, { directItbis });
+          updateLine(lineKey, { listPrice: preservedExpr, listPriceAuto: false, cost: computed, costManual: false, directItbis });
         } catch {
-          updateLine(lineKey, { listPrice: preservedExpr, listPriceAuto: false });
+          updateLine(lineKey, { listPrice: preservedExpr, listPriceAuto: false, directItbis });
         }
       }
     } else if (field === "cost") {
-      const parsed = evaluatePurchaseDivision(raw);
+      const parsed = evaluatePurchaseMoneyExpression(raw);
       if (parsed.isExpression && !parsed.error) {
+        if (parsed.directItbis) {
+          try {
+            const computed = purchaseCostFromList(parsed.exactValue, formula, { directItbis: true });
+            updateLine(lineKey, { cost: computed, costManual: true, listPriceAuto: false, directItbis: true });
+            return;
+          } catch { /* fall back to the plain value */ }
+        }
         updateLine(lineKey, { cost: parsed.value, costManual: true, listPriceAuto: false });
       }
     }
@@ -1258,6 +1317,7 @@ function PurchaseEntryForm({
         : cleanPurchaseDecimal(resolvePurchaseMoneyInput(trimmedList));
     const newKey = crypto.randomUUID();
     const existingDup = entryDuplicateMatch;
+    const resolvedDirectItbis = Boolean(entry.directItbis || entryQtyEval.directItbis || entryListEval.directItbis);
     // Each receipt line keeps its own unit cost and rounded subtotal.
     setLines(prev => [...prev, {
       key: newKey, ...catalogFields(match), code: runtime ? entry.code : entry.code.trim().toUpperCase(),
@@ -1268,6 +1328,7 @@ function PurchaseEntryForm({
       listPriceAuto: entry.listPriceAuto,
       cost: resolvedCost,
       costManual: entry.costManual,
+      directItbis: resolvedDirectItbis,
       overrides: {},
     }]);
     setActiveRowKey(newKey);
@@ -1840,6 +1901,18 @@ function PurchaseEntryForm({
       }
       const isF9 = event.key === "F9" && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey;
       const isCtrlEnter = isPrimaryMod(event) && event.key === "Enter";
+      const modOnly = isPrimaryMod(event) && !event.altKey && !event.shiftKey;
+      if (modOnly && (event.code === "KeyM" || event.code === "KeyA") && linesRef.current.length > 0) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.repeat) return;
+        const activeAttr = document.activeElement?.getAttribute?.("data-row-key");
+        const targetKey = activeAttr || activeRowKeyRef.current || linesRef.current[0]?.key;
+        if (!targetKey) return;
+        const field = event.code === "KeyM" ? "p2" : "p1";
+        focusRowCell(targetKey, field);
+        return;
+      }
       if ((isF9 || isCtrlEnter) && !st.submitDisabled && st.linesCount > 0) {
         event.preventDefault();
         if (!event.repeat) st.submit();
@@ -1881,8 +1954,8 @@ function PurchaseEntryForm({
     setTried(false);
   };
   return (
-    <div className="purchase-workspace-grid">
-      <fieldset disabled={locked} className="min-w-0 space-y-5 rounded-2xl border border-border bg-card p-5">
+    <div className="purchase-workspace-grid" style={{ overflow: "visible" }}>
+      <fieldset disabled={locked} style={{ overflow: "visible" }} className="min-w-0 space-y-5 rounded-2xl border border-border bg-card p-5">
         {saveHeldPurchase && (
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -2134,7 +2207,7 @@ function PurchaseEntryForm({
             </Field>
           )}
         </div>
-        <div className="space-y-3 rounded-xl bg-muted/60 p-3">
+        <div className="purchase-entry-sticky space-y-4 rounded-xl bg-muted/60 p-3">
           <div className="purchase-entry-top">
             <Field label="Buscar pieza o código nuevo" className="purchase-entry-search">
               <div className="relative">
@@ -2336,12 +2409,25 @@ function PurchaseEntryForm({
                 autoComplete="off"
                 aria-label="Cantidad"
                 value={entry.quantity}
-                onChange={(e) =>
-                  setEntry({
-                    ...entry,
-                    quantity: e.target.value,
-                  })
-                }
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  setEntry((prev) => {
+                    const qtyParsed = evaluatePurchaseQuantity(raw);
+                    const useDirect = Boolean(
+                      prev.directItbis ||
+                      qtyParsed.directItbis ||
+                      evaluatePurchaseMoneyExpression(prev.listPrice).directItbis,
+                    );
+                    const next = { ...prev, quantity: raw, directItbis: useDirect };
+                    if (useDirect && String(prev.listPrice ?? "").trim()) {
+                      try {
+                        next.cost = purchaseCostFromList(prev.listPrice, formula, { directItbis: true });
+                        next.costManual = false;
+                      } catch { /* keep current cost */ }
+                    }
+                    return next;
+                  });
+                }}
                 onBlur={commitEntryQuantity}
                 onKeyDown={(e) => {
                   if (e.key === "ArrowUp" || e.key === "ArrowDown") {
@@ -2410,7 +2496,7 @@ function PurchaseEntryForm({
                     costRef.current?.select();
                   }
                 }}
-                placeholder="0.00 o 1440/144"
+                placeholder="0.00, 53*2, *100 o 1440/144"
                 className={cn(inputClass, "tabular-nums")}
               />
             </Field>
@@ -2447,7 +2533,7 @@ function PurchaseEntryForm({
                     }
                   }
                 }}
-                placeholder="0.00 o 1440/144"
+                placeholder="0.00, 53*2, *100 o 1440/144"
                 className={cn(inputClass, "tabular-nums")}
               />
             </Field>
@@ -2522,16 +2608,58 @@ function PurchaseEntryForm({
                   {`Paquete: ${entryQtyEval.left} × ${entryQtyEval.right} = ${formatNumber(entryQtyEval.value)} uds.`}
                 </span>
               )}
-              {entryListEval.isExpression && !entryListEval.error && (
-                <span className="inline-flex items-center gap-1 rounded-md bg-accent px-2 py-1 font-medium text-accent-foreground tabular-nums">
-                  {`P/Lista c/u: ${entryListEval.numerator} ÷ ${entryListEval.divisor} = ${formatUnitMoney(entryListEval.exactValue)}`}
-                </span>
-              )}
-              {entryCostEval.isExpression && !entryCostEval.error && (
-                <span className="inline-flex items-center gap-1 rounded-md bg-accent px-2 py-1 font-medium text-accent-foreground tabular-nums">
-                  {`Costo c/u: ${entryCostEval.numerator} ÷ ${entryCostEval.divisor} = ${formatUnitMoney(entryCostEval.exactValue)}`}
-                </span>
-              )}
+              {entryListEval.isExpression && !entryListEval.error && (() => {
+                const ev = entryListEval;
+                let costLabel = "";
+                if (ev.directItbis) {
+                  try {
+                    costLabel = formatUnitMoney(purchaseCostFromList(entry.listPrice, formula, { directItbis: true }));
+                  } catch {
+                    costLabel = "";
+                  }
+                }
+                if (ev.directItbis && !ev.operator) {
+                  return (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-accent px-2 py-1 font-medium text-accent-foreground tabular-nums">
+                      {`ITBIS directo ×1.18: ${formatUnitMoney(ev.exactValue)}${costLabel ? ` → Costo ${costLabel}` : ""}`}
+                    </span>
+                  );
+                }
+                if (ev.operator === "/") {
+                  return (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-accent px-2 py-1 font-medium text-accent-foreground tabular-nums">
+                      {`P/Lista c/u: ${ev.numerator} ÷ ${ev.divisor} = ${formatUnitMoney(ev.exactValue)}${ev.directItbis && costLabel ? ` · ×1.18 → Costo ${costLabel}` : ""}`}
+                    </span>
+                  );
+                }
+                return (
+                  <span className="inline-flex items-center gap-1 rounded-md bg-accent px-2 py-1 font-medium text-accent-foreground tabular-nums">
+                    {`P/Lista: ${ev.left} × ${ev.right} = ${formatUnitMoney(ev.exactValue)}${ev.directItbis && costLabel ? ` · ×1.18 → Costo ${costLabel}` : ""}`}
+                  </span>
+                );
+              })()}
+              {entryCostEval.isExpression && !entryCostEval.error && (() => {
+                const ev = entryCostEval;
+                if (ev.directItbis && !ev.operator) {
+                  return (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-accent px-2 py-1 font-medium text-accent-foreground tabular-nums">
+                      {`ITBIS directo ×1.18: ${formatUnitMoney(ev.exactValue)}`}
+                    </span>
+                  );
+                }
+                if (ev.operator === "/") {
+                  return (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-accent px-2 py-1 font-medium text-accent-foreground tabular-nums">
+                      {`Costo c/u: ${ev.numerator} ÷ ${ev.divisor} = ${formatUnitMoney(ev.exactValue)}`}
+                    </span>
+                  );
+                }
+                return (
+                  <span className="inline-flex items-center gap-1 rounded-md bg-accent px-2 py-1 font-medium text-accent-foreground tabular-nums">
+                    {`Costo: ${ev.left} × ${ev.right} = ${formatUnitMoney(ev.exactValue)}`}
+                  </span>
+                );
+              })()}
             </div>
           ) : null}
           {showNewDescription && (
@@ -2909,11 +3037,23 @@ function PurchaseEntryForm({
                           data-row-key={l.key}
                           data-row-field="qty"
                           value={l.quantity}
-                          onChange={(e) =>
-                            updateLine(l.key, {
-                              quantity: e.target.value,
-                            })
-                          }
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            const qtyParsed = evaluatePurchaseQuantity(raw);
+                            const directItbis = Boolean(
+                              l.directItbis ||
+                              qtyParsed.directItbis ||
+                              evaluatePurchaseMoneyExpression(l.listPrice).directItbis,
+                            );
+                            const patch = { quantity: raw, directItbis };
+                            if (directItbis && String(l.listPrice ?? "").trim()) {
+                              try {
+                                patch.cost = purchaseCostFromList(l.listPrice, formula, { directItbis: true });
+                                patch.costManual = false;
+                              } catch { /* keep current cost */ }
+                            }
+                            updateLine(l.key, patch);
+                          }}
                           onBlur={(e) => commitLineExpression(l.key, "qty", e.target.value)}
                           onKeyDown={(e) => {
                             if (e.key === "ArrowDown") {
@@ -2974,10 +3114,15 @@ function PurchaseEntryForm({
                           placeholder="—"
                           value={l.listPrice ?? ""}
                           title={(() => {
-                            const ev = evaluatePurchaseDivision(l.listPrice);
-                            return ev.isExpression && !ev.error
-                              ? `${ev.numerator} ÷ ${ev.divisor} = ${formatUnitMoney(ev.exactValue)} c/u`
-                              : undefined;
+                            const ev = evaluatePurchaseMoneyExpression(l.listPrice);
+                            if (!ev.isExpression || ev.error) return undefined;
+                            if (ev.directItbis && !ev.operator) {
+                              return `ITBIS directo ×1.18: ${formatUnitMoney(ev.exactValue)}`;
+                            }
+                            if (ev.operator === "/") {
+                              return `${ev.numerator} ÷ ${ev.divisor} = ${formatUnitMoney(ev.exactValue)} c/u`;
+                            }
+                            return `${ev.left} × ${ev.right} = ${formatUnitMoney(ev.exactValue)}`;
                           })()}
                           onChange={(e) => onLineListPriceChange(l.key, e.target.value)}
                           onBlur={(e) => commitLineExpression(l.key, "list", e.target.value)}
@@ -3178,11 +3323,7 @@ function PurchaseEntryForm({
                             variant="ghost"
                             size="icon"
                             className="h-8 w-8 text-muted-foreground hover:bg-accent hover:text-primary"
-                            onClick={() =>
-                              setLines((prev) =>
-                                prev.filter((x) => x.key !== l.key),
-                              )
-                            }
+                            onClick={() => setLineToRemove({ key: l.key, name: l.name, code: l.code })}
                             aria-label="Quitar"
                           >
                             <Trash2 />
@@ -3530,6 +3671,19 @@ function PurchaseEntryForm({
           onRemove={removeHeldPurchase}
         />
       )}
+      <ConfirmDialog
+        open={Boolean(lineToRemove)}
+        onOpenChange={(next) => {
+          if (!next) setLineToRemove(null);
+        }}
+        title="¿Quitar artículo de la compra?"
+        description={lineToRemove ? `${lineToRemove.code ? lineToRemove.code + " · " : ""}${lineToRemove.name}` : ""}
+        confirmLabel="Quitar"
+        onConfirm={() => {
+          if (!lineToRemove) return;
+          setLines((prev) => prev.filter((x) => x.key !== lineToRemove.key));
+        }}
+      />
     </div>
   );
 }
