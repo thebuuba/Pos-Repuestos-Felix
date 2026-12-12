@@ -3,6 +3,7 @@ import { useMemo } from "react";
 import { useLocation } from "react-router-dom";
 import { usePosStore } from "../../data/pos-context.jsx";
 import { balanceOf } from "../../lib/accounts.js";
+import { APP_VERSION } from "../../lib/app-version.js";
 import { needsRestock } from "./inventory-table.jsx";
 import { cn } from "../../lib/utils.js";
 import { Link } from "react-router-dom";
@@ -338,6 +339,17 @@ function AppSidebar({ onNavigate, onPreloadRoute, collapsed = false, onToggle, t
             className="flex-1 overflow-y-auto px-3 pb-4 pt-3"
           />
         </>
+      )}
+      {APP_VERSION && (
+        <footer
+          data-app-version={APP_VERSION}
+          className={cn(
+            "shrink-0 py-3 text-[11px] text-muted-foreground tabular-nums",
+            collapsed ? "px-1 text-center" : "px-6",
+          )}
+        >
+          {collapsed ? `v${APP_VERSION}` : `Félix POS · v${APP_VERSION}`}
+        </footer>
       )}
     </div>
   );

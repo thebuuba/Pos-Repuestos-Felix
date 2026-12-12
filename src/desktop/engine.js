@@ -352,16 +352,29 @@ export class DesktopEngine {
         let reply;
         try { reply = await remote('/api/sync/operations', { method: 'POST', body: envelope, key: envelope.operationId, receiptOnly: true, backupVersion: inferWireBackupVersion(envelope) }); }
         catch (error) {
-          if (
-            error.status === 404 &&
-            envelope.method === 'DELETE' &&
-            (/^\/api\/compras-espera\/[1-9]\d*$/.test(envelope.path) || /^\/api\/espera\/[1-9]\d*$/.test(envelope.path))
-          ) {
+          const isHoldPath = /^\/api\/compras-espera\/[1-9]\d*$/.test(envelope.path) || /^\/api\/espera\/[1-9]\d*$/.test(envelope.path);
+          if (error.status === 404 && isHoldPath && (envelope.method === 'DELETE' || envelope.method === 'PUT')) {
             await this.serial(() => {
               assertActor();
               this.ledger.transaction(() => {
-                this.ledger.database.prepare("UPDATE operations SET status='synced',receipt=?,error=NULL WHERE operation_id=?")
-                  .run(JSON.stringify({ operationId: envelope.operationId, deviceId: envelope.deviceId, sequence: envelope.sequence, skippedStaleDelete: true }), operation.operation_id);
+                if (envelope.method === 'DELETE') {
+                  this.ledger.database.prepare("UPDATE operations SET status='synced',receipt=?,error=NULL WHERE operation_id=?")
+                    .run(JSON.stringify({ operationId: envelope.operationId, deviceId: envelope.deviceId, sequence: envelope.sequence, skippedStaleDelete: true }), operation.operation_id);
+                } else {
+                  const archiveRecord = {
+                    id: randomUUID(),
+                    date: new Date().toISOString(),
+                    actorId: actor.id,
+                    deviceId: this.ledger.get('deviceId'),
+                    databaseId: this.ledger.get('databaseId'),
+                    operationIds: [operation.operation_id],
+                    operations: [operation],
+                    singleConflict: true,
+                    autoResolvedReason: 'hold_already_closed',
+                  };
+                  this.ledger.database.prepare('INSERT INTO reconciliation_archives VALUES(?,?)').run(archiveRecord.id, JSON.stringify(archiveRecord));
+                  this.ledger.database.prepare("UPDATE operations SET status='archived',error=NULL WHERE operation_id=?").run(operation.operation_id);
+                }
                 this.ledger.database.prepare("UPDATE operations SET wire=NULL WHERE sequence>? AND status IN ('pending','conflict')")
                   .run(operation.sequence);
                 this.ledger.set('streamStart', operation.sequence);

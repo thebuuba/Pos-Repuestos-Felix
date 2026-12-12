@@ -145,7 +145,8 @@ test('Compra en espera eliminada en otro equipo se auto-omite en DELETE y puede 
   assert.equal(st1.pending, 0, `DELETE 404 de compra en espera debe auto-resolverse y dejar sincronizar el movimiento siguiente (${JSON.stringify(st1)} | ${JSON.stringify(engine.ledger.pending())})`);
   assert.equal(st1.connection, 'online');
 
-  // Caso 2: Otro equipo retira holdPut, mientras este equipo offline la edita (PUT -> 404 conflicto) y luego registra otro movimiento válido
+  // Caso 2: Otro equipo retira holdPut, mientras este equipo offline la edita (PUT -> 404) y luego registra otro movimiento válido.
+  // El PUT 404 sobre borrador en espera ya cerrado se auto-archiva y deja sincronizar el movimiento siguiente sin bloquear la cola.
   await writeOperation(cloud, 'DELETE', `/api/compras-espera/${holdPut.result.id}`, {
     databaseId, version: 1,
   }, randomUUID(), 'Prueba', actor);
@@ -158,18 +159,41 @@ test('Compra en espera eliminada en otro equipo se auto-omite en DELETE y puede 
   }, randomUUID(), actor);
 
   const st2 = await engine.synchronize(remote, actor);
-  assert.equal(st2.connection, 'conflict');
-  assert.equal(st2.pending, 2);
+  assert.equal(st2.pending, 0, 'PUT 404 de compra en espera cerrada debe auto-archivarse y dejar sincronizar la cola');
+  assert.equal(st2.connection, 'online');
+  assert.equal(engine.ledger.archives().length, 1);
+  assert.equal(engine.ledger.archives()[0].autoResolvedReason, 'hold_already_closed');
+  assert.equal((await readSnapshot(cloud, 'Prueba')).state.caja.summary.expected, 63);
+
+  // Caso 3: Un conflicto real (409 versión desactualizada en artículo) sí se detiene como conflicto, y discardConflict() permite omitir solo ese conflicto sin perder la cola.
+  const prod = await writeOperation(cloud, 'POST', '/api/productos', {
+    databaseId, codigo: 'CONF-409', nombre: 'Pieza conflicto', costo: '10', precio1: '20', precio2: '15', precio3: '12', stock: '5',
+  }, randomUUID(), 'Prueba', actor);
+  await engine.synchronize(remote, actor);
+  // Otro equipo edita el artículo (sube versión de 1 a 2)
+  await writeOperation(cloud, 'PUT', `/api/productos/${prod.result.id}`, {
+    databaseId, version: 1, codigo: 'CONF-409', nombre: 'Pieza editada en PC 1', costo: '10', precio1: '25', precio2: '15', precio3: '12', stock: '5',
+  }, randomUUID(), 'Prueba', actor);
+
+  await engine.write('PUT', `/api/productos/${prod.result.id}`, {
+    databaseId, version: 1, codigo: 'CONF-409', nombre: 'Pieza editada offline PC 2', costo: '10', precio1: '22', precio2: '15', precio3: '12', stock: '5',
+  }, randomUUID(), actor);
+  await engine.write('POST', '/api/caja/movimiento', {
+    databaseId, cajaId: cash.result.id, version: 3, tipo: 'entrada', monto: '7', concepto: 'Movimiento posterior a 409',
+  }, randomUUID(), actor);
+
+  const st3 = await engine.synchronize(remote, actor);
+  assert.equal(st3.connection, 'conflict');
+  assert.equal(st3.pending, 2);
   const pendingList = engine.ledger.pending();
   assert.equal(pendingList[0].status, 'conflict');
   assert.equal(pendingList[1].status, 'pending');
 
-  // Omitir solo el conflicto de la compra en espera sin perder el abono/movimiento válido
   await engine.discardConflict(pendingList[0].operation_id, actor);
-  const st3 = await engine.synchronize(remote, actor);
-  assert.equal(st3.pending, 0, 'Al descartar solo el conflicto, la operación siguiente debe sincronizarse');
-  assert.equal(st3.connection, 'online');
-  assert.equal(engine.ledger.archives().length, 1);
-  assert.equal(engine.ledger.archives()[0].singleConflict, true);
-  assert.equal((await readSnapshot(cloud, 'Prueba')).state.caja.summary.expected, 63);
+  const st4 = await engine.synchronize(remote, actor);
+  assert.equal(st4.pending, 0, 'Al descartar solo el conflicto 409, la operación siguiente debe sincronizarse');
+  assert.equal(st4.connection, 'online');
+  assert.equal(engine.ledger.archives().length, 2);
+  assert.equal(engine.ledger.archives()[1].singleConflict, true);
+  assert.equal((await readSnapshot(cloud, 'Prueba')).state.caja.summary.expected, 70);
 });

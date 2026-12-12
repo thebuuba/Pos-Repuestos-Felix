@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export async function buildOperational(outdir = 'dist/operational') {
+  const { version: appVersion } = JSON.parse(await readFile(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8'));
   const destination = path.resolve(outdir);
   await rm(path.join(destination, 'assets', 'pwa'), { recursive: true, force: true });
   await mkdir(destination, { recursive: true });
@@ -14,7 +15,7 @@ export async function buildOperational(outdir = 'dist/operational') {
     bundle: true, format: 'esm', target: 'es2022', jsx: 'automatic', minify: true, splitting: true, metafile: true,
     chunkNames: 'assets/pwa/chunk-[hash]',
     assetNames: 'assets/fonts/[name]', publicPath: '/', loader: { '.woff2': 'file', '.png': 'file' },
-    define: { 'process.env.NODE_ENV': '"production"' }, logLevel: 'silent',
+    define: { 'process.env.NODE_ENV': '"production"', '__APP_VERSION__': JSON.stringify(appVersion) }, logLevel: 'silent',
   });
   await rename(path.join(destination, 'app.css'), path.join(destination, 'styles.css'));
   await mkdir(path.join(destination, 'assets/brand'), { recursive: true });

@@ -8,6 +8,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { LayoutGrid } from "lucide-react";
 import { toast as ue } from "sonner";
 import { NAV_GROUPS } from "../data/navigation.js";
+import { APP_VERSION } from "../lib/app-version.js";
 import { usePosStore } from "../data/pos-context.jsx";
 import { openPhysicalCashDrawer } from "../data/cash-drawer.js";
 import { handleGlobalListArrowKeyDown } from "../data/list-arrow-navigation.js";
@@ -318,6 +319,11 @@ function PosLayout({ children, preloadRoute = null }) {
           <SidebarNav touch cards excludePaths={QUICK_LINK_PATHS} aria-label="Todos los módulos" className="mt-5"
             onPreloadRoute={preloadRoute}
             onNavigate={() => { closeMenu(); window.scrollTo(0, 0); }} />
+          {APP_VERSION && (
+            <footer data-app-version={APP_VERSION} className="mt-6 text-center text-[11px] text-muted-foreground tabular-nums">
+              Félix POS · v{APP_VERSION}
+            </footer>
+          )}
         </div>
       </section>}
       <nav className="mobile-bottom-nav" aria-label="Navegación rápida">

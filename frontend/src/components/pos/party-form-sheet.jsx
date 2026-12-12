@@ -1,9 +1,12 @@
 // Recovered from the approved Polymet reference; see docs/design/polymet-reference.json.
-import { Sheet } from "../ui/sheet.jsx";
-import { SheetContent } from "../ui/sheet.jsx";
-import { SheetHeader } from "../ui/sheet.jsx";
-import { SheetTitle } from "../ui/sheet.jsx";
-import { SheetDescription } from "../ui/sheet.jsx";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from "../ui/dialog.jsx";
 import { Field } from "./form-field.jsx";
 import { Select } from "../ui/select.jsx";
 import { SelectTrigger } from "../ui/select.jsx";
@@ -12,7 +15,6 @@ import { SelectValue } from "../ui/select.jsx";
 import { SelectContent } from "../ui/select.jsx";
 import { SelectItem } from "../ui/select.jsx";
 import { Input } from "../ui/input.jsx";
-import { SheetFooter } from "../ui/sheet.jsx";
 import { Button } from "../ui/button.jsx";
 import { useEffect } from "react";
 import { useState, useRef } from "react";
@@ -42,19 +44,25 @@ function PartyFormSheet({
   }, [open]);
   const missing = fields.filter((f) => f.required && !values[f.key]?.trim());
   return (
-    <Sheet open={open} onOpenChange={value => { if (!busy.current) onOpenChange(value); }}>
-      <SheetContent className="flex w-full flex-col gap-0 p-0 sm:max-w-md">
-        <SheetHeader className="border-b border-border px-6 py-5 text-left">
-          <SheetTitle>{title}</SheetTitle>
-          <SheetDescription>{description}</SheetDescription>
-        </SheetHeader>
-        <fieldset disabled={sending || !!retry.current} className="grid flex-1 grid-cols-2 content-start gap-4 overflow-y-auto px-6 py-5">
+    <Dialog open={open} onOpenChange={value => { if (!busy.current) onOpenChange(value); }}>
+      <DialogContent
+        className="max-w-lg overflow-y-auto rounded-2xl p-6"
+        style={{ width: "calc(100vw - 2rem)", maxHeight: "calc(100dvh - 2rem)", borderRadius: "1rem" }}
+        closeDisabled={sending}
+      >
+        <DialogHeader className="min-w-0 border-b border-border pb-4 pr-6 text-left">
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
+        </DialogHeader>
+        <fieldset disabled={sending || !!retry.current} className="grid min-w-0 gap-3 sm:grid-cols-2">
           {fields.map((f, i) => (
             <Field
               htmlFor={"party-" + f.key}
               label={f.label}
               hint={f.hint}
-              className={f.span === 1 ? "col-span-1" : "col-span-2"}
+              className={f.fullWidth || f.key === "name" || f.key === "address" || f.span === 2
+                ? "min-w-0 sm:col-span-2"
+                : "min-w-0"}
               error={tried && missing.includes(f) ? "Requerido" : undefined}
               key={f.key}
             >
@@ -99,8 +107,8 @@ function PartyFormSheet({
             </Field>
           ))}
         </fieldset>
-        {error && <p role="alert" className="px-6 pb-3 text-sm text-primary">{error}</p>}
-        <SheetFooter className="gap-2 border-t border-border px-6 py-4 sm:space-x-0">
+        {error && <p role="alert" className="break-words text-sm text-primary">{error}</p>}
+        <DialogFooter className="gap-2 border-t border-border pt-4 sm:space-x-0">
           <Button
             variant="outline"
             className="h-11 rounded-xl bg-card"
@@ -127,9 +135,9 @@ function PartyFormSheet({
           >
             {sending ? "Guardando…" : retry.current ? "Reintentar" : submitLabel}
           </Button>
-        </SheetFooter>
-      </SheetContent>
-    </Sheet>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 export { PartyFormSheet };

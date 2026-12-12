@@ -57,16 +57,17 @@ var FIELDS = [
     placeholder: "cliente@correo.com",
   },
   {
-    key: "address",
-    label: "Dirección",
-    placeholder: "Calle, sector, ciudad",
-  },
-  {
     key: "creditLimit",
     label: "Límite de crédito RD$",
     type: "number",
     placeholder: "0",
     hint: "0 = solo contado",
+  },
+  {
+    key: "address",
+    label: "Dirección (opcional)",
+    placeholder: "Calle, sector o ciudad",
+    fullWidth: true,
   },
 ];
 function initials(name) {
@@ -260,6 +261,7 @@ function CustomersPage() {
                       <td className="px-3 py-3 text-muted-foreground">
                         <p>{c.phone || "—"}</p>
                         {c.email && <p className="text-xs">{c.email}</p>}
+                        {c.address && <p className="max-w-xs break-words text-xs">{c.address}</p>}
                       </td>
                       <td className="px-3 py-3 text-right tabular-nums">
                         <p className="font-medium">
@@ -423,6 +425,12 @@ function CustomersPage() {
                   )}
                 </SheetDescription>
               </SheetHeader>
+              {detailCustomer.address && (
+                <div className="mt-4 min-w-0">
+                  <p className="text-xs font-medium text-muted-foreground">Dirección</p>
+                  <p className="mt-1 break-words text-sm">{detailCustomer.address}</p>
+                </div>
+              )}
               <div className="mt-5 grid grid-cols-2 gap-3">
                 <div className="rounded-xl bg-accent p-3">
                   <p className="text-xs text-accent-foreground/80">
