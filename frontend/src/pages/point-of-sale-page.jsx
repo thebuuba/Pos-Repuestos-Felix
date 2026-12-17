@@ -328,6 +328,7 @@ function PointOfSalePage() {
         cart={
           <CartTable
             lines={lines}
+            total={totals.total}
             onQuantityChange={(key, quantity) =>
               setItems((prev) =>
                 prev.map((i) =>
@@ -896,6 +897,7 @@ export function OperationalPointOfSalePage() {
             <CartTable
               operational
               lines={lines}
+              total={totals.total}
               onQuantityChange={(key, quantity, meta) => {
                 const item = items.find((row) => row.key === key);
                 if (!item) return false;

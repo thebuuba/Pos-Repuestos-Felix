@@ -24,7 +24,7 @@ import { Camera } from "lucide-react";
 import { BarcodeCameraDialog } from "./barcode-camera-dialog.jsx";
 import { CatalogBrowserDialog } from "./catalog-browser-dialog.jsx";
 import { createKeyboardScan, productForBarcode } from "../../data/barcode-scanner.js";
-import { countMatchingProducts, searchTopProducts } from "../../data/product-search.js";
+import { searchTopProducts } from "../../data/product-search.js";
 import { useScanFeedback } from "../../data/use-scan-feedback.js";
 import { focusFirstSelector, hasOpenModal, isEditableElement, isTouchMobile } from "../../data/keyboard-shortcuts.js";
 function ProductSearchBar({
@@ -58,6 +58,9 @@ function ProductSearchBar({
   const inputRef = useRef(null);
   const wrapRef = useRef(null);
   const optionRefs = useRef([]);
+  const catalogListRef = useRef(null);
+  const [firstVisibleRow, setFirstVisibleRow] = useState(0);
+  const [listMetrics, setListMetrics] = useState({ rowHeight: 64, height: 460 });
   const keyboardNavRef = useRef(false);
   const keyboardScanRef = useRef(createKeyboardScan());
   const typedByHumanRef = useRef(false);
@@ -150,7 +153,7 @@ function ProductSearchBar({
   const deferredQuery = products.length > 400 ? deferredRawQuery : query;
   const results = useMemo(
     () =>
-      searchTopProducts(products, deferredQuery, operational ? 12 : 6, {
+      searchTopProducts(products, deferredQuery, operational ? products.length : 6, {
         preferInStock: operational,
         onlyInStock: operational && onlyInStock,
         sortBy: operational ? effectiveSortBy : "relevance",
@@ -158,17 +161,55 @@ function ProductSearchBar({
       }),
     [products, deferredQuery, operational, onlyInStock, effectiveSortBy, sortDir],
   );
-  const totalMatches = useMemo(
-    () => (operational && deferredQuery.trim() ? countMatchingProducts(products, deferredQuery, "all", { onlyInStock }) : 0),
-    [products, deferredQuery, operational, onlyInStock],
-  );
+  const virtualized = operational && results.length > 60;
+  const windowStart = virtualized
+    ? Math.max(0, Math.min(firstVisibleRow, results.length - 1) - 10)
+    : 0;
+  const windowEnd = virtualized
+    ? Math.min(results.length, windowStart + Math.ceil(listMetrics.height / listMetrics.rowHeight) + 21)
+    : results.length;
+  useEffect(() => {
+    const list = catalogListRef.current;
+    if (!operational || !open || !list) return undefined;
+    const measure = () => {
+      const parsedHeight = Number.parseFloat(getComputedStyle(list).getPropertyValue("--sale-search-row-height"));
+      const rowHeight = Number.isFinite(parsedHeight) && parsedHeight > 0 ? parsedHeight : 48;
+      const height = list.clientHeight > 0 ? list.clientHeight : 460;
+      setListMetrics({ rowHeight, height });
+      setFirstVisibleRow(Math.floor(list.scrollTop / rowHeight));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(list);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [operational, open, results.length]);
+  useEffect(() => {
+    if (!operational) return;
+    if (catalogListRef.current) catalogListRef.current.scrollTop = 0;
+    setFirstVisibleRow(0);
+    setHighlight(0);
+  }, [operational, results]);
   useEffect(() => {
     setHighlight((h) => (results.length === 0 ? 0 : Math.min(h, results.length - 1)));
   }, [results.length]);
   useEffect(() => {
     if (!open || !results.length) return;
+    if (virtualized) {
+      const list = catalogListRef.current;
+      if (!list || !keyboardNavRef.current) return;
+      const top = highlight * listMetrics.rowHeight;
+      const bottom = top + listMetrics.rowHeight;
+      if (top < list.scrollTop) list.scrollTop = top;
+      else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
+      setFirstVisibleRow(Math.floor(list.scrollTop / listMetrics.rowHeight));
+      return;
+    }
     optionRefs.current[highlight]?.scrollIntoView?.({ block: "nearest" });
-  }, [highlight, open, results.length]);
+  }, [highlight, open, results.length, virtualized, listMetrics]);
   const commit = (product, meta = undefined) => {
     if (disabled) return false;
     const target = product ?? results[highlight] ?? results[0];
@@ -256,7 +297,7 @@ function ProductSearchBar({
       // Escritura manual: agrega el artículo resaltado en la lista (p. ej. "343", "y0858", "rolo").
       const liveResults = query === deferredQuery
         ? results
-        : searchTopProducts(products, e.currentTarget.value, operational ? 12 : 6, {
+        : searchTopProducts(products, e.currentTarget.value, operational ? products.length : 6, {
             preferInStock: operational,
             onlyInStock: operational && onlyInStock,
             sortBy: operational ? effectiveSortBy : "relevance",
@@ -376,7 +417,21 @@ function ProductSearchBar({
   if (operational) {
     const showCatalog = open && query.trim().length > 0;
     return (
-      <div ref={wrapRef} className="sale-search-wrap space-y-3">
+      <div ref={wrapRef} className="sale-search-wrap sale-search-compact space-y-2">
+        <style>{`
+          .sale-search-compact .sale-search-catalog-list { --sale-search-row-height: 64px; overflow-anchor: none; }
+          .sale-search-compact .sale-search-result { gap: 4px 8px; padding-block: 4px; min-width: 0; overflow: hidden; }
+          .sale-search-compact .sale-search-result > span { min-width: 0; }
+          .sale-search-compact .sale-search-result > span:nth-child(2) { overflow: hidden; }
+          .sale-search-compact .sale-search-result > span:nth-child(2) > span { line-height: 16px; }
+          .sale-search-compact .sale-search-catalog-list[data-virtualized="true"] > li { box-sizing: border-box; height: var(--sale-search-row-height); }
+          .sale-search-compact .sale-search-catalog-list[data-virtualized="true"] .sale-search-result { height: 100%; }
+          @media (min-width: 1024px) {
+            .sale-search-wrap.sale-search-compact .sale-product-search { padding-block: 8px; row-gap: 6px; column-gap: 8px; }
+            .sale-search-compact .sale-search-row { gap: 6px; }
+            .sale-search-compact .sale-search-catalog-list { --sale-search-row-height: 48px; }
+          }
+        `}</style>
         <div className="sale-product-search grid gap-3 rounded-xl bg-muted/60 p-3 md:items-end">
           {quantityControl}
           {priceLevelControl}
@@ -495,26 +550,9 @@ function ProductSearchBar({
               <span className="font-medium text-foreground">
                 {results.length === 0
                   ? "Sin coincidencias"
-                  : totalMatches > results.length
-                    ? `Mostrando ${results.length} de ${formatNumber(totalMatches)} productos`
-                    : `Catálogo de búsqueda · ${results.length} ${results.length === 1 ? "producto" : "productos"}`}
+                  : `Catálogo de búsqueda · ${formatNumber(results.length)} ${results.length === 1 ? "producto" : "productos"}`}
               </span>
               <div className="flex items-center gap-3">
-                {totalMatches > results.length && (
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => {
-                      setOpen(false);
-                      setCatalogSeed(query.trim());
-                      setCatalogOpen(true);
-                    }}
-                    className="inline-flex items-center gap-1 font-semibold text-primary hover:underline"
-                  >
-                    <BookOpen className="h-3 w-3" />
-                    <span>{`Ver todos (${formatNumber(totalMatches)}) · F2`}</span>
-                  </button>
-                )}
                 <div className="sale-keyboard-hint flex items-center gap-3">
                   <span>{"↑↓ navegar"}</span>
                   <span>{"Enter agregar"}</span>
@@ -611,11 +649,19 @@ function ProductSearchBar({
               </div>
             ) : (
               <ul
+                ref={catalogListRef}
+                data-virtualized={virtualized}
                 className="sale-search-catalog-list divide-y divide-border overflow-y-auto"
+                onScroll={virtualized ? (event) => setFirstVisibleRow(Math.floor(event.currentTarget.scrollTop / listMetrics.rowHeight)) : undefined}
                 onMouseMove={() => { keyboardNavRef.current = false; }}
               >
-                {results.map((p, i) => (
-                  <li key={p.id}>
+                {virtualized && windowStart > 0 && (
+                  <li aria-hidden="true" style={{ height: windowStart * listMetrics.rowHeight, border: 0 }} />
+                )}
+                {results.slice(windowStart, windowEnd).map((p, offset) => {
+                  const i = windowStart + offset;
+                  return (
+                  <li key={p.id} aria-posinset={i + 1} aria-setsize={results.length}>
                     <button
                       type="button"
                       ref={(el) => { optionRefs.current[i] = el; }}
@@ -677,7 +723,11 @@ function ProductSearchBar({
                       </span>
                     </button>
                   </li>
-                ))}
+                  );
+                })}
+                {virtualized && windowEnd < results.length && (
+                  <li aria-hidden="true" style={{ height: (results.length - windowEnd) * listMetrics.rowHeight, border: 0 }} />
+                )}
               </ul>
             )}
             {results.length > 0 && results[highlight] && (

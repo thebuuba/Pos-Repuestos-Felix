@@ -140,7 +140,8 @@ test('E2E v1.2.75: verificación integral de los 16 puntos de actualización en 
     items: [{ productoId: prod1.id, cantidad: '2', nivelPrecio: 'precio1' }],
   }, randomUUID(), 'Prueba', ownerActor);
 
-  const fiveDaysAgo = new Date(Date.now() - 5 * 86400_000).toISOString().slice(0, 10);
+  const bizTodayParts = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Santo_Domingo' }).format(new Date()).split('-').map(Number);
+  const fiveDaysAgo = new Date(Date.UTC(bizTodayParts[0], bizTodayParts[1] - 1, bizTodayParts[2] - 5)).toISOString().slice(0, 10);
   await write('POST', '/api/compras', {
     suplidorId,
     numero: 'FAC-PEND-5D',

@@ -316,6 +316,7 @@ function PurchaseEntryForm({
   const conditionTriggerRef = useRef(null);
   const dueDateRef = useRef(null);
   const codeRef = useRef(null);
+  const suppressCodeEnterUntilRef = useRef(0);
   const qtyRef = useRef(null);
   const minStockRef = useRef(null);
   const listPriceRef = useRef(null);
@@ -1305,7 +1306,7 @@ function PurchaseEntryForm({
     }
   };
   const addLine = () => {
-    if (!canAddLine) return;
+    if (!canAddLine || !entryCodeRef.current.trim()) return;
     const resolvedQty = resolvePurchaseQuantityInput(entry.quantity);
     const resolvedCost = cleanPurchaseDecimal(resolvePurchaseMoneyInput(entry.cost));
     const trimmedList = entry.listPrice.trim();
@@ -1339,6 +1340,11 @@ function PurchaseEntryForm({
       });
     }
     setEntry(EMPTY_ENTRY);
+    entryCodeRef.current = "";
+    suppressCodeEnterUntilRef.current = Date.now() + 350;
+    setProductMenuOpen(false);
+    setProductSelected(false);
+    setProductHighlight(0);
     codeRef.current?.focus();
   };
   const updateLine = (key, patch) =>
@@ -2207,7 +2213,7 @@ function PurchaseEntryForm({
             </Field>
           )}
         </div>
-        <div className="purchase-entry-sticky space-y-4 rounded-xl bg-muted/60 p-3">
+        <div className="purchase-entry-sticky space-y-3 rounded-xl bg-muted/60 px-3 py-2">
           <div className="purchase-entry-top">
             <Field label="Buscar pieza o código nuevo" className="purchase-entry-search">
               <div className="relative">
@@ -2234,12 +2240,19 @@ function PurchaseEntryForm({
                     }, 150);
                   }}
                   onChange={(e) => {
+                    if (e.target.value.trim()) suppressCodeEnterUntilRef.current = 0;
                     onCodeChange(e.target.value);
                     setProductMenuOpen(true);
                     setProductHighlight(0);
                     setProductSelected(false);
                   }}
                   onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      if (Date.now() < suppressCodeEnterUntilRef.current || !entryCodeRef.current.trim() || !e.currentTarget.value.trim()) {
+                        e.preventDefault();
+                        return;
+                      }
+                    }
                     if (productMenuOpen && productResults.length > 0) {
                       if (e.key === "ArrowDown") {
                         e.preventDefault();
@@ -2491,6 +2504,7 @@ function PurchaseEntryForm({
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
+                    if (!entryCodeRef.current.trim()) return;
                     commitEntryListPrice();
                     costRef.current?.focus();
                     costRef.current?.select();
@@ -2524,6 +2538,10 @@ function PurchaseEntryForm({
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
+                    if (!entryCodeRef.current.trim()) {
+                      codeRef.current?.focus();
+                      return;
+                    }
                     commitEntryCost();
                     if (!entry.name.trim() && showNewDescription) {
                       nameRef.current?.focus();
@@ -2941,8 +2959,8 @@ function PurchaseEntryForm({
                       className="border-b border-border last:border-0 transition-colors"
                       key={l.key}
                     >
-                      <td className="purchase-col-article px-3 py-2.5">
-                        <div className="flex flex-wrap items-center gap-1.5">
+                      <td className="purchase-col-article px-3 py-1.5">
+                        <div className="flex flex-wrap items-center gap-1">
                           <p className="font-medium leading-snug">{l.name}</p>
                           {dupGroup && (
                             <span className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-400 tabular-nums">
@@ -3028,7 +3046,7 @@ function PurchaseEntryForm({
                           </>}
                         </div>}
                       </td>
-                      <td className="px-1.5 py-2.5">
+                      <td className="px-1.5 py-1.5">
                         <Input
                           type="text"
                           inputMode="decimal"
@@ -3073,7 +3091,7 @@ function PurchaseEntryForm({
                           className="purchase-col-qty mx-auto h-8 rounded-lg px-2 text-center tabular-nums"
                         />
                       </td>
-                      <td className="px-1.5 py-2.5">
+                      <td className="px-1.5 py-1.5">
                         <Input
                           type="text"
                           inputMode="decimal"
@@ -3103,7 +3121,7 @@ function PurchaseEntryForm({
                           className="purchase-col-min mx-auto h-8 rounded-lg px-2 text-center tabular-nums"
                         />
                       </td>
-                      <td className="px-1.5 py-2.5">
+                      <td className="px-1.5 py-1.5">
                         <Input
                           type="text"
                           inputMode="decimal"
@@ -3144,7 +3162,7 @@ function PurchaseEntryForm({
                           className="purchase-col-money ml-auto h-8 rounded-lg px-2 text-right tabular-nums"
                         />
                       </td>
-                      <td className="px-1.5 py-2.5">
+                      <td className="px-1.5 py-1.5">
                         <Input
                           type="text"
                           inputMode="decimal"
@@ -3184,7 +3202,7 @@ function PurchaseEntryForm({
                         const sug = l.suggested?.[key];
                         const nextField = key === "p2" ? "p1" : null;
                         return (
-                          <td className="px-1.5 py-2.5" key={key}>
+                          <td className="px-1.5 py-1.5" key={key}>
                             <div className="purchase-price-cell">
                               {sug !== undefined ? (
                                 <button
@@ -3253,12 +3271,12 @@ function PurchaseEntryForm({
                           </td>
                         );
                       })}
-                      <td className="px-2.5 py-2.5">
+                      <td className="px-2.5 py-1.5">
                         <div className="purchase-subtotal-cell font-semibold tabular-nums">
                           {l.subtotal === undefined ? "—" : formatMoney(l.subtotal)}
                         </div>
                       </td>
-                      <td className="px-1.5 py-2.5">
+                      <td className="px-1.5 py-1.5">
                         <div className="inline-flex items-center gap-0.5">
                           {onQuickSaveProduct && !l.error && ((existing && l.catalogDirty) || (!existing && l.code?.trim() && l.name?.trim())) && (
                             <Button

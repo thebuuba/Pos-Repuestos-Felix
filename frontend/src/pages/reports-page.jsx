@@ -96,6 +96,28 @@ function ReportsPage() {
           </Fragment>
         }
       />
+      <SalesReportTable
+        key={period}
+        sales={data.inPeriod}
+        allSales={sales}
+        products={products}
+        operational={operational}
+        onReprint={setReprintSale}
+        onReturn={operational && runtime.isOwner && returnSale ? (sale) => setReturnSaleId(sale.id) : undefined}
+        onVoid={
+          operational
+            ? runtime.isOwner
+              ? (sale, reason) =>
+                  voidSale({
+                    databaseId: sale.databaseId,
+                    saleId: sale.id,
+                    version: sale.version,
+                    reason,
+                  })
+              : undefined
+            : (sale) => voidSale(sale.id)
+        }
+      />
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <MiniStat
           icon={Wallet}
@@ -349,28 +371,6 @@ function ReportsPage() {
           </SectionCard>
         </div>
       </div>
-      <SalesReportTable
-        key={period}
-        sales={data.inPeriod}
-        allSales={sales}
-        products={products}
-        operational={operational}
-        onReprint={setReprintSale}
-        onReturn={operational && runtime.isOwner && returnSale ? (sale) => setReturnSaleId(sale.id) : undefined}
-        onVoid={
-          operational
-            ? runtime.isOwner
-              ? (sale, reason) =>
-                  voidSale({
-                    databaseId: sale.databaseId,
-                    saleId: sale.id,
-                    version: sale.version,
-                    reason,
-                  })
-              : undefined
-            : (sale) => voidSale(sale.id)
-        }
-      />
       {operational && returnSale && (
         <SaleReturnDialog
           sale={saleToReturn}

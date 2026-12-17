@@ -287,18 +287,18 @@ function SalesReportTable({ sales, allSales, products = [], onVoid, onReturn, on
             <table className="w-full min-w-[860px] text-sm">
             <thead>
               <tr className="border-y border-border bg-muted/50 text-left text-xs text-muted-foreground">
-                <th className="px-5 py-2.5 font-medium">{"Factura"}</th>
-                <th className="px-3 py-2.5 font-medium">{"Fecha"}</th>
-                <th className="px-3 py-2.5 font-medium">{"Cliente"}</th>
-                <th className="px-3 py-2.5 font-medium">{"Pago"}</th>
-                <th className="px-3 py-2.5 text-right font-medium">
+                <th className="px-5 py-2 font-medium">{"Factura"}</th>
+                <th className="px-3 py-2 font-medium">{"Fecha"}</th>
+                <th className="px-3 py-2 font-medium">{"Cliente"}</th>
+                <th className="px-3 py-2 font-medium">{"Pago"}</th>
+                <th className="px-3 py-2 text-right font-medium">
                   {"ITBIS"}
                 </th>
-                <th className="px-3 py-2.5 text-right font-medium">
+                <th className="px-3 py-2 text-right font-medium">
                   {"Total"}
                 </th>
-                <th className="px-3 py-2.5 font-medium">{"Estado"}</th>
-                <th className="w-24 px-5 py-2.5 text-right font-medium" />
+                <th className="px-3 py-2 font-medium">{"Estado"}</th>
+                <th className="w-24 px-5 py-2 text-right font-medium" />
               </tr>
             </thead>
             <tbody>
@@ -313,7 +313,7 @@ function SalesReportTable({ sales, allSales, products = [], onVoid, onReturn, on
                   onClick={onReprint ? () => onReprint(s) : undefined}
                   key={s.id}
                 >
-                  <td className="px-5 py-3">
+                  <td className="px-5 py-1.5">
                     <p className={cn("font-medium", onReprint && "text-primary hover:underline")}>{s.number}</p>
                     <p className="font-mono text-[11px] text-muted-foreground">
                       {s.ncf ?? s.comprobante}
@@ -324,22 +324,22 @@ function SalesReportTable({ sales, allSales, products = [], onVoid, onReturn, on
                       </p>
                     )}
                   </td>
-                  <td className="px-3 py-3 text-muted-foreground">
+                  <td className="px-3 py-1.5 text-muted-foreground">
                     {formatDateTime(s.createdAt || s.date)}
                   </td>
-                  <td className="max-w-[200px] truncate px-3 py-3">
+                  <td className="max-w-[200px] truncate px-3 py-1.5">
                     {s.customerName}
                   </td>
-                  <td className="px-3 py-3 text-muted-foreground">
+                  <td className="px-3 py-1.5 text-muted-foreground">
                     {paymentLabel(s)}
                   </td>
-                  <td className="px-3 py-3 text-right tabular-nums text-muted-foreground">
+                  <td className="px-3 py-1.5 text-right tabular-nums text-muted-foreground">
                     {formatMoney(s.itbis)}
                   </td>
-                  <td className="px-3 py-3 text-right font-semibold tabular-nums">
+                  <td className="px-3 py-1.5 text-right font-semibold tabular-nums">
                     {formatMoney(s.total)}
                   </td>
-                  <td className="px-3 py-3">
+                  <td className="px-3 py-1.5">
                     <span
                       className={cn(
                         "rounded-full border px-2.5 py-0.5 text-[11px] font-medium capitalize",
@@ -360,7 +360,7 @@ function SalesReportTable({ sales, allSales, products = [], onVoid, onReturn, on
                       </p>
                     )}
                   </td>
-                  <td className="px-5 py-3 text-right">
+                  <td className="px-5 py-1.5 text-right">
                     <div className="inline-flex items-center justify-end gap-1">
                       {onReprint && (
                         <Button

@@ -23,7 +23,7 @@ import { createKeyboardScan, productForBarcode } from "../../data/barcode-scanne
 import { isTouchMobile } from "../../data/keyboard-shortcuts.js";
 import { readRememberedListPrice } from "../../data/purchase-list-price-cache.js";
 
-const DESKTOP_ROW_HEIGHT = 46;
+const DESKTOP_ROW_HEIGHT = 40;
 const MOBILE_CARD_HEIGHT = 166;
 const OVERSCAN = 8;
 

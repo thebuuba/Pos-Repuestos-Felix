@@ -45,7 +45,7 @@ async function copyListToClipboard(text) {
     return false;
   }
 }
-const DESKTOP_ROW_HEIGHT = 60;
+const DESKTOP_ROW_HEIGHT = 46;
 const VIRTUAL_OVERSCAN = 10;
 const MOBILE_BATCH_SIZE = 40;
 const INVENTORY_MEMORY_KEY = "felix-inventory-view:v1";
@@ -995,7 +995,7 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
             <table className="inv-desktop-table w-full text-sm">
             <thead className="inv-sticky-thead">
               <tr className="border-b border-border bg-muted/80 text-left text-xs text-muted-foreground">
-                <th className="px-5 py-2.5 font-medium">
+                <th className="px-5 py-2 font-medium">
                   {connected ? (
                     <div className="inline-flex items-center gap-3">
                       <button type="button" onClick={() => toggleSort("name")} className={cn("inv-sort-btn", sortBy === "name" && "inv-sort-btn-active")}>
@@ -1009,7 +1009,7 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                     </div>
                   ) : "Producto"}
                 </th>
-                <th className="px-3 py-2.5 font-medium">
+                <th className="px-3 py-2 font-medium">
                   {connected ? (
                     <button type="button" onClick={() => toggleSort("category")} className={cn("inv-sort-btn", sortBy === "category" && "inv-sort-btn-active")}>
                       <span>{"Categoría"}</span>
@@ -1017,8 +1017,8 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                     </button>
                   ) : "Categoría"}
                 </th>
-                <th className="px-3 py-2.5 font-medium">{"Ubic."}</th>
-                <th className="px-3 py-2.5 font-medium">
+                <th className="px-3 py-2 font-medium">{"Ubic."}</th>
+                <th className="px-3 py-2 font-medium">
                   {connected ? (
                     <button type="button" onClick={() => toggleSort("stock")} className={cn("inv-sort-btn", sortBy === "stock" && "inv-sort-btn-active")}>
                       <span>{"Existencia"}</span>
@@ -1027,7 +1027,7 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                   ) : "Existencia"}
                 </th>
                 {showCosts && (
-                  <th className="px-3 py-2.5 text-right font-medium">
+                  <th className="px-3 py-2 text-right font-medium">
                     {connected ? (
                       <button type="button" onClick={() => toggleSort("p3")} className={cn("inv-sort-btn ml-auto", sortBy === "p3" && "inv-sort-btn-active")}>
                         <span>{"P/Lista"}</span>
@@ -1037,7 +1037,7 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                   </th>
                 )}
                 {showCosts && (
-                  <th className="px-3 py-2.5 text-right font-medium">
+                  <th className="px-3 py-2 text-right font-medium">
                     {connected ? (
                       <button type="button" onClick={() => toggleSort("cost")} className={cn("inv-sort-btn ml-auto", sortBy === "cost" && "inv-sort-btn-active")}>
                         <span>{"Costo"}</span>
@@ -1046,7 +1046,7 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                     ) : "Costo"}
                   </th>
                 )}
-                <th className="px-3 py-2.5 text-right font-medium">
+                <th className="px-3 py-2 text-right font-medium">
                   {connected ? (
                     <button type="button" onClick={() => toggleSort("p2")} className={cn("inv-sort-btn ml-auto", sortBy === "p2" && "inv-sort-btn-active")}>
                       <span>{"P/Mayor"}</span>
@@ -1054,7 +1054,7 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                     </button>
                   ) : "P/Mayor"}
                 </th>
-                <th className="px-3 py-2.5 text-right font-medium">
+                <th className="px-3 py-2 text-right font-medium">
                   {connected ? (
                     <button type="button" onClick={() => toggleSort("p1")} className={cn("inv-sort-btn ml-auto", sortBy === "p1" && "inv-sort-btn-active")}>
                       <span>{"Detalle"}</span>
@@ -1063,7 +1063,7 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                   ) : "Detalle"}
                 </th>
                 {showCosts && (
-                  <th className="px-3 py-2.5 text-right font-medium">
+                  <th className="px-3 py-2 text-right font-medium">
                     {connected ? (
                       <button type="button" onClick={() => toggleSort("margin")} className={cn("inv-sort-btn ml-auto", sortBy === "margin" && "inv-sort-btn-active")}>
                         <span>{"Margen"}</span>
@@ -1073,7 +1073,7 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                   </th>
                 )}
                 {showActions && (
-                  <th className="w-28 px-5 py-2.5 text-right font-medium">
+                  <th className="w-28 px-5 py-2 text-right font-medium">
                     {"Acciones"}
                   </th>
                 )}
@@ -1110,40 +1110,34 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                     )}
                     key={p.id}
                   >
-                    <td className="px-5 py-2">
-                      <div className="min-w-0" style={{ maxWidth: "min(34vw, 440px)" }}>
-                        <p className="truncate font-medium" title={p.name}>{p.name}</p>
-                        <p className="truncate text-xs text-muted-foreground">
-                          <span className="font-mono">{p.code}</span>
-                          {p.reference && (
-                            <>
-                              {" · "}
-                              <span className="font-mono">
-                                {"Ref. "}
-                                {p.reference}
-                              </span>
-                            </>
-                          )}
-                          {p.brand ? ` · ${p.brand}` : ""}
-                          {recentOutActive && recentInfo && (
-                            <span
-                              className="ml-2 inline-flex items-center gap-1 text-[11px] font-medium text-primary tabular-nums"
-                              title={recentInfo.lastSoldIso ? formatBusinessDateTime(recentInfo.lastSoldIso, "") : undefined}
-                            >
-                              <Clock className="inline h-3 w-3 shrink-0" />
-                              {`${formatNumber(recentInfo.sold30)} vend. (30 d)${recentWhen ? ` · ${recentWhen}` : ""}`}
-                            </span>
-                          )}
-                        </p>
+                    <td className="px-5 py-1.5">
+                      <div className="inv-product-inline flex min-w-0 items-center gap-2 whitespace-nowrap">
+                        <span className="inv-product-code truncate font-mono text-xs text-muted-foreground" title={p.code}>{p.code}</span>
+                        <span className="inv-product-name truncate font-medium" title={p.name}>{p.name}</span>
+                        {p.reference && (
+                          <span className="inv-product-reference truncate font-mono text-xs text-muted-foreground" title={`Ref. ${p.reference}`}>
+                            {`Ref. ${p.reference}`}
+                          </span>
+                        )}
+                        {p.brand && <span className="inv-product-brand truncate text-xs text-muted-foreground" title={p.brand}>{p.brand}</span>}
+                        {recentOutActive && recentInfo && (
+                          <span
+                            className="ml-2 inline-flex items-center gap-1 text-[11px] font-medium text-primary tabular-nums"
+                            title={recentInfo.lastSoldIso ? formatBusinessDateTime(recentInfo.lastSoldIso, "") : undefined}
+                          >
+                            <Clock className="inline h-3 w-3 shrink-0" />
+                            {`${formatNumber(recentInfo.sold30)} vend. (30 d)${recentWhen ? ` · ${recentWhen}` : ""}`}
+                          </span>
+                        )}
                       </div>
                     </td>
-                    <td className="px-3 py-3 text-muted-foreground">
+                    <td className="px-3 py-1.5 text-muted-foreground">
                       {p.category}
                     </td>
-                    <td className="px-3 py-3 font-mono text-xs text-muted-foreground">
+                    <td className="px-3 py-1.5 font-mono text-xs text-muted-foreground">
                       {p.location}
                     </td>
-                    <td className="px-3 py-3">
+                    <td className="px-3 py-1.5">
                       <div className="inv-stock-wrap flex items-center gap-3">
                         <span
                           className={cn(
@@ -1177,28 +1171,28 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                       </div>
                     </td>
                     {showCosts && (
-                      <td className="px-3 py-3 text-right tabular-nums text-muted-foreground">
+                      <td className="px-3 py-1.5 text-right tabular-nums text-muted-foreground">
                         {listVal == null ? "—" : formatUnitMoney(listVal)}
                       </td>
                     )}
                     {showCosts && (
-                      <td className="px-3 py-3 text-right tabular-nums text-muted-foreground">
+                      <td className="px-3 py-1.5 text-right tabular-nums text-muted-foreground">
                         {formatUnitMoney(p.costExact ?? p.cost)}
                       </td>
                     )}
-                    <td className="px-3 py-3 text-right tabular-nums">
+                    <td className="px-3 py-1.5 text-right tabular-nums">
                       {formatUnitMoney(p.pricesExact?.p2 ?? p.prices.p2)}
                     </td>
-                    <td className="px-3 py-3 text-right font-semibold tabular-nums">
+                    <td className="px-3 py-1.5 text-right font-semibold tabular-nums">
                       {formatUnitMoney(p.pricesExact?.p1 ?? p.prices.p1)}
                     </td>
                     {showCosts && (
-                      <td className="px-3 py-3 text-right tabular-nums text-muted-foreground">
+                      <td className="px-3 py-1.5 text-right tabular-nums text-muted-foreground">
                         {margin === null ? "—" : `${margin.toFixed(1)}%`}
                       </td>
                     )}
                     {showActions && (
-                      <td className="px-5 py-3" onClick={(e) => e.stopPropagation()}>
+                      <td className="px-5 py-1.5" onClick={(e) => e.stopPropagation()}>
                         <div className="mobile-touch-controls flex justify-end gap-1">
                           {onPrintBarcode && (
                             <Button

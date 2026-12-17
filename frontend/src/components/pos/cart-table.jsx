@@ -309,7 +309,7 @@ function CartQuantityCell({ line, operational, overStock, onQuantityChange, onRe
 
   if (!operational) {
     return (
-      <td className="sale-cart-quantity px-3 py-3">
+      <td className="sale-cart-quantity px-3 py-1.5">
         <div className="sale-cart-qty-box mx-auto flex h-8 w-[104px] items-center overflow-hidden rounded-lg border border-border">
           <button
             type="button"
@@ -349,153 +349,156 @@ function CartQuantityCell({ line, operational, overStock, onQuantityChange, onRe
   const addParsed = adding ? parseCartQuantityExpression(`+${addDraft}`, line.quantity) : null;
 
   return (
-    <td className="sale-cart-quantity px-3 py-3">
-      {adding ? (
-        <div className="sale-cart-qty-box sale-cart-qty-box-adding mx-auto flex h-8 w-[104px] items-center overflow-hidden rounded-lg border border-primary bg-card">
-          <span
-            aria-hidden="true"
-            className="sale-cart-qty-add-prefix flex h-full w-7 shrink-0 items-center justify-center bg-primary/10 text-sm font-bold text-primary"
-          >
-            {"+"}
-          </span>
-          <input
-            ref={addInputRef}
-            type="text"
-            inputMode="decimal"
-            autoComplete="off"
-            placeholder="0"
-            aria-label={`Sumar cantidad a ${line.product.name}`}
-            value={addDraft}
-            onChange={(e) => {
-              const next = e.target.value;
-              if (/^[0-9]*[.,]?[0-9]{0,2}$/.test(next)) setAddDraft(next);
-            }}
-            onBlur={() => commitAdd({ fromBlur: true })}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                commitAdd({ focusSearchAfter: true });
-              } else if (e.key === "Escape") {
-                e.preventDefault();
-                cancelAddMode();
-              } else if (e.key === "Tab" && !e.ctrlKey && !e.altKey && !e.metaKey) {
-                e.preventDefault();
-                const allQtys = Array.from(document.querySelectorAll(CART_QTY_SELECTOR));
-                const allPrices = Array.from(document.querySelectorAll(".sale-cart-price-input"));
-                const idx = allQtys.indexOf(e.currentTarget);
-                commitAdd({ fromBlur: true });
-                if (!isTouchMobile()) {
-                  if (e.shiftKey) {
-                    const prevTarget = idx > 0 ? (allPrices[idx - 1] ?? allQtys[idx - 1]) : null;
-                    window.setTimeout(() => (prevTarget ? prevTarget.focus() : focusFirstSelector("[data-sale-search]")), 0);
-                  } else {
-                    const samePrice = idx >= 0 ? allPrices[idx] : null;
-                    const nextQty = idx >= 0 && idx + 1 < allQtys.length ? allQtys[idx + 1] : null;
-                    const nextTarget = samePrice ?? nextQty;
-                    window.setTimeout(() => (nextTarget ? nextTarget.focus() : focusFirstSelector("[data-sale-search]")), 0);
-                  }
-                }
-              } else if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === "Backspace" || e.key === "Delete")) {
-                e.preventDefault();
-                addCancelledRef.current = true;
-                closeAddMode();
-                onRemoveLine();
-                focusSaleSearch();
-              }
-            }}
-            className="sale-cart-add-qty-input h-full w-full min-w-0 flex-1 bg-transparent text-center text-sm font-semibold tabular-nums outline-none"
-          />
-          <button
-            type="button"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => commitAdd({ focusSearchAfter: true })}
-            className="sale-cart-qty-btn sale-cart-qty-confirm flex h-full w-7 shrink-0 items-center justify-center text-emerald-700 outline-none hover:bg-emerald-500/10 dark:text-emerald-400"
-            aria-label={`Confirmar suma para ${line.product.name}`}
-            title="Sumar ahora (Enter)"
-          >
-            <Check className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      ) : (
-        <div className="sale-cart-qty-box mx-auto flex h-8 w-[104px] items-center overflow-hidden rounded-lg border border-border">
-          <button
-            type="button"
-            onClick={() =>
-              line.quantity > 1
-                ? onQuantityChange(line.key, (Math.round(line.quantity * 100) - 100) / 100, { stepperDelta: -1 })
-                : onRemoveLine()
-            }
-            className="sale-cart-qty-btn flex h-full w-8 shrink-0 items-center justify-center text-muted-foreground outline-none hover:text-foreground"
-            aria-label="Restar"
-          >
-            <Minus className="h-3.5 w-3.5" />
-          </button>
-          <CartQuantityInput
-            value={line.quantity}
-            label={`Cantidad de ${line.product.name}`}
-            overStock={overStock}
-            onPreviewChange={setEditPreview}
-            onCommit={(nextQty, meta) => onQuantityChange(line.key, nextQty, meta)}
-            onRemoveLine={onRemoveLine}
-          />
-          <button
-            type="button"
-            onClick={() =>
-              onQuantityChange(line.key, (Math.round(line.quantity * 100) + 100) / 100, { stepperDelta: 1 })
-            }
-            className="sale-cart-qty-btn flex h-full w-8 shrink-0 items-center justify-center text-muted-foreground outline-none hover:text-foreground"
-            aria-label="Sumar"
-          >
-            <Plus className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
-      <div className="sale-cart-qty-meta">
+    <td className="sale-cart-quantity px-3 py-1.5">
+      <div className="sale-cart-quantity-controls">
         {adding ? (
-          <>
+          <div className="sale-cart-qty-box sale-cart-qty-box-adding mx-auto flex h-8 w-[104px] items-center overflow-hidden rounded-lg border border-primary bg-card">
+            <span
+              aria-hidden="true"
+              className="sale-cart-qty-add-prefix flex h-full w-7 shrink-0 items-center justify-center bg-primary/10 text-sm font-bold text-primary"
+            >
+              {"+"}
+            </span>
+            <input
+              ref={addInputRef}
+              type="text"
+              inputMode="decimal"
+              autoComplete="off"
+              placeholder="0"
+              aria-label={`Sumar cantidad a ${line.product.name}`}
+              value={addDraft}
+              onChange={(e) => {
+                const next = e.target.value;
+                if (/^[0-9]*[.,]?[0-9]{0,2}$/.test(next)) setAddDraft(next);
+              }}
+              onBlur={() => commitAdd({ fromBlur: true })}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  commitAdd({ focusSearchAfter: true });
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  cancelAddMode();
+                } else if (e.key === "Tab" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+                  e.preventDefault();
+                  const allQtys = Array.from(document.querySelectorAll(CART_QTY_SELECTOR));
+                  const allPrices = Array.from(document.querySelectorAll(".sale-cart-price-input"));
+                  const idx = allQtys.indexOf(e.currentTarget);
+                  commitAdd({ fromBlur: true });
+                  if (!isTouchMobile()) {
+                    if (e.shiftKey) {
+                      const prevTarget = idx > 0 ? (allPrices[idx - 1] ?? allQtys[idx - 1]) : null;
+                      window.setTimeout(() => (prevTarget ? prevTarget.focus() : focusFirstSelector("[data-sale-search]")), 0);
+                    } else {
+                      const samePrice = idx >= 0 ? allPrices[idx] : null;
+                      const nextQty = idx >= 0 && idx + 1 < allQtys.length ? allQtys[idx + 1] : null;
+                      const nextTarget = samePrice ?? nextQty;
+                      window.setTimeout(() => (nextTarget ? nextTarget.focus() : focusFirstSelector("[data-sale-search]")), 0);
+                    }
+                  }
+                } else if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === "Backspace" || e.key === "Delete")) {
+                  e.preventDefault();
+                  addCancelledRef.current = true;
+                  closeAddMode();
+                  onRemoveLine();
+                  focusSaleSearch();
+                }
+              }}
+              className="sale-cart-add-qty-input h-full w-full min-w-0 flex-1 bg-transparent text-center text-sm font-semibold tabular-nums outline-none"
+            />
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => commitAdd({ focusSearchAfter: true })}
+              className="sale-cart-qty-btn sale-cart-qty-confirm flex h-full w-7 shrink-0 items-center justify-center text-emerald-700 outline-none hover:bg-emerald-500/10 dark:text-emerald-400"
+              aria-label={`Confirmar suma para ${line.product.name}`}
+              title="Sumar ahora (Enter)"
+            >
+              <Check className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        ) : (
+          <div className="sale-cart-qty-box mx-auto flex h-8 w-[104px] items-center overflow-hidden rounded-lg border border-border">
+            <button
+              type="button"
+              onClick={() =>
+                line.quantity > 1
+                  ? onQuantityChange(line.key, (Math.round(line.quantity * 100) - 100) / 100, { stepperDelta: -1 })
+                  : onRemoveLine()
+              }
+              className="sale-cart-qty-btn flex h-full w-8 shrink-0 items-center justify-center text-muted-foreground outline-none hover:text-foreground"
+              aria-label="Restar"
+            >
+              <Minus className="h-3.5 w-3.5" />
+            </button>
+            <CartQuantityInput
+              value={line.quantity}
+              label={`Cantidad de ${line.product.name}`}
+              overStock={overStock}
+              onPreviewChange={setEditPreview}
+              onCommit={(nextQty, meta) => onQuantityChange(line.key, nextQty, meta)}
+              onRemoveLine={onRemoveLine}
+            />
+            <button
+              type="button"
+              onClick={() =>
+                onQuantityChange(line.key, (Math.round(line.quantity * 100) + 100) / 100, { stepperDelta: 1 })
+              }
+              className="sale-cart-qty-btn flex h-full w-8 shrink-0 items-center justify-center text-muted-foreground outline-none hover:text-foreground"
+              aria-label="Sumar"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+        <div className="sale-cart-qty-meta">
+          {adding ? (
+            <>
+              <span
+                data-cart-qty-preview="true"
+                className={cn(
+                  "sale-cart-qty-preview tabular-nums",
+                  addParsed && addParsed.numericNext > line.product.stock && "sale-cart-qty-preview-warn",
+                )}
+              >
+                {addParsed
+                  ? `${formatNumber(addParsed.base)} + ${formatNumber(addParsed.delta)} = ${formatNumber(addParsed.numericNext)}`
+                  : `Sumar a ${formatNumber(line.quantity)}`}
+              </span>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={cancelAddMode}
+                className="sale-cart-qty-cancel"
+                aria-label={`Cancelar suma de ${line.product.name}`}
+                title="Cancelar (Esc)"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </>
+          ) : editPreview ? (
             <span
               data-cart-qty-preview="true"
               className={cn(
                 "sale-cart-qty-preview tabular-nums",
-                addParsed && addParsed.numericNext > line.product.stock && "sale-cart-qty-preview-warn",
+                editPreview.numericNext > line.product.stock && "sale-cart-qty-preview-warn",
               )}
             >
-              {addParsed
-                ? `${formatNumber(addParsed.base)} + ${formatNumber(addParsed.delta)} = ${formatNumber(addParsed.numericNext)}`
-                : `Sumar a ${formatNumber(line.quantity)}`}
+              {`${formatNumber(editPreview.base)} + ${formatNumber(editPreview.delta)} = ${formatNumber(editPreview.numericNext)}`}
             </span>
+          ) : (
             <button
               type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={cancelAddMode}
-              className="sale-cart-qty-cancel"
-              aria-label={`Cancelar suma de ${line.product.name}`}
-              title="Cancelar (Esc)"
+              onClick={openAddMode}
+              className="sale-cart-qty-add-trigger"
+              aria-label={`Sumar más cantidad a ${line.product.name}`}
+              title={`Sumar más unidades a las ${formatNumber(line.quantity)} actuales (o escribe +cant. en la casilla)`}
             >
-              <X className="h-3 w-3" />
+              <Plus className="h-3 w-3" />
+              <span className="sale-cart-qty-add-label">{"Sumar"}</span>
             </button>
-          </>
-        ) : editPreview ? (
-          <span
-            data-cart-qty-preview="true"
-            className={cn(
-              "sale-cart-qty-preview tabular-nums",
-              editPreview.numericNext > line.product.stock && "sale-cart-qty-preview-warn",
-            )}
-          >
-            {`${formatNumber(editPreview.base)} + ${formatNumber(editPreview.delta)} = ${formatNumber(editPreview.numericNext)}`}
-          </span>
-        ) : (
-          <button
-            type="button"
-            onClick={openAddMode}
-            className="sale-cart-qty-add-trigger"
-            aria-label={`Sumar más cantidad a ${line.product.name}`}
-            title={`Sumar más unidades a las ${formatNumber(line.quantity)} actuales (o escribe +cant. en la casilla)`}
-          >
-            {"+ Sumar"}
-          </button>
-        )}
+          )}
+        </div>
       </div>
     </td>
   );
@@ -503,6 +506,7 @@ function CartQuantityCell({ line, operational, overStock, onQuantityChange, onRe
 function CartTable({
   operational = false,
   lines,
+  total,
   onQuantityChange,
   onRemoveBatch,
   onPriceChange,
@@ -524,12 +528,17 @@ function CartTable({
   return (
     <>
     <section className="sale-cart overflow-hidden rounded-2xl border border-border bg-card">
-      <div className="sale-cart-heading flex items-center justify-between px-5 py-4">
-        <div className="flex items-center gap-2.5">
+      <div className="sale-cart-heading flex flex-wrap items-center justify-between gap-2 px-5 py-4">
+        <div className="sale-cart-heading-details flex min-w-0 flex-wrap items-center gap-2">
           <h2 className="text-base font-semibold"><span className="sale-desktop-only">Detalle de la factura</span><span className="sale-mobile-only">Productos</span></h2>
           <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
             {lines.length} {lines.length === 1 ? "artículo" : "artículos"}
           </span>
+          {lines.length > 0 && (
+            <span data-cart-header-total="true" className="sale-cart-header-total rounded-full bg-accent px-2 py-0.5 text-xs font-semibold tabular-nums text-accent-foreground">
+              Total: {formatMoney(total)}
+            </span>
+          )}
         </div>
         {lines.length > 0 && (
           <Button
@@ -562,20 +571,20 @@ function CartTable({
           <table className="w-full min-w-[720px] text-sm">
             <thead>
               <tr className="border-y border-border bg-muted/50 text-left text-xs font-medium text-muted-foreground">
-                <th className="px-5 py-2.5 font-medium">{"Producto"}</th>
-                <th className="px-3 py-2.5 text-center font-medium">
+                <th className="px-5 py-2 font-medium">{"Producto"}</th>
+                <th className="px-3 py-2 text-center font-medium">
                   {"Cant."}
                 </th>
-                <th className="px-3 py-2.5 text-right font-medium">
+                <th className="px-3 py-2 text-right font-medium">
                   {"Precio unit."}
                 </th>
-                <th className="px-3 py-2.5 text-right font-medium">
+                <th className="px-3 py-2 text-right font-medium">
                   {"ITBIS"}
                 </th>
-                <th className="px-3 py-2.5 text-right font-medium">
+                <th className="px-3 py-2 text-right font-medium">
                   {"Subtotal"}
                 </th>
-                <th className="w-12 px-3 py-2.5" />
+                <th className="w-12 px-3 py-2" />
               </tr>
             </thead>
             <tbody>
@@ -586,72 +595,72 @@ function CartTable({
                     className="border-b border-border last:border-0 hover:bg-muted/30"
                     key={line.key}
                   >
-                    <td className="sale-cart-product px-5 py-3">
-                      <div className="pos-hover-desc-anchor" title={line.product.name}>
-                        <p className="font-medium text-foreground">
-                          {line.product.name}
-                        </p>
-                        <div className="pos-hover-desc-pop" role="tooltip" data-cart-hover-desc="true">
-                          <p className="font-semibold text-foreground">{line.product.name}</p>
-                          <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
-                            {line.product.code}
-                            {line.product.reference ? ` · Ref. ${line.product.reference}` : ""}
-                            {line.product.brand ? ` · ${line.product.brand}` : ""}
-                          </p>
-                        </div>
-                      </div>
-                      <div className="mt-0.5 flex items-center gap-2 text-xs text-muted-foreground">
-                        <span className="font-mono">{line.product.code}</span>
-                        {line.product.reference && (
-                          <span className="font-mono text-[11px] text-muted-foreground">
-                            {"Ref. "}
-                            {line.product.reference}
-                          </span>
-                        )}
-                        <span className="rounded bg-muted px-1 text-[10px] font-semibold">
-                          {LEVEL_LABEL[line.priceLevel]}
-                        </span>
-                        {overStock && (
-                          <span className="inline-flex items-center gap-1 font-medium text-amber-600 dark:text-amber-400">
-                            <TriangleAlert className="h-3 w-3" />
-                            {"Solo "}
-                            {line.product.stock}
-                            {" en stock"}
-                          </span>
-                        )}
-                        {staleByKey?.[line.key] && (
-                          <span
-                            data-stale-line={line.key}
-                            className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300"
-                          >
-                            <TriangleAlert className="h-3 w-3 shrink-0" />
-                            {staleByKey[line.key].label}
-                          </span>
-                        )}
-                      </div>
-                      {Array.isArray(line.batches) && line.batches.length >= 2 && (
-                        <div className="sale-cart-batches" aria-label={`Bloques sumados de ${line.product.name}`}>
-                          {line.batches.map((qty, idx) => (
-                            <span key={`${line.key}-b-${idx}`} className="inline-flex items-center gap-1">
-                              {idx > 0 && <span className="sale-cart-batch-plus" aria-hidden="true">{"+"}</span>}
-                              <span className="sale-cart-batch-chip tabular-nums" data-cart-batch-chip="true">
-                                <span>{formatNumber(qty)}</span>
-                                {operational && onRemoveBatch && (
-                                  <button
-                                    type="button"
-                                    onClick={() => onRemoveBatch(line.key, idx)}
-                                    className="sale-cart-batch-remove"
-                                    aria-label={`Quitar bloque ${idx + 1} de ${formatNumber(qty)} en ${line.product.name}`}
-                                    title={`Quitar este bloque (${formatNumber(qty)} uds.)`}
-                                  >
-                                    <X className="h-3 w-3" />
-                                  </button>
-                                )}
-                              </span>
+                    <td className="sale-cart-product px-5 py-1.5">
+                      <div className="sale-cart-product-content">
+                        <div className="sale-cart-product-info flex min-w-0 items-center gap-2 whitespace-nowrap">
+                          <span className="sale-cart-product-code font-mono text-xs text-muted-foreground" title={line.product.code}>{line.product.code}</span>
+                          <div className="pos-hover-desc-anchor sale-cart-product-name" title={line.product.name}>
+                            <p className="truncate font-medium text-foreground">{line.product.name}</p>
+                            <div className="pos-hover-desc-pop" role="tooltip" data-cart-hover-desc="true">
+                              <p className="font-semibold text-foreground">{line.product.name}</p>
+                              <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+                                {line.product.code}
+                                {line.product.reference ? ` · Ref. ${line.product.reference}` : ""}
+                                {line.product.brand ? ` · ${line.product.brand}` : ""}
+                              </p>
+                            </div>
+                          </div>
+                          {line.product.reference && (
+                            <span className="sale-cart-product-reference truncate font-mono text-[11px] text-muted-foreground" title={`Ref. ${line.product.reference}`}>
+                              {"Ref. "}
+                              {line.product.reference}
                             </span>
-                          ))}
+                          )}
+                          <span className="rounded bg-muted px-1 text-[10px] font-semibold">
+                            {LEVEL_LABEL[line.priceLevel]}
+                          </span>
+                          {overStock && (
+                            <span className="inline-flex items-center gap-1 font-medium text-amber-600 dark:text-amber-400">
+                              <TriangleAlert className="h-3 w-3" />
+                              {"Solo "}
+                              {line.product.stock}
+                              {" en stock"}
+                            </span>
+                          )}
+                          {staleByKey?.[line.key] && (
+                            <span
+                              data-stale-line={line.key}
+                              className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300"
+                            >
+                              <TriangleAlert className="h-3 w-3 shrink-0" />
+                              {staleByKey[line.key].label}
+                            </span>
+                          )}
                         </div>
-                      )}
+                        {Array.isArray(line.batches) && line.batches.length >= 2 && (
+                          <div className="sale-cart-batches" aria-label={`Bloques sumados de ${line.product.name}`}>
+                            {line.batches.map((qty, idx) => (
+                              <span key={`${line.key}-b-${idx}`} className="inline-flex items-center gap-1">
+                                {idx > 0 && <span className="sale-cart-batch-plus" aria-hidden="true">{"+"}</span>}
+                                <span className="sale-cart-batch-chip tabular-nums" data-cart-batch-chip="true">
+                                  <span>{formatNumber(qty)}</span>
+                                  {operational && onRemoveBatch && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onRemoveBatch(line.key, idx)}
+                                      className="sale-cart-batch-remove"
+                                      aria-label={`Quitar bloque ${idx + 1} de ${formatNumber(qty)} en ${line.product.name}`}
+                                      title={`Quitar este bloque (${formatNumber(qty)} uds.)`}
+                                    >
+                                      <X className="h-3 w-3" />
+                                    </button>
+                                  )}
+                                </span>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                     </td>
                     <CartQuantityCell
                       line={line}
@@ -660,7 +669,7 @@ function CartTable({
                       onQuantityChange={onQuantityChange}
                       onRemoveLine={() => removeLine(line.key)}
                     />
-                    <td className="sale-cart-price px-3 py-3 text-right tabular-nums text-muted-foreground" data-label="Precio">
+                    <td className="sale-cart-price px-3 py-1.5 text-right tabular-nums text-muted-foreground" data-label="Precio">
                       {operational && onPriceChange ? (
                         <div className="sale-cart-price-wrap">
                           <CartPriceInput
@@ -704,13 +713,13 @@ function CartTable({
                         formatUnitMoney(line.unitPrice)
                       )}
                     </td>
-                    <td className="sale-cart-tax px-3 py-3 text-right tabular-nums text-muted-foreground" data-label="ITBIS">
+                    <td className="sale-cart-tax px-3 py-1.5 text-right tabular-nums text-muted-foreground" data-label="ITBIS">
                       {formatMoney(line.itbis)}
                     </td>
-                    <td className="sale-cart-subtotal px-3 py-3 text-right font-semibold tabular-nums" data-label="Subtotal">
+                    <td className="sale-cart-subtotal px-3 py-1.5 text-right font-semibold tabular-nums" data-label="Subtotal">
                       {formatMoney(line.subtotal)}
                     </td>
-                    <td className="sale-cart-remove px-3 py-3 text-right">
+                    <td className="sale-cart-remove px-3 py-1.5 text-right">
                       <Button
                         variant="ghost"
                         size="icon"

@@ -390,7 +390,7 @@ function AccountsView({
               <thead>
                 <tr className="border-y border-border bg-muted/50 text-left text-xs text-muted-foreground">
                   {canMultiSelect && (
-                    <th className="w-12 py-2.5 pl-4 pr-2 text-center align-middle">
+                    <th className="w-12 py-2 pl-4 pr-2 text-center align-middle">
                       <div className="flex items-center justify-center">
                         <button
                           type="button"
@@ -416,20 +416,20 @@ function AccountsView({
                       </div>
                     </th>
                   )}
-                  <th className={cn("py-2.5 font-medium", canMultiSelect ? "px-2" : "px-5")}>{"Documento"}</th>
-                  <th className="px-3 py-2.5 font-medium">{partyLabel}</th>
-                  <th className="px-3 py-2.5 font-medium">{"Vence"}</th>
-                  <th className="px-3 py-2.5 font-medium">{"Estado"}</th>
-                  <th className="px-3 py-2.5 text-right font-medium">
+                  <th className={cn("py-2 font-medium", canMultiSelect ? "px-2" : "px-5")}>{"Documento"}</th>
+                  <th className="px-3 py-2 font-medium">{partyLabel}</th>
+                  <th className="px-3 py-2 font-medium">{"Vence"}</th>
+                  <th className="px-3 py-2 font-medium">{"Estado"}</th>
+                  <th className="px-3 py-2 text-right font-medium">
                     {"Monto"}
                   </th>
-                  <th className="px-3 py-2.5 text-right font-medium">
+                  <th className="px-3 py-2 text-right font-medium">
                     {"Abonado"}
                   </th>
-                  <th className="px-3 py-2.5 text-right font-medium">
+                  <th className="px-3 py-2 text-right font-medium">
                     {"Balance"}
                   </th>
-                  <th className="px-5 py-2.5 text-right font-medium" />
+                  <th className="px-5 py-2 text-right font-medium" />
                 </tr>
               </thead>
               <tbody>
@@ -448,7 +448,7 @@ function AccountsView({
                       key={d.id}
                     >
                       {canMultiSelect && (
-                        <td className="w-12 py-3 pl-4 pr-2 text-center align-middle">
+                        <td className="w-12 py-1.5 pl-4 pr-2 text-center align-middle">
                           <div className="flex items-center justify-center">
                             {bal > 0 ? (
                               <button
@@ -473,7 +473,7 @@ function AccountsView({
                           </div>
                         </td>
                       )}
-                      <td className={cn("py-3 align-middle", canMultiSelect ? "px-2" : "px-5")}>
+                      <td className={cn("py-1.5 align-middle", canMultiSelect ? "px-2" : "px-5")}>
                         {onViewDocument ? (
                           <button
                             type="button"
@@ -501,13 +501,13 @@ function AccountsView({
                           </>
                         )}
                       </td>
-                      <td className="max-w-[220px] truncate px-3 py-3">
+                      <td className="max-w-[220px] truncate px-3 py-1.5">
                         {partyName(d.partyId)}
                       </td>
-                      <td className="px-3 py-3 text-muted-foreground">
+                      <td className="px-3 py-1.5 text-muted-foreground">
                         {d.dueDate ? formatDate(d.dueDate) : "Sin vencimiento registrado"}
                       </td>
-                      <td className="px-3 py-3">
+                      <td className="px-3 py-1.5">
                         {bal === 0 ? (
                           <span className="rounded-full border border-emerald-600/40 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
                             {"Saldada"}
@@ -535,7 +535,7 @@ function AccountsView({
                           </span>
                         )}
                       </td>
-                      <td className="px-3 py-3 text-right tabular-nums text-muted-foreground">
+                      <td className="px-3 py-1.5 text-right tabular-nums text-muted-foreground">
                         <span>{formatMoney(d.amount)}</span>
                         {(d.discount ?? 0) > 0 && (
                           <p className="text-[11px] text-primary/80">
@@ -555,7 +555,7 @@ function AccountsView({
                           </p>
                         )}
                       </td>
-                      <td className="px-3 py-3 text-right tabular-nums text-muted-foreground">
+                      <td className="px-3 py-1.5 text-right tabular-nums text-muted-foreground">
                         {(d.payments?.length ?? 0) > 0 ? (
                           <button
                             type="button"
@@ -572,10 +572,10 @@ function AccountsView({
                           formatMoney(d.paid)
                         )}
                       </td>
-                      <td className="px-3 py-3 text-right font-semibold tabular-nums">
+                      <td className="px-3 py-1.5 text-right font-semibold tabular-nums">
                         {formatMoney(bal)}
                       </td>
-                      <td className="px-5 py-3 text-right">
+                      <td className="px-5 py-1.5 text-right">
                         <div className="inline-flex items-center justify-end gap-1.5">
                           {(d.payments?.length ?? 0) > 0 && (
                             <Button
