@@ -1,7 +1,7 @@
 // Recovered from the approved Polymet reference; see docs/design/polymet-reference.json.
 import { TooltipProvider } from "../ui/tooltip.jsx";
 import { Button } from "../ui/button.jsx";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { BrandLogo } from "./brand-logo.jsx";
 import { Search, RefreshCw, Download, Sun, Moon, Box, Users, Truck, ReceiptText, CornerDownLeft, BookOpen } from "lucide-react";
 import { Input } from "../ui/input.jsx";
@@ -15,7 +15,7 @@ import { SalesScanner } from './sales-scanner.jsx';
 import { NotificationsCenter } from "./notifications-center.jsx";
 import { formatMoney, formatNumber } from "../../lib/format.js";
 import { countMatchingProducts, searchTopProducts } from "../../data/product-search.js";
-import { EXTRA_MODULES, MODULE_SHORTCUTS } from "../../data/keyboard-shortcuts.js";
+import { EXTRA_MODULES, MODULE_SHORTCUTS, hasOpenModal, isTouchMobile } from "../../data/keyboard-shortcuts.js";
 
 var dateFormatter = new Intl.DateTimeFormat("es-DO", {
   timeZone: "America/Santo_Domingo",
@@ -49,6 +49,7 @@ function TopBarClock() {
 
 function TopBar({ onBrandClick } = {}) {
   const { runtime, products = [], customers = [], suppliers = [], sales = [] } = usePosStore();
+  const { pathname } = useLocation();
   const navigate = useNavigate();
   const pwa = usePwa();
   const [dark, setDark] = useState(() => document.documentElement.classList.contains('dark'));
@@ -60,6 +61,8 @@ function TopBar({ onBrandClick } = {}) {
   const searchRef = useRef(null);
   const searchBoxRef = useRef(null);
   const optionRefs = useRef([]);
+  const prevPathnameRef = useRef(pathname);
+  const suppressFocusOpenRef = useRef(false);
   const isOperational = Boolean(runtime);
   const syncing = runtime ? runtime.busy : demoSyncing;
   const connected = !runtime || runtime.connection === "connected";
@@ -72,6 +75,19 @@ function TopBar({ onBrandClick } = {}) {
     document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
     if (isOperational) try { localStorage.setItem('felix-theme', dark ? 'dark' : 'light'); } catch { /* Keep the current theme in memory. */ }
   }, [dark, isOperational]);
+  useEffect(() => {
+    if (prevPathnameRef.current === pathname) return undefined;
+    prevPathnameRef.current = pathname;
+    if (pathname === "/ventas" || pathname === "/compras" || isTouchMobile()) return undefined;
+    const raf = window.requestAnimationFrame(() => {
+      if (hasOpenModal()) return;
+      const el = searchRef.current;
+      if (!el || el.offsetParent === null) return;
+      suppressFocusOpenRef.current = true;
+      el.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [pathname]);
   useEffect(() => {
     const onKey = (event) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
@@ -181,7 +197,14 @@ function TopBar({ onBrandClick } = {}) {
             ref={searchRef}
             value={searchQuery}
             onChange={(e) => { setSearchQuery(e.target.value); setHighlight(0); setSearchOpen(true); }}
-            onFocus={() => setSearchOpen(true)}
+            onFocus={() => {
+              if (suppressFocusOpenRef.current) {
+                suppressFocusOpenRef.current = false;
+                return;
+              }
+              setSearchOpen(true);
+            }}
+            onClick={() => setSearchOpen(true)}
             onKeyDown={(e) => {
               const immediate = searchQuery === deferredSearchQuery ? searchResults : buildSearchResults(searchQuery);
               if (e.key === 'ArrowDown') {

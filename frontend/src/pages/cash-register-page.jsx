@@ -12,7 +12,7 @@ import { Lock } from "lucide-react";
 import { LockOpen } from "lucide-react";
 import { Input } from "../components/ui/input.jsx";
 import { toast as ue } from "sonner";
-import { formatCashMoney, formatMoney } from "../lib/format.js";
+import { formatCashMoney, formatMoney, formatWholeCashInput, parseWholeCashInput } from "../lib/format.js";
 import { MoneyDisplay } from "../components/pos/money-display.jsx";
 import { MiniStat } from "../components/pos/section-card.jsx";
 import { Banknote } from "lucide-react";
@@ -107,18 +107,18 @@ function CashRegisterPage() {
     return ALL_OPENING_DENOMINATIONS.filter((d) => !d.optional || enabled.has(d.value));
   }, [optionalBillsKey]);
   const [denomCounts, setDenomCounts] = useState(() => defaultDenomCounts());
-  const [opening, setOpening] = useState(runtime ? String(DEFAULT_OPENING_TOTAL) : "5000");
+  const [opening, setOpening] = useState(runtime ? formatWholeCashInput(DEFAULT_OPENING_TOTAL) : formatWholeCashInput(5000));
   const openingInputRef = useRef(null);
   const updateDenomCount = (denomValue, rawValue) => {
     const clean = rawValue.replace(/[^\d]/g, "").slice(0, 5);
     const next = { ...denomCounts, [denomValue]: clean };
     setDenomCounts(next);
-    setOpening(String(sumDenomCounts(next, visibleOpeningDenominations)));
+    setOpening(formatWholeCashInput(sumDenomCounts(next, visibleOpeningDenominations)));
   };
   const applyDefaultDenoms = () => {
     const next = defaultDenomCounts();
     setDenomCounts(next);
-    setOpening(String(DEFAULT_OPENING_TOTAL));
+    setOpening(formatWholeCashInput(DEFAULT_OPENING_TOTAL));
   };
   const clearDenomsToZero = () => {
     setDenomCounts(zeroDenomCounts());
@@ -151,7 +151,7 @@ function CashRegisterPage() {
     });
     return () => window.cancelAnimationFrame(raf);
   }, [operational, cashSession.open, disabled]);
-  const openingTrimmed = String(opening).trim();
+  const openingTrimmed = parseWholeCashInput(opening);
   const validOpening = /^\d{1,12}$/.test(openingTrimmed) && Number.isSafeInteger(Number(openingTrimmed));
   const openingHasDecimals = openingTrimmed !== "" && !validOpening;
   const sessionMoves = cashMovements.filter(
@@ -301,14 +301,12 @@ function CashRegisterPage() {
             <Input ref={openingInputRef} disabled={disabled}
               aria-label="Fondo inicial"
               data-shortcut-search="true"
-              type="number"
-              min={0}
-              step="1"
+              type="text"
               inputMode="numeric"
               placeholder="0"
               value={opening}
               onFocus={(e) => e.target.select()}
-              onChange={(e) => setOpening(e.target.value)}
+              onChange={(e) => setOpening(formatWholeCashInput(e.target.value))}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !disabled && validOpening) {
                   e.preventDefault();
@@ -390,7 +388,7 @@ function CashRegisterPage() {
               {[2000, 3000, 5000, 1e4].map((a) => (
                 <button disabled={disabled}
                   type="button"
-                  onClick={() => setOpening(String(a))}
+                  onClick={() => setOpening(formatWholeCashInput(a))}
                   className="rounded-lg border border-border px-3 py-1.5 text-xs font-medium tabular-nums text-muted-foreground hover:text-foreground"
                   key={a}
                 >

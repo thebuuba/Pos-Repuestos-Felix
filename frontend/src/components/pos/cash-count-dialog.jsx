@@ -1,8 +1,7 @@
 // Recovered from the approved Polymet reference; see docs/design/polymet-reference.json.
-import { round2 } from "../../lib/format.js";
-import { Input } from "../ui/input.jsx";
-import { formatCashMoney } from "../../lib/format.js";
+import { round2, formatCashMoney, parseWholeCashInput } from "../../lib/format.js";
 import { Dialog } from "../ui/dialog.jsx";
+import { Input } from "../ui/input.jsx";
 import { DialogContent } from "../ui/dialog.jsx";
 import { DialogHeader } from "../ui/dialog.jsx";
 import { DialogTitle } from "../ui/dialog.jsx";
@@ -34,18 +33,18 @@ function CashCountDialog({ open, onOpenChange, expected, onConfirm, disabled = f
       <Input
         disabled={disabled}
         aria-label={`Cantidad de ${d}`}
-        type="number"
-        min={0}
-        step={1}
+        type="text"
+        inputMode="numeric"
         value={counts[d] ?? ""}
-        onChange={(e) =>
+        onChange={(e) => {
+          const clean = parseWholeCashInput(e.target.value);
           setCounts((c) => ({
             ...c,
-            [d]: e.target.value,
-          }))
-        }
+            [d]: clean,
+          }));
+        }}
         placeholder="0"
-        className="h-9 w-20 rounded-lg text-center"
+        className="h-9 w-20 rounded-lg text-center tabular-nums"
       />
       <span className="ml-auto text-xs tabular-nums text-muted-foreground">
         {formatCashMoney(d * (Number(counts[d]) || 0))}

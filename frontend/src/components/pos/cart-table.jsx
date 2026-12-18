@@ -534,22 +534,25 @@ function CartTable({
           <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
             {lines.length} {lines.length === 1 ? "artículo" : "artículos"}
           </span>
-          {lines.length > 0 && (
-            <span data-cart-header-total="true" className="sale-cart-header-total rounded-full bg-accent px-2 py-0.5 text-xs font-semibold tabular-nums text-accent-foreground">
-              Total: {formatMoney(total)}
-            </span>
-          )}
         </div>
         {lines.length > 0 && (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setPendingDelete({ type: "clear" })}
-            className="text-muted-foreground"
-          >
-            <Trash2 />
-            {"Vaciar"}
-          </Button>
+          <div className="sale-cart-heading-actions ml-auto flex flex-wrap items-center justify-end gap-2">
+            <span
+              data-cart-header-total="true"
+              className="sale-cart-header-total rounded-full bg-accent px-3.5 py-1 text-sm font-bold tabular-nums text-accent-foreground sm:text-base"
+            >
+              Total: {formatMoney(total)}
+            </span>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setPendingDelete({ type: "clear" })}
+              className="text-muted-foreground"
+            >
+              <Trash2 />
+              {"Vaciar"}
+            </Button>
+          </div>
         )}
       </div>
       {lines.length === 0 ? (

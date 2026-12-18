@@ -194,9 +194,10 @@ test('E2E v1.2.77: facturas arriba, búsqueda completa, Enter de compras y filas
   await page.locator('[data-sale-search]').press('Escape');
   await addSaleProducts(page, 12);
 
-  // #4: total, badge y título comparten la cabecera y mantienen su orden.
-  const heading = page.locator('.sale-cart-heading-details');
-  const total = heading.locator('[data-cart-header-total="true"]');
+  // #4: total, badge y título comparten la cabecera (total a la derecha).
+  const headingWrap = page.locator('.sale-cart-heading');
+  const heading = headingWrap.locator('.sale-cart-heading-details');
+  const total = headingWrap.locator('[data-cart-header-total="true"]');
   await total.waitFor();
   assert.equal(await total.isVisible(), true);
   assert.match(await total.innerText(), /RD\$\s*600\.00/);
@@ -204,17 +205,22 @@ test('E2E v1.2.77: facturas arriba, búsqueda completa, Enter de compras y filas
   const badge = heading.getByText('12 artículos', { exact: true });
   assert.equal(await title.isVisible(), true);
   assert.equal(await badge.isVisible(), true);
-  const headerOrder = await total.evaluate(element => {
-    const badge = element.previousElementSibling;
-    const title = badge?.previousElementSibling;
-    const rect = element.getBoundingClientRect();
-    const badgeRect = badge?.getBoundingClientRect();
-    const titleRect = title?.getBoundingClientRect();
-    return badge?.textContent.trim() === '12 artículos' && title?.textContent.includes('Detalle de la factura')
+  const headerOrder = await headingWrap.evaluate(wrap => {
+    const titleEl = wrap.querySelector('.sale-cart-heading-details h2');
+    const badgeEl = titleEl?.nextElementSibling;
+    const totalEl = wrap.querySelector('[data-cart-header-total="true"]');
+    const rect = totalEl?.getBoundingClientRect();
+    const badgeRect = badgeEl?.getBoundingClientRect();
+    const titleRect = titleEl?.getBoundingClientRect();
+    return Boolean(
+      badgeEl?.textContent.trim() === '12 artículos'
+      && titleEl?.textContent.includes('Detalle de la factura')
+      && rect && badgeRect && titleRect
       && rect.left >= badgeRect.right && badgeRect.left >= titleRect.right
-      && Math.max(rect.top, badgeRect.top, titleRect.top) < Math.min(rect.bottom, badgeRect.bottom, titleRect.bottom);
+      && Math.max(rect.top, badgeRect.top, titleRect.top) < Math.min(rect.bottom, badgeRect.bottom, titleRect.bottom),
+    );
   });
-  assert.ok(headerOrder, 'El total sigue al badge, junto al título en la misma línea');
+  assert.ok(headerOrder, 'El total aparece a la derecha en la misma línea que el título y el badge');
 
   // #5: densidad y filas completas realmente visibles, incluidos recortes internos.
   await page.evaluate(() => window.scrollTo(0, 0));

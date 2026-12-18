@@ -5,8 +5,7 @@ import { Button } from "../components/ui/button.jsx";
 import { Link, useSearchParams } from "react-router-dom";
 import { Barcode, PackagePlus, Plus } from "lucide-react";
 import { StatCard } from "../components/pos/stat-card.jsx";
-import { InventoryTable, needsRestock, stockState } from "../components/pos/inventory-table.jsx";
-import { LowStockList } from "../components/pos/low-stock-list.jsx";
+import { InventoryTable, stockState } from "../components/pos/inventory-table.jsx";
 import { ProductFormSheet } from "../components/pos/product-form-sheet.jsx";
 import { ProductKardexDialog } from "../components/pos/product-kardex-dialog.jsx";
 import { QuickStockAdjustDialog } from "../components/pos/quick-stock-adjust-dialog.jsx";
@@ -51,11 +50,10 @@ function InventoryPage() {
   const newProductButtonRef = useRef(null);
   const productsRef = useRef(products);
   productsRef.current = products;
-  const { totalUnits, stockValue, retailValue, lowStock, lowCount, outCount } = useMemo(() => {
+  const { totalUnits, stockValue, retailValue, lowCount, outCount } = useMemo(() => {
     let stockHundredths = 0n;
     let costMillionths = 0n, retailMillionths = 0n;
     let lowCount = 0, outCount = 0;
-    const lowStock = [];
     for (const product of products) {
       const quantity = quantityUnits(product.stock, "las existencias");
       stockHundredths += quantity;
@@ -66,11 +64,9 @@ function InventoryPage() {
       const state = stockState(product);
       if (state === "out") outCount++;
       if (state === "low") lowCount++;
-      if (needsRestock(product)) lowStock.push(product);
     }
-    lowStock.sort((a, b) => a.stock / (a.minStock || 1) - b.stock / (b.minStock || 1));
     return { totalUnits: decimalUnits(stockHundredths, 2), stockValue: roundedValue(costMillionths),
-      retailValue: roundedValue(retailMillionths), lowStock, lowCount, outCount };
+      retailValue: roundedValue(retailMillionths), lowCount, outCount };
   }, [products, isOwner]);
   const openProduct = useCallback((product = null) => {
     const existingCodes = new Set(productsRef.current.map((p) => p.code));
@@ -90,7 +86,7 @@ function InventoryPage() {
     <div className={runtime ? "space-y-4" : "space-y-6"}>
       <PageHeader
         title="Catálogo de artículos e inventario"
-        description={isOwner ? "Existencias, costos, precios y alertas de reposición." : "Existencias, ubicaciones y precios de venta."}
+        description={isOwner ? "Existencias, costos, precios y alertas de reposición." : "Existencias y precios de venta."}
         actions={
           <Fragment>
             <PinUnlockBadge active={pinProtected} />
@@ -181,7 +177,6 @@ function InventoryPage() {
           onEdit={isOwner ? openProduct : undefined}
           onDelete={isOwner ? setToDelete : undefined}
         />
-        <LowStockList products={lowStock} />
       </div>
       {sheetOpen && (
         <ProductFormSheet

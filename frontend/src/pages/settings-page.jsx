@@ -31,6 +31,7 @@ import { SelectValue } from "../components/ui/select.jsx";
 import { SelectContent } from "../components/ui/select.jsx";
 import { SelectItem } from "../components/ui/select.jsx";
 import { PRICE_LEVELS } from "../data/sales-options.js";
+import { APP_VERSION } from "../lib/app-version.js";
 import { Textarea } from "../components/ui/textarea.jsx";
 import { Switch } from "../components/ui/switch.jsx";
 import { useRef, useState } from "react";
@@ -144,6 +145,18 @@ function SettingsPage() {
       <PageHeader
         title="Configuración"
         description="Datos del negocio, fórmulas de precios, comprobantes fiscales y facturación."
+        actions={
+          APP_VERSION ? (
+            <span
+              data-settings-version={APP_VERSION}
+              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-card px-3.5 text-xs font-semibold tabular-nums text-muted-foreground"
+              title={`Versión actual del sistema: v${APP_VERSION}`}
+            >
+              <span>{"Versión"}</span>
+              <span className="text-foreground">{`v${APP_VERSION}`}</span>
+            </span>
+          ) : undefined
+        }
       />
       {error && <p role="alert" className="text-sm text-primary">{error}</p>}
       <Tabs value={isOwner ? activeTab : "cuenta"} onValueChange={setActiveTab} key={isOwner ? "owner" : "cashier"} className="space-y-6">

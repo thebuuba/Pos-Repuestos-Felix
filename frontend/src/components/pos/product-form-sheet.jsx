@@ -679,44 +679,6 @@ function ProductFormSheet({
                 )}
               </div>
             </Field>
-            <Field
-              label="Categoría"
-              htmlFor={fieldId("category")}
-              error={submitted ? errors.category : undefined}
-            >
-              <Input
-                id={fieldId("category")}
-                list={categoryChoices.length > 0 ? fieldId("category-list") : undefined}
-                disabled={locked}
-                value={form.category}
-                onChange={(e) => set("category", e.target.value)}
-                placeholder="Sin categoría"
-                className={inputClass}
-                aria-invalid={submitted && !!errors.category}
-              />
-              {categoryChoices.length > 0 && (
-                <datalist id={fieldId("category-list")}>
-                  {categoryChoices.map((c) => (
-                    <option value={c} key={c} />
-                  ))}
-                </datalist>
-              )}
-            </Field>
-            <Field
-              label="Ubicación"
-              htmlFor={fieldId("location")}
-              hint="Pasillo / tramo"
-              error={submitted ? errors.location : undefined}
-            >
-              <Input
-                id={fieldId("location")}
-                disabled={locked}
-                value={form.location}
-                onChange={(e) => set("location", e.target.value)}
-                placeholder="Ej. A-01"
-                className={cn(inputClass, "uppercase")}
-              />
-            </Field>
           </div>
           <div className="grid grid-cols-2 gap-4 rounded-xl bg-muted/60 p-4">
             <Field

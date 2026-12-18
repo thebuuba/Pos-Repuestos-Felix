@@ -5,6 +5,7 @@ import { DialogHeader } from "../ui/dialog.jsx";
 import { DialogTitle } from "../ui/dialog.jsx";
 import { DialogDescription } from "../ui/dialog.jsx";
 import { cn } from "../../lib/utils.js";
+import { formatWholeCashInput, parseWholeCashInput } from "../../lib/format.js";
 import { ArrowDownLeft } from "lucide-react";
 import { ArrowUpRight } from "lucide-react";
 import { Field } from "./form-field.jsx";
@@ -48,7 +49,7 @@ function CashMovementDialog({
       setDescription("");
     }
   }, [open, defaultType]);
-  const trimmedAmount = String(amount).trim();
+  const trimmedAmount = parseWholeCashInput(amount);
   const validAmount = /^\d{1,12}$/.test(trimmedAmount) && Number.isSafeInteger(Number(trimmedAmount)) && Number(trimmedAmount) > 0;
   const amountError = trimmedAmount !== "" && !validAmount
     ? "Usa pesos enteros sin centavos."
@@ -97,14 +98,12 @@ function CashMovementDialog({
           <Input
             id="cash-movement-amount"
             disabled={disabled}
-            type="number"
-            min="1"
-            step="1"
+            type="text"
             inputMode="numeric"
             value={amount}
-            onChange={(e) => setAmount(e.target.value)}
+            onChange={(e) => setAmount(formatWholeCashInput(e.target.value))}
             placeholder="0"
-            className={cn(inputClass, "text-base font-semibold")}
+            className={cn(inputClass, "text-base font-semibold tabular-nums")}
             autoFocus={true}
           />
         </Field>

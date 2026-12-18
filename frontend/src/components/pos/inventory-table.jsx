@@ -104,8 +104,6 @@ const INV_SORT_OPTIONS = [
   { value: "code:desc", label: "Código (Z–A)" },
   { value: "name:asc", label: "Nombre (A–Z)" },
   { value: "name:desc", label: "Nombre (Z–A)" },
-  { value: "category:asc", label: "Categoría (A–Z)" },
-  { value: "category:desc", label: "Categoría (Z–A)" },
   { value: "p3:asc", label: "P/Lista: menor" },
   { value: "p3:desc", label: "P/Lista: mayor" },
   { value: "cost:asc", label: "Costo: menor" },
@@ -211,7 +209,7 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
   const [filters, setFilters] = useState(initialState);
   const { query, scope = "all", sortDir = "asc", selectedProductId = null } = filters;
   const rawSortBy = filters.sortBy || "name";
-  const sortBy = !showCosts && OWNER_ONLY_SORT_PREFIXES.has(rawSortBy) ? "name" : rawSortBy;
+  const sortBy = rawSortBy === "category" || (!showCosts && OWNER_ONLY_SORT_PREFIXES.has(rawSortBy)) ? "name" : rawSortBy;
   const visibleSortOptions = useMemo(
     () => (showCosts ? INV_SORT_OPTIONS : INV_SORT_OPTIONS.filter((opt) => !OWNER_ONLY_SORT_PREFIXES.has(opt.value.split(":")[0]))),
     [showCosts],
@@ -244,13 +242,13 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
         query: deferredQuery,
         scope,
         stockFilter: recentOutActive ? "all" : restock ? "restock" : stock,
-        category,
-        location,
+        category: "",
+        location: "",
         sortBy,
         sortDir,
         customSortValue,
       }),
-    [products, recentOutActive, recentOutProducts, deferredQuery, scope, category, location, stock, restock, sortBy, sortDir, customSortValue],
+    [products, recentOutActive, recentOutProducts, deferredQuery, scope, stock, restock, sortBy, sortDir, customSortValue],
   );
 
   const scrollRef = useRef(null);
@@ -602,8 +600,8 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
   };
   const latestRecentOutIso = recentOutItems[0]?.lastSoldIso ?? null;
   const showShortageCopy = rows.length > 0 && (stock === "out" || stock === "low" || restock);
-  const hasActiveFilter = Boolean(deferredQuery.trim() || category || location || stock !== "all" || scope !== "all");
-  const colCount = 6 + (showCosts ? 3 : 0) + (showActions ? 1 : 0);
+  const hasActiveFilter = Boolean(deferredQuery.trim() || stock !== "all" || scope !== "all");
+  const colCount = 5 + (showCosts ? 3 : 0) + (showActions ? 1 : 0);
   return (
     <section className="overflow-hidden rounded-2xl border border-border bg-card">
       <div className="inv-toolbar">
@@ -658,54 +656,6 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                 {visibleSortOptions.map((opt) => (
                   <SelectItem value={opt.value} key={opt.value}>
                     {opt.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
-          <Select
-            value={category ? `categoria:${category}` : "all"}
-            onValueChange={(value) => {
-              resetScroll();
-              setFilters((prev) => ({
-                ...prev,
-                category: value === "all" ? "" : value.slice("categoria:".length),
-                selectedProductId: null,
-              }));
-            }}
-          >
-            <SelectTrigger aria-label="Filtrar por categoría" className="inv-toolbar-select h-10 rounded-xl">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">{"Todas las categorías"}</SelectItem>
-              {categories.map((c) => (
-                <SelectItem value={`categoria:${c}`} key={c}>
-                  {c}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          {locations.length > 0 && (
-            <Select
-              value={location ? `ubicacion:${location}` : "all"}
-              onValueChange={(value) => {
-                resetScroll();
-                setFilters((prev) => ({
-                  ...prev,
-                  location: value === "all" ? "" : value.slice("ubicacion:".length),
-                  selectedProductId: null,
-                }));
-              }}
-            >
-              <SelectTrigger aria-label="Filtrar por ubicación" className="inv-toolbar-select h-10 rounded-xl">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">{"Todas las ubicaciones"}</SelectItem>
-                {locations.map((loc) => (
-                  <SelectItem value={`ubicacion:${loc}`} key={loc}>
-                    {loc}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -805,7 +755,7 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
               const fill = p.minStock > 0 ? Math.max(3, Math.min(100, (Math.max(0, p.stock) / (p.minStock * 3)) * 100)) : 0;
               const recentInfo = recentOutById?.get(p.id) ?? null;
               const recentWhen = recentInfo?.lastSoldIso ? formatAlertTime(recentInfo.lastSoldIso) : "";
-              const meta = [p.reference && `Ref. ${p.reference}`, p.brand, p.category, p.location].filter(Boolean).join(" · ");
+              const meta = [p.reference && `Ref. ${p.reference}`, p.brand].filter(Boolean).join(" · ");
               return (
                 <article
                   key={p.id}
@@ -995,7 +945,15 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
             <table className="inv-desktop-table w-full text-sm">
             <thead className="inv-sticky-thead">
               <tr className="border-b border-border bg-muted/80 text-left text-xs text-muted-foreground">
-                <th className="px-5 py-2 font-medium">
+                <th className="inv-col-code px-3 py-2 font-medium">
+                  {connected ? (
+                    <button type="button" onClick={() => toggleSort("code")} className={cn("inv-sort-btn", sortBy === "code" && "inv-sort-btn-active")}>
+                      <span>{"Código"}</span>
+                      {renderSortIcon("code")}
+                    </button>
+                  ) : "Código"}
+                </th>
+                <th className="px-3 py-2 font-medium">
                   {connected ? (
                     <div className="inline-flex items-center gap-3">
                       <button type="button" onClick={() => toggleSort("name")} className={cn("inv-sort-btn", sortBy === "name" && "inv-sort-btn-active")}>
@@ -1009,15 +967,6 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                     </div>
                   ) : "Producto"}
                 </th>
-                <th className="px-3 py-2 font-medium">
-                  {connected ? (
-                    <button type="button" onClick={() => toggleSort("category")} className={cn("inv-sort-btn", sortBy === "category" && "inv-sort-btn-active")}>
-                      <span>{"Categoría"}</span>
-                      {renderSortIcon("category")}
-                    </button>
-                  ) : "Categoría"}
-                </th>
-                <th className="px-3 py-2 font-medium">{"Ubic."}</th>
                 <th className="px-3 py-2 font-medium">
                   {connected ? (
                     <button type="button" onClick={() => toggleSort("stock")} className={cn("inv-sort-btn", sortBy === "stock" && "inv-sort-btn-active")}>
@@ -1110,9 +1059,11 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                     )}
                     key={p.id}
                   >
-                    <td className="px-5 py-1.5">
+                    <td className="inv-col-code px-3 py-1.5 font-mono text-xs text-muted-foreground">
+                      <span className="inv-product-code block truncate" title={p.code}>{p.code}</span>
+                    </td>
+                    <td className="px-3 py-1.5">
                       <div className="inv-product-inline flex min-w-0 items-center gap-2 whitespace-nowrap">
-                        <span className="inv-product-code truncate font-mono text-xs text-muted-foreground" title={p.code}>{p.code}</span>
                         <span className="inv-product-name truncate font-medium" title={p.name}>{p.name}</span>
                         {p.reference && (
                           <span className="inv-product-reference truncate font-mono text-xs text-muted-foreground" title={`Ref. ${p.reference}`}>
@@ -1130,12 +1081,6 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                           </span>
                         )}
                       </div>
-                    </td>
-                    <td className="px-3 py-1.5 text-muted-foreground">
-                      {p.category}
-                    </td>
-                    <td className="px-3 py-1.5 font-mono text-xs text-muted-foreground">
-                      {p.location}
                     </td>
                     <td className="px-3 py-1.5">
                       <div className="inv-stock-wrap flex items-center gap-3">

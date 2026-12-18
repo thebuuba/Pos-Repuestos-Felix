@@ -27,6 +27,14 @@ const quickLinks = ["/ventas", "/inventario", "/caja"].map(path =>
   NAV_GROUPS[0].items.find(item => item.path === path),
 );
 const COMPACT_DESKTOP_MQ = "(min-width: 1024px) and (max-width: 1399px)";
+const SIDEBAR_COLLAPSED_KEY = "felix-sidebar-collapsed";
+const readSavedSidebarCollapsed = () => {
+  try {
+    return typeof localStorage !== "undefined" && localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1";
+  } catch {
+    return false;
+  }
+};
 const matchesCompactDesktop = () =>
   typeof window !== "undefined" && typeof window.matchMedia === "function"
     ? window.matchMedia(COMPACT_DESKTOP_MQ).matches
@@ -39,7 +47,7 @@ function PosLayout({ children, preloadRoute = null }) {
   const [globalCatalogSeed, setGlobalCatalogSeed] = useState("");
   const [compactDesktop, setCompactDesktop] = useState(matchesCompactDesktop);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [wideCollapsed, setWideCollapsed] = useState(false);
+  const [wideCollapsed, setWideCollapsed] = useState(readSavedSidebarCollapsed);
   const menuTrigger = useRef(null);
   const menuPanel = useRef(null);
   const sidebarTriggerRef = useRef(null);
@@ -264,7 +272,17 @@ function PosLayout({ children, preloadRoute = null }) {
   };
   const toggleSidebar = () => {
     if (useCompactDrawer) setDrawerOpen((open) => !open);
-    else setWideCollapsed((collapsed) => !collapsed);
+    else {
+      setWideCollapsed((collapsed) => {
+        const next = !collapsed;
+        try {
+          localStorage.setItem(SIDEBAR_COLLAPSED_KEY, next ? "1" : "0");
+        } catch {
+          /* ignore storage errors */
+        }
+        return next;
+      });
+    }
   };
   return (
     <div

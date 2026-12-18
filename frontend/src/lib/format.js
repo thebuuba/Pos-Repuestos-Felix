@@ -39,4 +39,17 @@ function splitMoney(value) {
 function round2(value) {
   return Math.round(value * 100) / 100;
 }
-export { ITBIS_RATE, round2, formatMoney, formatWholeMoney, formatCashMoney, formatUnitMoney, splitMoney, CURRENCY, formatNumber };
+function parseWholeCashInput(raw) {
+  return String(raw ?? "").trim().replace(/[\s,]+/g, "");
+}
+function formatWholeCashInput(raw) {
+  const str = String(raw ?? "");
+  const trimmed = str.trim();
+  if (!trimmed) return "";
+  if (!/^[\d,\s]+$/.test(trimmed)) return str;
+  const digits = trimmed.replace(/[\s,]+/g, "");
+  if (!digits) return "";
+  const normalized = digits.replace(/^0+(?=\d)/, "");
+  return normalized.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+export { ITBIS_RATE, round2, formatMoney, formatWholeMoney, formatCashMoney, formatUnitMoney, splitMoney, CURRENCY, formatNumber, parseWholeCashInput, formatWholeCashInput };
