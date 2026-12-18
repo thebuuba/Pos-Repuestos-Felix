@@ -179,6 +179,16 @@ test('E2E v1.2.78: caja con comas, búsqueda global activa, inventario limpio co
     await page.screenshot({ path: path.join(EVIDENCE_DIR, 'inventario-1440-light.png') });
   }
 
+  // Inventario en 1920×1080 (pantalla 15-16" oscuro)
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await setTheme(page, true);
+  await page.waitForTimeout(150);
+  await assertNoOverflow(page, 'inventario 1920 dark');
+  if (EVIDENCE_DIR) {
+    await page.screenshot({ path: path.join(EVIDENCE_DIR, 'inventario-1920-dark.png') });
+  }
+  await setTheme(page, false);
+
   // Inventario en 1024px (pantalla pequeña escritorio) y 390px (móvil)
   await page.setViewportSize({ width: 1024, height: 768 });
   await page.waitForTimeout(150);

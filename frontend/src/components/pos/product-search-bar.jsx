@@ -427,9 +427,10 @@ function ProductSearchBar({
           .sale-search-compact .sale-search-catalog-list[data-virtualized="true"] > li { box-sizing: border-box; height: var(--sale-search-row-height); }
           .sale-search-compact .sale-search-catalog-list[data-virtualized="true"] .sale-search-result { height: 100%; }
           @media (min-width: 1024px) {
-            .sale-search-wrap.sale-search-compact .sale-product-search { padding-block: 8px; row-gap: 6px; column-gap: 8px; }
+            .sale-search-wrap.sale-search-compact .sale-product-search { padding-block: 6px; row-gap: 4px; column-gap: 8px; }
             .sale-search-compact .sale-search-row { gap: 6px; }
-            .sale-search-compact .sale-search-catalog-list { --sale-search-row-height: 48px; }
+            .sale-search-compact .sale-search-result { padding-block: 2px; }
+            .sale-search-compact .sale-search-catalog-list { --sale-search-row-height: 34px; }
           }
         `}</style>
         <div className="sale-product-search grid gap-3 rounded-xl bg-muted/60 p-3 md:items-end">

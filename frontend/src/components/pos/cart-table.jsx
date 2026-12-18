@@ -574,8 +574,9 @@ function CartTable({
           <table className="w-full min-w-[720px] text-sm">
             <thead>
               <tr className="border-y border-border bg-muted/50 text-left text-xs font-medium text-muted-foreground">
+                <th className="sale-cart-col-code px-3 py-2 font-medium">{"Código"}</th>
                 <th className="px-5 py-2 font-medium">{"Producto"}</th>
-                <th className="px-3 py-2 text-center font-medium">
+                <th className="sale-cart-col-qty px-3 py-2 text-center font-medium">
                   {"Cant."}
                 </th>
                 <th className="px-3 py-2 text-right font-medium">
@@ -598,10 +599,13 @@ function CartTable({
                     className="border-b border-border last:border-0 hover:bg-muted/30"
                     key={line.key}
                   >
+                    <td className="sale-cart-col-code px-3 py-1.5 font-mono text-xs text-muted-foreground">
+                      <span className="sale-cart-product-code whitespace-nowrap" title={line.product.code}>{line.product.code}</span>
+                    </td>
                     <td className="sale-cart-product px-5 py-1.5">
                       <div className="sale-cart-product-content">
                         <div className="sale-cart-product-info flex min-w-0 items-center gap-2 whitespace-nowrap">
-                          <span className="sale-cart-product-code font-mono text-xs text-muted-foreground" title={line.product.code}>{line.product.code}</span>
+                          <span className="sale-cart-product-code sale-cart-product-code-mobile font-mono text-xs text-muted-foreground" title={line.product.code}>{line.product.code}</span>
                           <div className="pos-hover-desc-anchor sale-cart-product-name" title={line.product.name}>
                             <p className="truncate font-medium text-foreground">{line.product.name}</p>
                             <div className="pos-hover-desc-pop" role="tooltip" data-cart-hover-desc="true">

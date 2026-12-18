@@ -45,7 +45,7 @@ async function copyListToClipboard(text) {
     return false;
   }
 }
-const DESKTOP_ROW_HEIGHT = 46;
+const DESKTOP_ROW_HEIGHT = 32;
 const VIRTUAL_OVERSCAN = 10;
 const MOBILE_BATCH_SIZE = 40;
 const INVENTORY_MEMORY_KEY = "felix-inventory-view:v1";
@@ -601,7 +601,7 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
   const latestRecentOutIso = recentOutItems[0]?.lastSoldIso ?? null;
   const showShortageCopy = rows.length > 0 && (stock === "out" || stock === "low" || restock);
   const hasActiveFilter = Boolean(deferredQuery.trim() || stock !== "all" || scope !== "all");
-  const colCount = 5 + (showCosts ? 3 : 0) + (showActions ? 1 : 0);
+  const colCount = 6 + (showCosts ? 3 : 0) + (showActions ? 1 : 0);
   return (
     <section className="overflow-hidden rounded-2xl border border-border bg-card">
       <div className="inv-toolbar">
@@ -953,27 +953,29 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                     </button>
                   ) : "Código"}
                 </th>
-                <th className="px-3 py-2 font-medium">
+                <th className="inv-col-ref px-2 py-2 font-medium">
                   {connected ? (
-                    <div className="inline-flex items-center gap-3">
-                      <button type="button" onClick={() => toggleSort("name")} className={cn("inv-sort-btn", sortBy === "name" && "inv-sort-btn-active")}>
-                        <span>{"Producto"}</span>
-                        {renderSortIcon("name")}
-                      </button>
-                      <button type="button" onClick={() => toggleSort("reference")} className={cn("inv-sort-btn text-[11px]", sortBy === "reference" && "inv-sort-btn-active")}>
-                        <span>{"Ref."}</span>
-                        {renderSortIcon("reference")}
-                      </button>
-                    </div>
+                    <button type="button" onClick={() => toggleSort("reference")} className={cn("inv-sort-btn", sortBy === "reference" && "inv-sort-btn-active")}>
+                      <span>{"Referencia"}</span>
+                      {renderSortIcon("reference")}
+                    </button>
+                  ) : "Referencia"}
+                </th>
+                <th className="inv-col-product px-3 py-2 font-medium">
+                  {connected ? (
+                    <button type="button" onClick={() => toggleSort("name")} className={cn("inv-sort-btn", sortBy === "name" && "inv-sort-btn-active")}>
+                      <span>{"Producto"}</span>
+                      {renderSortIcon("name")}
+                    </button>
                   ) : "Producto"}
                 </th>
-                <th className="px-3 py-2 font-medium">
+                <th className="px-2 py-2 text-center font-medium">
                   {connected ? (
-                    <button type="button" onClick={() => toggleSort("stock")} className={cn("inv-sort-btn", sortBy === "stock" && "inv-sort-btn-active")}>
-                      <span>{"Existencia"}</span>
+                    <button type="button" onClick={() => toggleSort("stock")} className={cn("inv-sort-btn mx-auto", sortBy === "stock" && "inv-sort-btn-active")}>
+                      <span>{"Exist."}</span>
                       {renderSortIcon("stock")}
                     </button>
-                  ) : "Existencia"}
+                  ) : "Exist."}
                 </th>
                 {showCosts && (
                   <th className="px-3 py-2 text-right font-medium">
@@ -1059,21 +1061,25 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                     )}
                     key={p.id}
                   >
-                    <td className="inv-col-code px-3 py-1.5 font-mono text-xs text-muted-foreground">
-                      <span className="inv-product-code block truncate" title={p.code}>{p.code}</span>
+                    <td className="inv-col-code px-3 py-1 font-mono text-xs text-muted-foreground">
+                      <span className="inv-product-code block whitespace-nowrap" title={p.code}>{p.code}</span>
                     </td>
-                    <td className="px-3 py-1.5">
+                    <td className="inv-col-ref px-2 py-1 font-mono text-xs text-muted-foreground">
+                      <span className="inv-product-reference block truncate" title={p.reference || undefined}>
+                        {p.reference || "—"}
+                      </span>
+                    </td>
+                    <td className="inv-col-product px-3 py-1">
                       <div className="inv-product-inline flex min-w-0 items-center gap-2 whitespace-nowrap">
-                        <span className="inv-product-name truncate font-medium" title={p.name}>{p.name}</span>
-                        {p.reference && (
-                          <span className="inv-product-reference truncate font-mono text-xs text-muted-foreground" title={`Ref. ${p.reference}`}>
-                            {`Ref. ${p.reference}`}
-                          </span>
-                        )}
-                        {p.brand && <span className="inv-product-brand truncate text-xs text-muted-foreground" title={p.brand}>{p.brand}</span>}
+                        <span
+                          className="inv-product-name truncate font-medium"
+                          title={[p.name, p.brand].filter(Boolean).join(" · ")}
+                        >
+                          {p.name}
+                        </span>
                         {recentOutActive && recentInfo && (
                           <span
-                            className="ml-2 inline-flex items-center gap-1 text-[11px] font-medium text-primary tabular-nums"
+                            className="ml-2 inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-primary tabular-nums"
                             title={recentInfo.lastSoldIso ? formatBusinessDateTime(recentInfo.lastSoldIso, "") : undefined}
                           >
                             <Clock className="inline h-3 w-3 shrink-0" />
@@ -1082,38 +1088,17 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                         )}
                       </div>
                     </td>
-                    <td className="px-3 py-1.5">
-                      <div className="inv-stock-wrap flex items-center gap-3">
-                        <span
-                          className={cn(
-                            "inv-stock-badge inline-flex w-[92px] items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium",
-                            ui.bg,
-                            ui.text,
-                          )}
-                        >
-                          <span
-                            className={cn("h-1.5 w-1.5 rounded-full", ui.dot)}
-                          />
-                          {ui.label}
-                        </span>
-                        <div className="inv-stock-meter w-24" style={{ minWidth: "max-content" }}>
-                          <div className="flex justify-between gap-2 whitespace-nowrap text-xs tabular-nums">
-                            <span className="font-semibold">{formatNumber(p.stock)}</span>
-                            <span className="text-muted-foreground">
-                              {"mín. "}
-                              {formatNumber(p.minStock)}
-                            </span>
-                          </div>
-                          <div className="mt-1 h-1 overflow-hidden rounded-full bg-muted">
-                            <div
-                              className={cn("h-full rounded-full", ui.dot)}
-                              style={{
-                                width: `${fill}%`,
-                              }}
-                            />
-                          </div>
-                        </div>
-                      </div>
+                    <td className="px-2 py-1 text-center">
+                      <span
+                        title={`Existencia: ${formatNumber(p.stock)} · Mínimo: ${formatNumber(p.minStock)} (${ui.label})`}
+                        className={cn(
+                          "inline-flex min-w-[44px] items-center justify-center rounded-full px-2.5 py-0.5 text-xs font-semibold tabular-nums",
+                          ui.bg,
+                          ui.text,
+                        )}
+                      >
+                        {formatNumber(p.stock)}
+                      </span>
                     </td>
                     {showCosts && (
                       <td className="px-3 py-1.5 text-right tabular-nums text-muted-foreground">
