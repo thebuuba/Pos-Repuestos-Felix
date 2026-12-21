@@ -62,7 +62,7 @@ export class RemoteClient {
     this.abortController.abort();
     this.abortController = new AbortController();
   }
-  async request(path, { method = 'GET', body, key, authenticated = true, etag, receiptOnly = false, backupVersion = CURRENT_BACKUP_VERSION, timeoutMs = 25000 } = {}) {
+  async request(path, { method = 'GET', body, key, authenticated = true, etag, receiptOnly = false, forceLicenseRefresh = false, backupVersion = CURRENT_BACKUP_VERSION, timeoutMs = 25000 } = {}) {
     if (!path.startsWith('/api/') && !['/login', '/logout', '/cuenta/clave'].includes(path)) throw new Error('Ruta remota no permitida.');
     const revision = this.revision;
     if (authenticated && this.cookie === null) {
@@ -81,6 +81,7 @@ export class RemoteClient {
         headers: { 'Content-Type': 'application/json', Origin: this.origin, ...(authenticated && this.cookie && { Cookie: this.cookie }), ...(key && { 'Idempotency-Key': key }), ...(etag && { 'If-None-Match': etag }),
           ...(path.startsWith('/api/sync/') && { 'X-Felix-Backup-Version': String(backupVersion) }),
           ...(path.startsWith('/api/sync/') && this.appVersion && { 'X-Felix-App-Version': this.appVersion }),
+          ...(forceLicenseRefresh && { 'X-Felix-License-Refresh': '1' }),
           ...(minimalBootstrap && { 'X-Felix-Bootstrap': 'minimal' }),
           ...(receiptOnly === true && method === 'POST' && path === '/api/sync/operations' && { Prefer: 'return=receipt' }) },
         body: body && JSON.stringify(body) });

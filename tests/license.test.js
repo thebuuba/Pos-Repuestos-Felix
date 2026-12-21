@@ -324,8 +324,9 @@ test('Windows Desktop offline conserva el pase firmado en SQLite, bloquea si exp
   fakeNowMs = Date.parse('2026-12-22T12:00:00Z');
   assert.equal((await req('/api/state')).status, 402);
 
-  // 5. Reconectar con licencia renovada y verificar acceso desbloquea inmediatamente
+  // 5. Reconectar con licencia renovada y verificar acceso desbloquea y sincroniza de inmediato a 'online'
   remoteOnline = true;
+  ledger.set('remoteCookie', 'test-protected-cookie');
   fakeNowMs = Date.parse('2027-01-06T13:00:00Z');
   currentToken = await signLicensePayload({
     ...currentToken.payload,
@@ -334,7 +335,9 @@ test('Windows Desktop offline conserva el pase firmado en SQLite, bloquea si exp
   }, privateKey);
   const checkRes = await req('/api/desktop/license/check', { method: 'POST', body: {} });
   assert.equal(checkRes.status, 200);
-  assert.equal((await checkRes.json()).paused, false);
+  const checkJson = await checkRes.json();
+  assert.equal(checkJson.paused, false);
+  assert.equal(checkJson.status?.connection, 'online', 'Al reactivar licencia debe sincronizar de inmediato y quedar Al día');
   assert.equal((await req('/api/state')).status, 200);
 });
 

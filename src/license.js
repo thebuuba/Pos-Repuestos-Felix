@@ -254,7 +254,8 @@ export async function fetchSignedLicenseToken(endpoint, { fetcher = fetch, timeo
 
 export function createLicenseGuard(rawConfig, {
   fetcher = fetch,
-  cacheTtlMs = 45_000,
+  cacheTtlMs = 15_000,
+  pausedCacheTtlMs = 0,
   timeoutMs = 4000,
   now = () => Date.now(),
 } = {}) {
@@ -270,6 +271,7 @@ export function createLicenseGuard(rawConfig, {
   }
   let cachedToken = null;
   let cachedAt = 0;
+  let lastAllowed = true;
   let inFlight = null;
 
   async function refresh() {
@@ -297,10 +299,12 @@ export function createLicenseGuard(rawConfig, {
     config,
     async check({ force = false } = {}) {
       const currentMs = now();
-      if (force || !cachedToken || currentMs - cachedAt >= cacheTtlMs) {
+      const effectiveTtl = lastAllowed ? cacheTtlMs : pausedCacheTtlMs;
+      if (force || !cachedToken || currentMs - cachedAt >= effectiveTtl) {
         await refresh();
       }
       if (!cachedToken) {
+        lastAllowed = false;
         return {
           allowed: false,
           enabled: true,
@@ -311,6 +315,7 @@ export function createLicenseGuard(rawConfig, {
         };
       }
       const verified = await verifyLicenseToken(cachedToken, config, { nowMs: currentMs, mode: 'online' });
+      lastAllowed = Boolean(verified.allowed);
       return { ...verified, token: cachedToken };
     },
   };

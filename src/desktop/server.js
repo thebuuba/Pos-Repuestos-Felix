@@ -100,9 +100,9 @@ export function desktopServer(engine, remote, assetsDirectory, desktopHost = nul
     ledger.database.exec('DELETE FROM sessions'); remote.clear();
     engine.connection = 'authentication';
   }
-  function synchronize(retryConflicts = false) {
+  function synchronize(retryConflicts = false, { forceLicenseRefresh = false } = {}) {
     if (stopped) return Promise.resolve(null);
-    if (syncing) return retryConflicts ? syncing.then(() => synchronize(true)) : syncing;
+    if (syncing) return (retryConflicts || forceLicenseRefresh) ? syncing.then(() => synchronize(retryConflicts, { forceLicenseRefresh })) : syncing;
     if (authenticationAttempt) return Promise.resolve(engine.status());
     const profile = ledger.get('profile');
     if (!profile?.allowOffline || !ledger.get('remoteCookie')) return Promise.resolve(engine.status());
@@ -115,13 +115,21 @@ export function desktopServer(engine, remote, assetsDirectory, desktopHost = nul
     const request = async (path, options) => {
       currentProfile();
       let result;
-      try { result = await remote.request(path, options); }
-      catch (cause) { if (cause.status === 401) revokeAccess(profile); throw cause; }
+      try {
+        result = await remote.request(path, forceLicenseRefresh ? { ...options, forceLicenseRefresh: true } : options);
+      }
+      catch (cause) {
+        if (cause.status === 401) revokeAccess(profile);
+        if (cause.status === 402 && licenseConfig.enabled) {
+          await refreshDesktopLicense({ force: true }).catch(() => {});
+        }
+        throw cause;
+      }
       currentProfile(); return result;
     };
     syncing = (async () => {
       try {
-        if (licenseConfig.enabled) await refreshDesktopLicense().catch(() => {});
+        if (licenseConfig.enabled) await refreshDesktopLicense({ force: forceLicenseRefresh }).catch(() => {});
         const identity = await request('/api/account');
         await engine.serial(() => {
           const current = currentProfile();
@@ -425,7 +433,9 @@ export function desktopServer(engine, remote, assetsDirectory, desktopHost = nul
         if (!check.allowed) {
           return send(200, { paused: true, message: check.message, contact: check.contact });
         }
-        return send(200, { paused: false });
+        // Sincronizar de inmediato al reactivar para volver a «Al día» sin esperar al temporizador.
+        const syncStatus = await synchronize(false, { forceLicenseRefresh: true }).catch(() => engine.status());
+        return send(200, { paused: false, status: syncStatus });
       }
       if (path === '/api/desktop/conflict/discard' && request.method === 'POST') {
         const profile = requireAccess();
