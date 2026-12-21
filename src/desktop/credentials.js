@@ -50,11 +50,11 @@ function sessionCookie(headers, name) {
 }
 
 export class RemoteClient {
-  constructor(ledger, { origin = 'https://repuestos-felix-pos.repuestosfelix1994.workers.dev', secrets = windowsSecrets, fetcher = fetch } = {}) {
+  constructor(ledger, { origin = 'https://repuestos-felix-pos.repuestosfelix1994.workers.dev', appVersion = '', secrets = windowsSecrets, fetcher = fetch } = {}) {
     const url = new URL(origin);
     if (url.pathname !== '/' || url.search || url.hash || url.username || url.password ||
         !(url.protocol === 'https:' || url.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(url.hostname))) throw new Error('Dirección del servidor no permitida.');
-    this.origin = url.origin; this.ledger = ledger; this.secrets = secrets; this.fetcher = fetcher; this.cookie = null; this.revision = 0;
+    this.origin = url.origin; this.appVersion = typeof appVersion === 'string' ? appVersion.trim() : ''; this.ledger = ledger; this.secrets = secrets; this.fetcher = fetcher; this.cookie = null; this.revision = 0;
     this.cookieName = url.protocol === 'https:' ? '__Host-felix-session' : 'felix-session';
     this.abortController = new AbortController();
   }
@@ -80,6 +80,7 @@ export class RemoteClient {
       response = await this.fetcher(this.origin + path, { method, redirect: 'manual', signal,
         headers: { 'Content-Type': 'application/json', Origin: this.origin, ...(authenticated && this.cookie && { Cookie: this.cookie }), ...(key && { 'Idempotency-Key': key }), ...(etag && { 'If-None-Match': etag }),
           ...(path.startsWith('/api/sync/') && { 'X-Felix-Backup-Version': String(backupVersion) }),
+          ...(path.startsWith('/api/sync/') && this.appVersion && { 'X-Felix-App-Version': this.appVersion }),
           ...(minimalBootstrap && { 'X-Felix-Bootstrap': 'minimal' }),
           ...(receiptOnly === true && method === 'POST' && path === '/api/sync/operations' && { Prefer: 'return=receipt' }) },
         body: body && JSON.stringify(body) });

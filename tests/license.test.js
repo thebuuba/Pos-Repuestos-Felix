@@ -33,13 +33,15 @@ async function generateEd25519Pair() {
 test('Repuestos Félix queda excluido permanentemente del control de licencias y las firmas Ed25519 validan manipulación y reloj atrasado', async () => {
   const { privateKey, publicKey } = await generateEd25519Pair();
 
-  // 1. Repuestos Félix jamás puede habilitar licencia aunque alguien edite profile.json
+  // 1. Repuestos Félix jamás puede habilitar licencia ni actualización obligatoria aunque alguien edite profile.json
   const felixProfile = validateClientProfile({
     slug: 'repuestos-felix',
     brand: { name: 'Repuestos Félix' },
+    windows: { mandatoryUpdates: true },
     license: { enabled: true, endpoint: 'https://pos-licencias.example.workers.dev/v1/license/repuestos-felix', publicKey },
   }, 'repuestos-felix');
   assert.equal(felixProfile.license.enabled, false);
+  assert.equal(felixProfile.windows.mandatoryUpdates, false);
 
   const normalizedFelix = normalizeLicenseConfig({
     enabled: true,
@@ -185,6 +187,10 @@ test('Web E2E: invisible cuando está activa, pantalla limpia al suspender y rea
   await page.locator('[data-sale-search]').waitFor();
   const visibleText = await page.locator('body').innerText();
   assert.doesNotMatch(visibleText, /licencia|suscripci[oó]n|temporalmente pausado/i, 'No debe mostrar ningún texto de licencia mientras esté activa');
+
+  // 1b. Un cliente Windows viejo sin cabecera X-Felix-App-Version recibe 426 (Actualización requerida)
+  const legacySyncRes = await fetch(`${origin}/api/sync/bootstrap`);
+  assert.equal(legacySyncRes.status, 426);
 
   // 2. Suspender licencia en el servidor central y recargar
   currentToken = await signLicensePayload({

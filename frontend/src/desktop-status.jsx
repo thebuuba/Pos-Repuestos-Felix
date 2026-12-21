@@ -20,6 +20,7 @@ const validUpdateStates = new Set(['available', 'downloading', 'installing', 'er
 const bannerUpdateStates = new Set(['available', 'downloading', 'installing', 'error']);
 
 let latestUpdate = null;
+let latestMandatoryUpdates = false;
 const updateListeners = new Set();
 let latestSyncSnapshot = null;
 const syncSnapshotListeners = new Set();
@@ -49,11 +50,13 @@ function normalizeUpdate(value) {
     error: typeof value.error === 'string' && value.error ? value.error : null,
   };
 }
-function publishUpdate(value) {
+function publishUpdate(value, mandatory = latestMandatoryUpdates) {
   const next = normalizeUpdate(value);
-  if (JSON.stringify(next) === JSON.stringify(latestUpdate)) return;
+  const nextMandatory = Boolean(mandatory);
+  if (JSON.stringify(next) === JSON.stringify(latestUpdate) && nextMandatory === latestMandatoryUpdates) return;
   latestUpdate = next;
-  updateListeners.forEach(listener => listener(next));
+  latestMandatoryUpdates = nextMandatory;
+  updateListeners.forEach(listener => listener(next, nextMandatory));
 }
 async function requestDesktopUpdate() {
   const response = await fetch('/api/desktop/update', {
@@ -96,18 +99,38 @@ export function DesktopUpdateNotice() {
 
 function DesktopUpdateBanner() {
   const [update, setUpdate] = useState(latestUpdate);
+  const [mandatory, setMandatory] = useState(latestMandatoryUpdates);
   const [dismissed, setDismissed] = useState(null);
   const [requestError, setRequestError] = useState('');
+  const autoAppliedVersion = useRef('');
 
   useEffect(() => {
     setUpdate(latestUpdate);
-    const onChange = next => {
+    setMandatory(latestMandatoryUpdates);
+    const onChange = (next, nextMandatory) => {
       setUpdate(next);
+      setMandatory(Boolean(nextMandatory));
       if (next && next.state !== 'available') setDismissed(null);
     };
     updateListeners.add(onChange);
+    if (!latestUpdate) {
+      fetch('/api/desktop/status', { credentials: 'same-origin', cache: 'no-store' })
+        .then(res => (res.ok ? res.json() : null))
+        .then(data => { if (data && validStatus(data)) publishUpdate(data.update ?? null, data.mandatoryUpdates); })
+        .catch(() => {});
+    }
     return () => { updateListeners.delete(onChange); };
   }, []);
+
+  useEffect(() => {
+    if (!mandatory || !update || update.state !== 'available') return;
+    const targetVersion = update.version || 'latest';
+    if (autoAppliedVersion.current === targetVersion) return;
+    autoAppliedVersion.current = targetVersion;
+    requestDesktopUpdate().catch(cause => {
+      setRequestError(cause.message || 'No se pudo iniciar la actualización obligatoria.');
+    });
+  }, [mandatory, update?.state, update?.version]);
 
   useEffect(() => {
     if (!update || !['downloading', 'installing'].includes(update.state)) return;
@@ -117,7 +140,7 @@ function DesktopUpdateBanner() {
         const res = await fetch('/api/desktop/status', { credentials: 'same-origin', cache: 'no-store' });
         if (!res.ok || !active) return;
         const data = await res.json();
-        if (active && validStatus(data)) publishUpdate(data.update ?? null);
+        if (active && validStatus(data)) publishUpdate(data.update ?? null, data.mandatoryUpdates);
       } catch { /* host may be restarting during install */ }
     }, 1500);
     return () => { active = false; window.clearInterval(poll); };
@@ -125,7 +148,7 @@ function DesktopUpdateBanner() {
 
   if (!update || !bannerUpdateStates.has(update.state)) return null;
   const key = update.version || 'latest';
-  if (update.state === 'available' && dismissed === key) return null;
+  if (!mandatory && update.state === 'available' && dismissed === key) return null;
   const busy = update.state === 'downloading' || update.state === 'installing';
   const verLabel = update.version ? ` (v${update.version})` : '';
   const detail = requestError || (update.state === 'error' ? update.error : null);
@@ -138,6 +161,49 @@ function DesktopUpdateBanner() {
     } catch (cause) {
       setRequestError(cause.message || 'No se pudo iniciar la actualización.');
     }
+  }
+
+  if (mandatory) {
+    return (
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="mandatory-update-title"
+        className="fixed inset-0 z-50 flex items-center justify-center p-6 backdrop-blur-md"
+        style={{ backgroundColor: 'hsl(var(--background) / 0.96)' }}
+      >
+        <div className="mx-auto w-full max-w-md space-y-5 rounded-2xl border border-border bg-card p-7 text-center shadow-lg">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-accent text-primary">
+            {busy ? <RefreshCw className="h-6 w-6 animate-spin" /> : <Download className="h-6 w-6" />}
+          </div>
+          <div className="space-y-2">
+            <h2 id="mandatory-update-title" className="text-xl font-semibold text-foreground">
+              {update.state === 'installing'
+                ? `Instalando actualización${verLabel}…`
+                : update.state === 'downloading'
+                  ? `Descargando actualización${verLabel}…`
+                  : `Actualización obligatoria${verLabel}`}
+            </h2>
+            <p className={cn('text-sm', detail ? 'text-destructive' : 'text-muted-foreground')}>
+              {detail
+                || (update.state === 'installing'
+                  ? 'El sistema se reiniciará automáticamente al terminar. Tus datos se conservan intactos.'
+                  : update.state === 'downloading'
+                    ? 'Descargando en segundo plano. No cierres el programa.'
+                    : 'Debes instalar esta actualización para continuar usando el sistema. Tus datos locales se conservan.')}
+            </p>
+          </div>
+          {!busy && (
+            <div className="flex justify-center pt-1">
+              <Button type="button" className="h-10 rounded-xl px-5" onClick={apply}>
+                <Download className="h-4 w-4" />
+                <span>{update.state === 'error' ? 'Reintentar actualización' : 'Actualizar ahora'}</span>
+              </Button>
+            </div>
+          )}
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -221,7 +287,7 @@ function DesktopStatus({ onSync }) {
       current.current = next;
       setStatus(next); setError('');
       publishSyncSnapshot(next);
-      publishUpdate(next.update ?? null);
+      publishUpdate(next.update ?? null, next.mandatoryUpdates);
       if (((previous?.connection === 'offline' && next.connection === 'online') ||
           (previous?.connection !== 'upgrade' && next.connection === 'upgrade')) &&
           Date.now() - lastSilentCheck.current > 60_000) {

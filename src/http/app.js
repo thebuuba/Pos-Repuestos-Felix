@@ -186,6 +186,9 @@ async function route(request, { pool, hosting, databaseLabel = 'PostgreSQL', rea
         });
       }
       if (licenseGuard?.enabled && !(pathname === '/api/account' && request.method === 'GET')) {
+        if (pathname.startsWith('/api/sync/') && !request.headers.get('x-felix-app-version')) {
+          return json(426, { error: 'Hay una actualización obligatoria disponible. Actualiza la aplicación de escritorio para continuar sincronizando.' });
+        }
         const forceRefresh = request.headers.get('x-felix-license-refresh') === '1';
         const status = await licenseGuard.check({ force: forceRefresh });
         if (!status.allowed) {

@@ -130,6 +130,7 @@ export function validateClientProfile(raw, slug) {
       updaterPubkey: String(windows.updaterPubkey || '').trim(),
       githubRepo: String(windows.githubRepo || '').trim(),
       releaseTagPrefix: String(windows.releaseTagPrefix || 'v').trim(),
+      mandatoryUpdates: !isDefault && (windows.mandatoryUpdates === true || licenseEnabled),
     },
     license,
   };

@@ -24,6 +24,7 @@ const labels = { productos: 'Producto', clientes: 'Cliente', suplidores: 'Suplid
 export function desktopServer(engine, remote, assetsDirectory, desktopHost = null, options = {}) {
   const ledger = engine.ledger;
   const licenseConfig = normalizeLicenseConfig(options?.license);
+  const mandatoryUpdates = Boolean(options?.mandatoryUpdates);
   const licenseFetcher = options?.licenseFetcher || fetch;
   const licenseNow = options?.licenseNow || (() => Date.now());
   let syncing = null, authenticationAttempt = null, stopped = false, licenseRefreshFlight = null;
@@ -348,6 +349,7 @@ export function desktopServer(engine, remote, assetsDirectory, desktopHost = nul
           status.error = null;
         }
         status.update = desktopHost?.updateStatus?.() ?? null;
+        status.mandatoryUpdates = mandatoryUpdates;
         return send(200, status);
       }
       if (path === '/api/desktop/update/check' && request.method === 'POST') {
@@ -358,7 +360,7 @@ export function desktopServer(engine, remote, assetsDirectory, desktopHost = nul
       }
       if (path === '/api/desktop/update' && request.method === 'POST') {
         const profile = requireAccess();
-        if (!isOwner(profile.role)) throw error('Solo el dueño puede instalar actualizaciones en este equipo.', 403);
+        if (!mandatoryUpdates && !isOwner(profile.role)) throw error('Solo el dueño puede instalar actualizaciones en este equipo.', 403);
         const next = desktopHost?.applyUpdate?.();
         if (!next) throw error('No hay una actualización lista para instalar en este momento.', 409);
         return send(200, { update: next });

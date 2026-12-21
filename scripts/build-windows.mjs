@@ -85,14 +85,18 @@ export async function buildWindowsPayload(options = {}) {
   }
   await copy(process.execPath, 'runtime/node.exe');
   await copy(join(root, 'src-tauri', 'licenses', 'node-LICENSE.txt'), 'runtime/node-LICENSE.txt');
+  const tauriConf = JSON.parse(await readFile(join(root, 'src-tauri', 'tauri.conf.json'), 'utf8'));
+  const appVersion = String(tauriConf.version || '').trim();
   await writeFile(join(destination, 'app', 'package.json'), JSON.stringify({ name: `${profile.slug}-windows-runtime`, private: true, type: 'module' }, null, 2) + '\n');
   await writeFile(
     join(destination, 'app', 'client-runtime.json'),
     JSON.stringify({
       slug: profile.slug,
+      version: appVersion,
       origin: profile.worker.publicOrigin,
       pipePrefix: profile.windows.pipePrefix,
       brandName: profile.brand.name,
+      mandatoryUpdates: !profile.isDefault && Boolean(profile.windows.mandatoryUpdates),
       license: !profile.isDefault && profile.license?.enabled && profile.license.endpoint && profile.license.publicKey
         ? {
             enabled: true,

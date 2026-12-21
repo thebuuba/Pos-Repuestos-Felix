@@ -511,6 +511,7 @@ function ServicePausedScreen({ runtime }) {
   };
   return (
     <main className="pos-startup">
+      <DesktopUpdateNotice />
       <div className="mx-auto w-full max-w-md space-y-5 rounded-2xl border border-border bg-card p-7 text-center shadow-sm">
         <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-accent text-primary">
           <PauseCircle className="h-6 w-6" aria-hidden="true" />

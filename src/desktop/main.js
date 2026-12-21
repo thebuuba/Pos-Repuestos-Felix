@@ -76,9 +76,11 @@ export function recordStartupError(directory, error, stage) {
 
 const DEFAULT_CLIENT_RUNTIME = {
   slug: 'repuestos-felix',
+  version: '',
   origin: 'https://repuestos-felix-pos.repuestosfelix1994.workers.dev',
   pipePrefix: 'repuestos-felix',
   brandName: 'Repuestos Félix',
+  mandatoryUpdates: false,
   license: { enabled: false },
 };
 
@@ -91,11 +93,13 @@ export function loadClientRuntime() {
       const rawLicense = parsed.license && typeof parsed.license === 'object' ? parsed.license : { enabled: false };
       return {
         slug,
+        version: typeof parsed.version === 'string' ? parsed.version.trim() : '',
         origin: typeof parsed.origin === 'string' && parsed.origin ? parsed.origin : DEFAULT_CLIENT_RUNTIME.origin,
         pipePrefix: typeof parsed.pipePrefix === 'string' && /^[a-z0-9-]{2,48}$/.test(parsed.pipePrefix)
           ? parsed.pipePrefix
           : DEFAULT_CLIENT_RUNTIME.pipePrefix,
         brandName: typeof parsed.brandName === 'string' && parsed.brandName ? parsed.brandName : DEFAULT_CLIENT_RUNTIME.brandName,
+        mandatoryUpdates: slug === 'repuestos-felix' ? false : Boolean(parsed.mandatoryUpdates),
         license: slug === 'repuestos-felix' ? { enabled: false } : rawLicense,
       };
     }
@@ -147,7 +151,7 @@ export async function startDesktop({ directory, assetsDirectory, remoteOptions, 
       if (!recovered) throw rebuildError;
     }
     stage = 'server';
-    const remote = new RemoteClient(ledger, { origin: clientRuntime.origin, ...remoteOptions });
+    const remote = new RemoteClient(ledger, { origin: clientRuntime.origin, appVersion: clientRuntime.version, ...remoteOptions });
     let hardwareBridge = null;
     const serverHost = host
       ? {
@@ -158,7 +162,11 @@ export async function startDesktop({ directory, assetsDirectory, remoteOptions, 
           }),
         }
       : null;
-    server = desktopServer(engine, remote, assetsDirectory, serverHost, { license: clientRuntime.license, ...serverOptions });
+    server = desktopServer(engine, remote, assetsDirectory, serverHost, {
+      license: clientRuntime.license,
+      mandatoryUpdates: clientRuntime.mandatoryUpdates,
+      ...serverOptions,
+    });
     const port = ledger.get('port');
     if (port !== null && (!Number.isSafeInteger(port) || port < 1 || port > 65535)) throw new Error('El puerto guardado del POS necesita revisión.');
     // IndexedDB is scoped to the origin. Keep the first assigned port so an
