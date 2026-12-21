@@ -337,3 +337,86 @@ test('Windows Desktop offline conserva el pase firmado en SQLite, bloquea si exp
   assert.equal((await checkRes.json()).paused, false);
   assert.equal((await req('/api/state')).status, 200);
 });
+
+test('Panel /admin del Worker central autentica con cookie segura, firma Ed25519 y rechaza Repuestos Félix', async () => {
+  const { default: licenseWorker } = await import('../license-server/worker.js');
+  const { privateKey, publicKey } = await generateEd25519Pair();
+  const store = new Map();
+  const env = {
+    ADMIN_PASSWORD: 'MiClaveSegura2027!',
+    ADMIN_SESSION_SECRET: 'secreto-sesion-prueba-32-bytes-ok',
+    LICENSE_PRIVATE_KEY: privateKey,
+    LICENSES: {
+      async get(k) { return store.get(k) ?? null; },
+      async put(k, v) { store.set(k, v); },
+      async list({ prefix = '' } = {}) {
+        return { keys: [...store.keys()].filter(k => k.startsWith(prefix)).map(name => ({ name })) };
+      },
+    },
+  };
+  const base = 'https://pos-licencias.example.workers.dev';
+
+  // 1. HTML y JS del panel cargan, pero API requiere sesión
+  assert.equal((await licenseWorker.fetch(new Request(`${base}/admin`), env)).status, 200);
+  assert.equal((await licenseWorker.fetch(new Request(`${base}/admin/app.js`), env)).status, 200);
+  assert.equal((await licenseWorker.fetch(new Request(`${base}/admin/api/licenses`), env)).status, 401);
+
+  // 2. Contraseña incorrecta devuelve 401
+  const badLogin = await licenseWorker.fetch(new Request(`${base}/admin/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: base },
+    body: JSON.stringify({ password: 'wrong' }),
+  }), env);
+  assert.equal(badLogin.status, 401);
+
+  // 3. Contraseña correcta emite cookie HttpOnly + Secure + SameSite=Strict
+  const goodLogin = await licenseWorker.fetch(new Request(`${base}/admin/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: base },
+    body: JSON.stringify({ password: env.ADMIN_PASSWORD }),
+  }), env);
+  assert.equal(goodLogin.status, 200);
+  const setCookie = goodLogin.headers.get('set-cookie') || '';
+  assert.match(setCookie, /pos_lic_admin=[^;]+/);
+  assert.match(setCookie, /HttpOnly/i);
+  assert.match(setCookie, /SameSite=Strict/i);
+  const cookiePair = setCookie.split(';')[0];
+
+  // 4. Rechaza Repuestos Félix siempre
+  const felixAttempt = await licenseWorker.fetch(new Request(`${base}/admin/api/licenses`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: base, Cookie: cookiePair },
+    body: JSON.stringify({ slug: 'repuestos-felix', status: 'suspended', hasta: '2027-02-28', graceDays: 5 }),
+  }), env);
+  assert.equal(felixAttempt.status, 400);
+
+  // 5. Activa gordo-r desde el panel y el token firmado verifica con la llave pública
+  const saveRes = await licenseWorker.fetch(new Request(`${base}/admin/api/licenses`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: base, Cookie: cookiePair },
+    body: JSON.stringify({ slug: 'gordo-r', status: 'active', hasta: '2027-03-31', graceDays: 5, supportContact: '809-555-0000' }),
+  }), env);
+  assert.equal(saveRes.status, 200);
+
+  const pubRes = await licenseWorker.fetch(new Request(`${base}/v1/license/gordo-r`), env);
+  assert.equal(pubRes.status, 200);
+  const signedToken = await pubRes.json();
+  const verified = await verifyLicenseToken(signedToken, {
+    enabled: true,
+    slug: 'gordo-r',
+    endpoint: `${base}/v1/license/gordo-r`,
+    publicKey,
+  }, { nowMs: Date.parse('2026-12-21T18:00:00Z'), mode: 'online' });
+  assert.equal(verified.allowed, true);
+  assert.equal(verified.validSignature, true);
+
+  // 6. Listado del panel muestra gordo-r
+  const listRes = await licenseWorker.fetch(new Request(`${base}/admin/api/licenses`, {
+    headers: { Cookie: cookiePair },
+  }), env);
+  assert.equal(listRes.status, 200);
+  const listData = await listRes.json();
+  assert.equal(listData.licenses.length, 1);
+  assert.equal(listData.licenses[0].slug, 'gordo-r');
+  assert.equal(listData.licenses[0].payload.status, 'active');
+});

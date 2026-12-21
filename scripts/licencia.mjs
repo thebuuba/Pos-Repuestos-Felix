@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import {
   DEFAULT_LICENSE_PAUSED_MESSAGE,
@@ -328,10 +328,63 @@ async function cmdInspect(slugArg) {
   }
 }
 
+async function cmdConfigureAdmin(passwordArg) {
+  const keys = await ensureMasterKeys();
+  const serverConfig = await readServerConfig();
+  if (!existsSync(LICENSE_WRANGLER_PATH)) {
+    throw new Error('Falta license-server/wrangler.jsonc. Ejecuta primero: pnpm licencia deploy-server');
+  }
+  let adminPassword = typeof passwordArg === 'string' && passwordArg.trim() ? passwordArg.trim() : '';
+  const generated = !adminPassword;
+  if (!adminPassword) {
+    const raw = randomBytes(9).toString('hex').toUpperCase();
+    adminPassword = `POS-${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}`;
+  }
+  if (adminPassword.length < 8) {
+    throw new Error('La contraseña de administrador debe tener al menos 8 caracteres.');
+  }
+  const sessionSecret = randomBytes(32).toString('base64url');
+  const tempDir = join(ROOT, 'supabase', '.temp');
+  await mkdir(tempDir, { recursive: true });
+  const secretFile = join(tempDir, `license-admin-secrets-${randomUUID()}.json`);
+  try {
+    await writeFile(secretFile, JSON.stringify({
+      ADMIN_PASSWORD: adminPassword,
+      ADMIN_SESSION_SECRET: sessionSecret,
+      LICENSE_PRIVATE_KEY: keys.privateKey,
+    }), { mode: 0o600, flag: 'wx' });
+    await runWrangler(['secret', 'bulk', secretFile, '--config', LICENSE_WRANGLER_PATH], {
+      cwd: join(ROOT, 'license-server'),
+    });
+  } finally {
+    await unlink(secretFile).catch(() => {});
+  }
+  if (existsSync(ONEDRIVE_BACKUP_DIR)) {
+    const notePath = join(ONEDRIVE_BACKUP_DIR, 'panel-licencias-admin.txt');
+    const content = [
+      'PANEL PRIVADO DE LICENCIAS (NO COMPARTIR NI SUBIR A GIT)',
+      `URL: ${serverConfig.baseUrl}/admin`,
+      `Contraseña de administrador: ${adminPassword}`,
+      `Actualizado: ${new Date().toISOString()}`,
+    ].join('\n') + '\n';
+    await writeFile(notePath, content, 'utf8');
+  }
+  console.log(`\nPanel /admin configurado en: ${serverConfig.baseUrl}/admin`);
+  if (generated) {
+    console.log('Contraseña de administrador generada y guardada en tu respaldo privado.');
+  } else {
+    console.log('Contraseña de administrador actualizada.');
+  }
+  if (existsSync(ONEDRIVE_BACKUP_DIR)) {
+    console.log(`Archivo privado: ${join(ONEDRIVE_BACKUP_DIR, 'panel-licencias-admin.txt')}`);
+  }
+}
+
 function usage() {
   console.log(`Uso:
   pnpm licencia init
   pnpm licencia deploy-server [--account <id>]
+  pnpm licencia admin-clave [nueva-clave]
   pnpm licencia activar <slug> --hasta YYYY-MM-DD [--gracia 5] [--contacto "..."] [--mensaje "..."] [--configurar]
   pnpm licencia suspender <slug> [--mensaje "..."] [--contacto "..."]
   pnpm licencia ver <slug>
@@ -348,6 +401,7 @@ async function main() {
   }
   if (cmd === 'init') return cmdInit();
   if (cmd === 'deploy-server') return cmdDeployServer(flags);
+  if (cmd === 'admin-clave' || cmd === 'admin') return cmdConfigureAdmin(positionals[1]);
   if (cmd === 'activar' || cmd === 'set') return cmdSetLicense(positionals[1], 'active', flags);
   if (cmd === 'suspender' || cmd === 'pausar') return cmdSetLicense(positionals[1], 'suspended', flags);
   if (cmd === 'ver' || cmd === 'status') return cmdInspect(positionals[1]);
