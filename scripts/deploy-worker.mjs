@@ -32,6 +32,7 @@ async function main() {
         ...baseConfig,
         name: profile.worker.name,
         account_id: profile.worker.accountId,
+        main: resolve(root, baseConfig.main),
         assets: { ...baseConfig.assets, directory: assetsOutDir },
         vars: {
           DATABASE_LABEL: profile.worker.databaseLabel,

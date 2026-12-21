@@ -44,8 +44,12 @@ if (-not $env:TAURI_SIGNING_PRIVATE_KEY) {
   $defaultPass = Expand-HomePath $profile.windows.signingPassPath
   if ($defaultKey -and (Test-Path -LiteralPath $defaultKey)) {
     $env:TAURI_SIGNING_PRIVATE_KEY = [IO.File]::ReadAllText($defaultKey).Trim()
-    if (-not $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -and $defaultPass -and (Test-Path -LiteralPath $defaultPass)) {
-      $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = [IO.File]::ReadAllText($defaultPass).Trim()
+    if (-not $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD) {
+      if ($defaultPass -and (Test-Path -LiteralPath $defaultPass)) {
+        $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = [IO.File]::ReadAllText($defaultPass).Trim()
+      } else {
+        $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ''
+      }
     }
   }
 }
