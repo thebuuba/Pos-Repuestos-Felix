@@ -4,7 +4,7 @@ Cada taller opera con **aislamiento total**:
 - Su propia base de datos en **Supabase** (nunca comparte datos con Repuestos Félix ni con otros talleres).
 - Su propio **Cloudflare Worker + Hyperdrive** (URL web/PWA independiente).
 - Su propio **instalador Windows firmado** con su nombre, ícono, carpeta local (`%LOCALAPPDATA%\<DataFolder>\POS`), SQLite independiente y canal de actualizaciones propio.
-- Su propia configuración editable en vivo desde **Configuración → Negocio** (nombre comercial, RNC, teléfono, correo, dirección, fórmulas, ITBIS y NCF).
+- Su propia configuración editable en vivo desde **Configuración → Negocio** (nombre comercial, RNC, teléfono, correo, dirección, **color principal del sistema en modo claro y oscuro**, fórmulas, ITBIS y NCF).
 
 > **Seguridad:** la carpeta `clients/<slug>/` está ignorada automáticamente en `.gitignore` (solo `clients/repuestos-felix/` y `clients/_template/` se conservan en Git). Nunca subas credenciales, `.env.supabase` ni llaves `.key` de clientes al repositorio.
 
@@ -91,3 +91,46 @@ Todos los comandos sin `-Client` / `--client` siguen usando automáticamente `cl
 - `pnpm build:windows`
 - `pnpm release:windows`
 - `pnpm usuarios:crear -Usuario ...`
+
+---
+
+## Operación diaria, actualizaciones y respaldos importantes
+
+### 1. Un solo código fuente para todos los talleres
+No existe un repositorio de código por cliente. Toda mejora o corrección se desarrolla y prueba **una sola vez** en este repositorio y luego se publica hacia los talleres que decidas actualizar:
+
+```powershell
+# Solo si la nueva versión agregó archivos .sql nuevos en supabase/migrations/:
+pnpm cliente:migrar -- --client <slug>
+
+# Desplegar Web / PWA:
+pnpm deploy:worker -- --client <slug>
+
+# Compilar y publicar actualización automática de Windows:
+pnpm build:windows -Client <slug>
+pnpm release:windows -Client <slug>
+```
+
+### 2. Respaldo obligatorio fuera de Git (llaves y perfiles)
+Por seguridad, ni las llaves de firma de Windows ni los archivos `.env` / perfiles privados de clientes se guardan en Git:
+- `%USERPROFILE%\.tauri\` (`<slug>.key`, `<slug>.key.pub`, `<slug>.pass`)
+- `clients\<slug>\` (`profile.json`, `.env.supabase`, `icons\`)
+- `.env*` privados en la raíz (para el taller principal)
+
+**Regla crítica:** conserva siempre una copia actualizada de esas carpetas fuera del repositorio (por ejemplo, en una carpeta privada sincronizada en la nube como `OneDrive\Documentos\Respaldo-Privado-POS\` **y** en una memoria USB o gestor de contraseñas). Si se pierde `<slug>.key`, las computadoras Windows que ya tengan instalado el POS no podrán recibir actualizaciones automáticas firmadas y habría que reinstalar manualmente.
+
+### 3. Por qué los repositorios de Releases en GitHub pueden ser públicos
+El repositorio `pos-<slug>` en GitHub **no contiene código fuente, ni credenciales, ni datos del negocio**. Solo aloja el instalador compilado (`.exe`), su firma `.sig`, `SHA256.txt` y `latest.json` para que el actualizador gratuito de Tauri funcione sin tokens privados.
+
+### 4. Plan gratuito de Supabase (pausa por inactividad)
+En el plan gratuito de Supabase, un proyecto que pasa **7 días seguidos sin actividad** se pausa automáticamente y requiere reactivación manual (*Restore*) desde el panel de Supabase. Si un taller opera a diario se mantiene activo; para talleres de pago que dependen del sistema de forma continua, considerar pasar su proyecto a Supabase Pro.
+
+### 5. Consejo al crecer a varios talleres (Cloudflare)
+Aunque cada cliente puede tener su propia cuenta de Cloudflare, cuando administres varios talleres resulta mucho más ágil alojar los Workers de tus clientes dentro de **una sola cuenta de Cloudflare del administrador** (manteniendo las bases de datos de Supabase completamente separadas por cliente). Así puedes desplegar actualizaciones a múltiples talleres con un único API token.
+
+### 6. Checklist rápido al entregar un taller nuevo
+1. Instalar el `.exe` en la computadora Windows del taller y verificar arranque + sincronización.
+2. Iniciar sesión con el usuario dueño creado y **cambiar de inmediato la contraseña inicial** en **Configuración → Mi cuenta**.
+3. Completar teléfono, RNC, dirección, pie de ticket y **Color del sistema** en **Configuración → Negocio**.
+4. Configurar impresora térmica / gaveta (si aplica) y crear cuentas adicionales en **Configuración → Usuarios**.
+5. Probar una venta real y verificar operación sin internet y reconexión.
