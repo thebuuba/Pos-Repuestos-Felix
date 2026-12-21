@@ -1,10 +1,12 @@
 import { readFile, writeFile, mkdir, unlink } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { buildOperational } from './build-operational.mjs';
+import { loadClientProfile } from './client-profile.mjs';
 import { authConfig } from '../src/supabase-auth.js';
 
 export function validateDeploymentConfig(config) {
@@ -17,28 +19,79 @@ export function validateDeploymentConfig(config) {
 
 async function main() {
   const root = fileURLToPath(new URL('../', import.meta.url));
-  const config = JSON.parse(await readFile(join(root, 'wrangler.jsonc'), 'utf8'));
+  const profile = await loadClientProfile();
+  const baseConfig = JSON.parse(await readFile(join(root, 'wrangler.jsonc'), 'utf8'));
+
+  const assetsOutDir = profile.isDefault
+    ? join(root, 'dist/operational')
+    : join(root, 'dist/clients', profile.slug, 'operational');
+
+  const config = profile.isDefault
+    ? baseConfig
+    : {
+        ...baseConfig,
+        name: profile.worker.name,
+        account_id: profile.worker.accountId,
+        assets: { ...baseConfig.assets, directory: assetsOutDir },
+        vars: {
+          DATABASE_LABEL: profile.worker.databaseLabel,
+          PUBLIC_ORIGIN: profile.worker.publicOrigin,
+        },
+        hyperdrive: [{ binding: 'HYPERDRIVE', id: profile.worker.hyperdriveId }],
+      };
+
   validateDeploymentConfig(config);
-  process.loadEnvFile(join(root, '.env.supabase'));
+
+  const envFilePath = resolve(root, profile.worker.envFile);
+  if (!existsSync(envFilePath)) {
+    throw new Error(`Falta el archivo de variables del taller: ${envFilePath}`);
+  }
+  process.loadEnvFile(envFilePath);
   const auth = authConfig(process.env);
-  const projectRef = (await readFile(join(root, 'supabase/.temp/project-ref'), 'utf8')).trim();
-  if (auth.url !== 'https://' + projectRef + '.supabase.co') throw new Error('El proyecto de Auth debe coincidir con el proyecto vinculado.');
-  const assets = await buildOperational(join(root, 'dist/operational'));
+  const projectRef = profile.isDefault
+    ? (await readFile(join(root, 'supabase/.temp/project-ref'), 'utf8')).trim()
+    : profile.worker.supabaseProjectRef;
+  if (!projectRef || projectRef.includes('REEMPLAZAR')) {
+    throw new Error(`Configura worker.supabaseProjectRef real en clients/${profile.slug}/profile.json.`);
+  }
+  if (auth.url !== 'https://' + projectRef + '.supabase.co') {
+    throw new Error(`El proyecto de Auth (${auth.url}) debe coincidir con el proyecto Supabase del taller (${projectRef}).`);
+  }
+
+  const assets = await buildOperational(assetsOutDir, { profile });
   const directory = join(root, 'supabase/.temp');
   await mkdir(directory, { recursive: true });
-  const secretFile = join(directory, `worker-secrets-${randomUUID()}.json`);
+  const runId = randomUUID();
+  const secretFile = join(directory, `worker-secrets-${runId}.json`);
+  const tempWranglerConfig = profile.isDefault ? null : join(directory, `wrangler-${profile.slug}-${runId}.json`);
   try {
-    await writeFile(secretFile, JSON.stringify({ SUPABASE_URL: auth.url, SUPABASE_PUBLISHABLE_KEY: auth.key,
+    await writeFile(secretFile, JSON.stringify({
+      SUPABASE_URL: auth.url,
+      SUPABASE_PUBLISHABLE_KEY: auth.key,
       POS_SESSION_SECRET: process.env.POS_SESSION_SECRET,
-      ...(auth.adminKey && { SUPABASE_SECRET_KEY: auth.adminKey }) }), { mode: 0o600, flag: 'wx' });
+      ...(auth.adminKey && { SUPABASE_SECRET_KEY: auth.adminKey }),
+    }), { mode: 0o600, flag: 'wx' });
+    if (tempWranglerConfig) {
+      await writeFile(tempWranglerConfig, JSON.stringify(config, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
+    }
     const require = createRequire(import.meta.url);
     const executable = join(dirname(require.resolve('wrangler/package.json')), 'bin/wrangler.js');
+    const wranglerArgs = [
+      executable,
+      'deploy',
+      ...(tempWranglerConfig ? ['--config', tempWranglerConfig] : []),
+      '--assets', assets,
+      '--secrets-file', secretFile,
+    ];
     await new Promise((done, reject) => {
-      const child = spawn(process.execPath, [executable, 'deploy', '--assets', assets, '--secrets-file', secretFile], { cwd: root, stdio: 'inherit', windowsHide: true });
+      const child = spawn(process.execPath, wranglerArgs, { cwd: root, stdio: 'inherit', windowsHide: true });
       child.once('error', reject);
       child.once('exit', code => code === 0 ? done() : reject(new Error('El despliegue no terminó correctamente.')));
     });
-  } finally { await unlink(secretFile).catch(() => {}); }
+  } finally {
+    await unlink(secretFile).catch(() => {});
+    if (tempWranglerConfig) await unlink(tempWranglerConfig).catch(() => {});
+  }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

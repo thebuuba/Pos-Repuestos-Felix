@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { APP_BRAND } from "../../lib/brand.js";
 import { Link } from "react-router-dom";
 import { History, Printer, ReceiptText, ShoppingCart } from "lucide-react";
 import { toast as ue } from "sonner";
@@ -277,7 +278,7 @@ function PaymentReceiptDialogBody({
         {receipt && (
           <div className="pos-receipt-document mx-6 max-h-[46vh] overflow-y-auto rounded-xl border border-dashed border-border bg-muted/40 p-4 font-mono text-xs">
             <div className="text-center">
-              <p className="text-sm font-bold uppercase">{business?.name || "Repuestos Félix"}</p>
+              <p className="text-sm font-bold uppercase">{business?.name || APP_BRAND.name}</p>
               {business?.rnc && <p className="text-muted-foreground">{"RNC "}{business.rnc}</p>}
               {business?.address && <p className="text-muted-foreground">{business.address}</p>}
               {business?.phone && <p className="text-muted-foreground">{"Tel. "}{business.phone}</p>}

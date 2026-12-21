@@ -14,6 +14,7 @@ import { DesktopSyncStatus } from "../../desktop-status.jsx";
 import { SalesScanner } from './sales-scanner.jsx';
 import { NotificationsCenter } from "./notifications-center.jsx";
 import { formatMoney, formatNumber } from "../../lib/format.js";
+import { resolveBrand } from "../../lib/brand.js";
 import { countMatchingProducts, searchTopProducts } from "../../data/product-search.js";
 import { EXTRA_MODULES, MODULE_SHORTCUTS, hasOpenModal, isTouchMobile } from "../../data/keyboard-shortcuts.js";
 
@@ -48,7 +49,8 @@ function TopBarClock() {
 }
 
 function TopBar({ onBrandClick } = {}) {
-  const { runtime, products = [], customers = [], suppliers = [], sales = [] } = usePosStore();
+  const { runtime, settings, products = [], customers = [], suppliers = [], sales = [] } = usePosStore();
+  const brand = resolveBrand(settings?.business);
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const pwa = usePwa();
@@ -190,7 +192,7 @@ function TopBar({ onBrandClick } = {}) {
   return (
     <TooltipProvider delayDuration={200}>
       <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center gap-3 border-b border-border bg-card/85 px-4 backdrop-blur-md lg:px-6">
-        <Link to="/ventas" className="lg:hidden" aria-label="Repuestos Félix · Ventas" onClick={onBrandClick}><BrandLogo compact /></Link>
+        <Link to="/ventas" className="lg:hidden" aria-label={`${brand.name} · Ventas`} onClick={onBrandClick}><BrandLogo compact /></Link>
         <div ref={searchBoxRef} className="relative hidden w-full max-w-sm md:block">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input

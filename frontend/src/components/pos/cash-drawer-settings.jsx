@@ -13,6 +13,7 @@ import {
   Wifi,
 } from "lucide-react";
 import { toast as ue } from "sonner";
+import { APP_BRAND } from "../../lib/brand.js";
 import { SectionCard } from "./section-card.jsx";
 import { Field, inputClass } from "./form-field.jsx";
 import { Button } from "../ui/button.jsx";
@@ -398,7 +399,7 @@ function WebThermalHardwareCard({ business, printFormat = "Térmica 80 mm", foot
                   {btnWindowsBridge}
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  {"Usa las impresoras ya instaladas en Windows desde Chrome, Edge o la PWA instalada. Solo deja abierta o minimizada la app de Repuestos Félix v1.2.59+ en esta misma PC."}
+                  {`Usa las impresoras ya instaladas en Windows desde Chrome, Edge o la PWA instalada. Solo deja abierta o minimizada la app de ${APP_BRAND.name} en esta misma PC.`}
                 </p>
               </div>
               <div className="space-y-2">
@@ -468,7 +469,7 @@ function WebThermalHardwareCard({ business, printFormat = "Térmica 80 mm", foot
             >
               <RefreshCw className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-primary" />
               <p className="leading-relaxed">
-                {"Buscando la app instalada de Repuestos Félix en esta PC (127.0.0.1:19421)… Si Chrome o Edge muestra arriba un permiso de acceso a red/dispositivos locales, pulsa «Permitir»."}
+                {`Buscando la app instalada de ${APP_BRAND.name} en esta PC (127.0.0.1:19421)… Si Chrome o Edge muestra arriba un permiso de acceso a red/dispositivos locales, pulsa «Permitir».`}
               </p>
             </div>
           )}
@@ -531,7 +532,7 @@ function WebThermalHardwareCard({ business, printFormat = "Térmica 80 mm", foot
               : cfg.transport === "rawbt-ws"
                 ? "RawBT WebSocket: imprime y abre la gaveta en segundo plano vía ws://127.0.0.1:40213 sin cambiar de ventana."
                 : cfg.transport === "windows-bridge"
-                  ? "Puente Windows local: funciona en Chrome, Edge y la PWA instalada mientras la app de Repuestos Félix v1.2.59+ esté abierta o minimizada en esta PC (127.0.0.1:19421)."
+                  ? `Puente Windows local: funciona en Chrome, Edge y la PWA instalada mientras la app de ${APP_BRAND.name} esté abierta o minimizada en esta PC (127.0.0.1:19421).`
                   : "Funciona igual en la web y en la PWA instalada: RawBT en Chromebook/Android, Puente Windows en PCs con Windows o conexión directa USB/Serial."}
           </p>
         </div>

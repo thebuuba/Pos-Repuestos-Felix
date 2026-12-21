@@ -3,6 +3,7 @@ import { CircleCheck, CloudUpload, CloudOff, CloudAlert, RefreshCw, Download } f
 import { Button } from './components/ui/button.jsx';
 import { Dialog, DialogTrigger, DialogContent, DialogHeader, DialogTitle, DialogDescription } from './components/ui/dialog.jsx';
 import { cn } from './lib/utils.js';
+import { APP_BRAND } from './lib/brand.js';
 import { formatMoney } from './lib/format.js';
 import { formatBusinessDateTime } from './lib/dates.js';
 
@@ -152,7 +153,7 @@ function DesktopUpdateBanner() {
         <div className="min-w-0 space-y-0.5 text-sm">
           <p className="font-semibold text-foreground">
             {update.state === 'installing'
-              ? `Instalando Repuestos Félix${verLabel}…`
+              ? `Instalando ${APP_BRAND.name}${verLabel}…`
               : update.state === 'downloading'
                 ? `Descargando actualización${verLabel}…`
                 : `Actualización disponible${verLabel}`}

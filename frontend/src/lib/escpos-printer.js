@@ -1,6 +1,7 @@
 // Codificador puro ESC/POS para impresoras térmicas de 80 mm / 58 mm y gaveta RJ11.
 // Sin dependencias del DOM: reutilizable en navegador (WebUSB / Web Serial) y pruebas unitarias.
 import { formatMoney, formatUnitMoney } from './format.js';
+import { APP_BRAND } from './brand.js';
 
 const ESC = 0x1b;
 const GS = 0x1d;
@@ -210,7 +211,7 @@ class EscPosBuilder {
     this.raw(CMD_ALIGN_CENTER);
     this.raw(CMD_BOLD_ON);
     this.raw(CMD_SIZE_TALL);
-    for (const row of wrapText((business?.name || 'REPUESTOS FELIX').toUpperCase(), this.cols)) {
+    for (const row of wrapText((business?.name || APP_BRAND.name).toUpperCase(), this.cols)) {
       this.line(row);
     }
     this.raw(CMD_SIZE_NORMAL);

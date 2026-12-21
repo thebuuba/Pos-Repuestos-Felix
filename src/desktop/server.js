@@ -384,7 +384,7 @@ export function desktopServer(engine, remote, assetsDirectory, desktopHost = nul
               }));
         return send(200,
           { format: 'repuestos-felix-revision', version: 1, exportedAt: new Date().toISOString(), archives },
-          { 'Content-Disposition': 'attachment; filename="historial-revision-felix.json"' });
+          { 'Content-Disposition': 'attachment; filename="historial-revision-pos.json"' });
       }
       if (path === '/api/desktop/export' && request.method === 'GET') {
         const profile = requireAccess();
@@ -394,7 +394,7 @@ export function desktopServer(engine, remote, assetsDirectory, desktopHost = nul
           .map(row => ({ ...row.record, error: row.error }));
         return send(200,
           { format: 'repuestos-felix-pendientes', version: 1, exportedAt: new Date().toISOString(), databaseId: ledger.get('databaseId'), operations: ops },
-          { 'Content-Disposition': 'attachment; filename="operaciones-pendientes-felix.json"' });
+          { 'Content-Disposition': 'attachment; filename="operaciones-pendientes-pos.json"' });
       }
       if (path === '/api/state' && request.method === 'GET') {
         if (!engine.pool && syncing) await syncing.catch(() => {});

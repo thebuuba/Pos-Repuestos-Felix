@@ -2,6 +2,7 @@
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { usePosStore } from "../data/pos-context.jsx";
+import { APP_BRAND } from "../lib/brand.js";
 import { balanceOf } from "../lib/accounts.js";
 import { businessMonthIso } from "../lib/dates.js";
 import { PageHeader } from "../components/pos/page-header.jsx";
@@ -339,7 +340,7 @@ function PurchasesPage() {
           onOpenChange={(open) => !open && setBarcodeItems(null)}
           initialItems={barcodeItems}
           products={products}
-          businessName={settings.business?.name || "Repuestos Félix"}
+          businessName={settings.business?.name || APP_BRAND.name}
           title="Etiquetas de compra (códigos de barras)"
         />
       )}

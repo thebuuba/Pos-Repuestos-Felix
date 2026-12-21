@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { APP_BRAND } from "../../lib/brand.js";
 import { Barcode, Minus, Plus, Printer, Search, Trash2 } from "lucide-react";
 import { toast as ue } from "sonner";
 import {
@@ -44,7 +45,7 @@ export function BarcodeLabelsDialog({
   onOpenChange,
   initialItems = [],
   products = [],
-  businessName = "Repuestos Félix",
+  businessName = APP_BRAND.name,
   title = "Imprimir códigos de barras",
 }) {
   const [config, setConfig] = useState(() => readBarcodeLabelSettings());

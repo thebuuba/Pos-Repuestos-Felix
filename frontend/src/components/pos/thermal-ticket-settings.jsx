@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { APP_BRAND } from "../../lib/brand.js";
 import { Printer, RotateCcw, SlidersHorizontal } from "lucide-react";
 import { toast as ue } from "sonner";
 import { SectionCard } from "./section-card.jsx";
@@ -246,7 +247,7 @@ function ThermalTicketSettings({ printFormat = "Térmica 80 mm", business, foote
                 }}
               >
                 <p className="text-center font-bold uppercase">
-                  {business?.name || "REPUESTOS FELIX"}
+                  {business?.name || APP_BRAND.name.toUpperCase()}
                 </p>
                 <div className="my-1 border-t border-dashed border-border" />
                 <div className="flex justify-between gap-2">
@@ -283,7 +284,7 @@ function ThermalTicketSettings({ printFormat = "Térmica 80 mm", business, foote
         sale={SAMPLE_SALE}
         open={testOpen}
         onOpenChange={setTestOpen}
-        business={business || { name: "REPUESTOS FELIX" }}
+        business={business || { name: APP_BRAND.name.toUpperCase() }}
         printFormat={printFormat}
         footer={footer || "¡Gracias por su compra!"}
         title="Ticket de prueba"

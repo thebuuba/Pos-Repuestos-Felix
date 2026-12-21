@@ -1,6 +1,6 @@
 import { mkdir, realpath } from 'node:fs/promises';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer as createPipeServer } from 'node:net';
 import { createHash, randomUUID } from 'node:crypto';
@@ -74,7 +74,32 @@ export function recordStartupError(directory, error, stage) {
   return message;
 }
 
-async function lockDirectory(directory) {
+const DEFAULT_CLIENT_RUNTIME = {
+  slug: 'repuestos-felix',
+  origin: 'https://repuestos-felix-pos.repuestosfelix1994.workers.dev',
+  pipePrefix: 'repuestos-felix',
+  brandName: 'Repuestos Félix',
+};
+
+export function loadClientRuntime() {
+  try {
+    const configPath = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'client-runtime.json');
+    const parsed = JSON.parse(readFileSync(configPath, 'utf8'));
+    if (parsed && typeof parsed === 'object') {
+      return {
+        slug: typeof parsed.slug === 'string' && parsed.slug ? parsed.slug : DEFAULT_CLIENT_RUNTIME.slug,
+        origin: typeof parsed.origin === 'string' && parsed.origin ? parsed.origin : DEFAULT_CLIENT_RUNTIME.origin,
+        pipePrefix: typeof parsed.pipePrefix === 'string' && /^[a-z0-9-]{2,48}$/.test(parsed.pipePrefix)
+          ? parsed.pipePrefix
+          : DEFAULT_CLIENT_RUNTIME.pipePrefix,
+        brandName: typeof parsed.brandName === 'string' && parsed.brandName ? parsed.brandName : DEFAULT_CLIENT_RUNTIME.brandName,
+      };
+    }
+  } catch { /* Development and test runs default to Repuestos Félix runtime settings. */ }
+  return { ...DEFAULT_CLIENT_RUNTIME };
+}
+
+async function lockDirectory(directory, pipePrefix = DEFAULT_CLIENT_RUNTIME.pipePrefix) {
   await mkdir(directory, { recursive: true });
   // The OS owns exclusivity and releases it even after an abrupt process exit.
   // A stale PID file cannot safely be deleted by competing startup processes.
@@ -83,17 +108,18 @@ async function lockDirectory(directory) {
   const pipe = createPipeServer(socket => socket.destroy());
   await new Promise((done, reject) => {
     pipe.once('error', () => reject(new Error('El POS ya está abierto en este equipo o no se pudo reservar su acceso.')));
-    pipe.listen('\\\\.\\pipe\\repuestos-felix-' + key, done);
+    pipe.listen(`\\\\.\\pipe\\${pipePrefix}-${key}`, done);
   });
   return () => new Promise(done => pipe.close(done));
 }
 
 export async function startDesktop({ directory, assetsDirectory, remoteOptions, host } = {}) {
+  const clientRuntime = loadClientRuntime();
   let stage = 'lock';
   let release;
   let engine, server;
   try {
-    release = await lockDirectory(directory);
+    release = await lockDirectory(directory, clientRuntime.pipePrefix);
     stage = 'sqlite';
     const ledger = new DesktopLedger(directory);
     engine = new DesktopEngine(ledger);
@@ -117,7 +143,7 @@ export async function startDesktop({ directory, assetsDirectory, remoteOptions, 
       if (!recovered) throw rebuildError;
     }
     stage = 'server';
-    const remote = new RemoteClient(ledger, remoteOptions);
+    const remote = new RemoteClient(ledger, { origin: clientRuntime.origin, ...remoteOptions });
     let hardwareBridge = null;
     const serverHost = host
       ? {

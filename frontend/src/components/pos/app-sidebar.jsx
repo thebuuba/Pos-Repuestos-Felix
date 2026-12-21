@@ -4,6 +4,7 @@ import { useLocation } from "react-router-dom";
 import { usePosStore } from "../../data/pos-context.jsx";
 import { balanceOf } from "../../lib/accounts.js";
 import { APP_VERSION } from "../../lib/app-version.js";
+import { resolveBrand } from "../../lib/brand.js";
 import { needsRestock } from "./inventory-table.jsx";
 import { cn } from "../../lib/utils.js";
 import { Link } from "react-router-dom";
@@ -256,9 +257,10 @@ function SidebarNav({ onNavigate, onPreloadRoute, className, groupsClassName, to
   );
 }
 function AppSidebar({ onNavigate, onPreloadRoute, collapsed = false, onToggle, toggleRef, className }) {
-  const { runtime } = usePosStore();
+  const { runtime, settings } = usePosStore();
+  const brand = resolveBrand(settings?.business);
   const brandTarget = runtime ? "/ventas" : "/";
-  const brandAriaLabel = runtime ? "Repuestos Félix · Ventas" : "Repuestos Félix · Panel";
+  const brandAriaLabel = runtime ? `${brand.name} · Ventas` : `${brand.name} · Panel`;
   const content = (
     <div
       className={cn(
@@ -348,7 +350,7 @@ function AppSidebar({ onNavigate, onPreloadRoute, collapsed = false, onToggle, t
             collapsed ? "px-1 text-center" : "px-6",
           )}
         >
-          {collapsed ? `v${APP_VERSION}` : `Félix POS · v${APP_VERSION}`}
+          {collapsed ? `v${APP_VERSION}` : `${brand.shortName} · v${APP_VERSION}`}
         </footer>
       )}
     </div>

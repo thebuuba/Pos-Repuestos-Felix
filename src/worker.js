@@ -29,7 +29,7 @@ export default {
         },
       };
       return await handleRequest(proxied, {
-        pool: database, hosting, databaseLabel: env.DATABASE_LABEL || 'Supabase - Repuestos Felix',
+        pool: database, hosting, databaseLabel: env.DATABASE_LABEL || 'Supabase POS',
         readAsset(path) { return env.ASSETS.fetch(new Request(new URL('/' + path, url.origin))); },
       });
     } catch (error) {

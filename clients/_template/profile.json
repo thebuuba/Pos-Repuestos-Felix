@@ -1,0 +1,37 @@
+{
+  "slug": "mi-taller",
+  "brand": {
+    "name": "Mi Taller",
+    "shortName": "Mi Taller POS",
+    "logoPrefix": "Mi",
+    "logoAccent": "Taller",
+    "phone": "",
+    "description": "Ventas, inventario, compras, caja y cuentas de Mi Taller.",
+    "themeColor": "#c3131f"
+  },
+  "worker": {
+    "name": "mi-taller-pos",
+    "accountId": "REEMPLAZAR_ACCOUNT_ID_32_HEX",
+    "hyperdriveId": "REEMPLAZAR_HYPERDRIVE_ID_32_HEX",
+    "publicOrigin": "https://mi-taller-pos.REEMPLAZAR.workers.dev",
+    "databaseLabel": "Supabase - Mi Taller",
+    "supabaseProjectRef": "REEMPLAZAR_PROJECT_REF",
+    "envFile": "clients/mi-taller/.env.supabase",
+    "supabaseProfile": "mi-taller"
+  },
+  "windows": {
+    "productName": "Mi Taller POS",
+    "windowTitle": "Mi Taller",
+    "identifier": "com.mitaller.pos",
+    "startMenuFolder": "Mi Taller",
+    "dataFolder": "MiTallerPOS",
+    "pipePrefix": "mi-taller",
+    "installerPrefix": "Mi-Taller",
+    "shortDescription": "Punto de venta Mi Taller",
+    "signingKeyPath": "~/.tauri/mi-taller.key",
+    "signingPassPath": "~/.tauri/mi-taller.pass",
+    "updaterPubkey": "REEMPLAZAR_CON_TAURI_SIGNER_PUBKEY",
+    "githubRepo": "REEMPLAZAR_ORG/REEMPLAZAR_REPO",
+    "releaseTagPrefix": "v"
+  }
+}

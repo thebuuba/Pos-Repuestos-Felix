@@ -1,0 +1,37 @@
+{
+  "slug": "repuestos-felix",
+  "brand": {
+    "name": "Repuestos Félix",
+    "shortName": "Félix POS",
+    "logoPrefix": "Rep.",
+    "logoAccent": "Felix",
+    "phone": "829-782-3872",
+    "description": "Ventas, inventario, compras, caja y cuentas de Repuestos Félix.",
+    "themeColor": "#c3131f"
+  },
+  "worker": {
+    "name": "repuestos-felix-pos",
+    "accountId": "386205735992323ba10df4a616176353",
+    "hyperdriveId": "1687e8b168374a5d8478baf4c0d6eeb0",
+    "publicOrigin": "https://repuestos-felix-pos.repuestosfelix1994.workers.dev",
+    "databaseLabel": "Supabase - Repuestos Felix",
+    "supabaseProjectRef": "uzbranexwuzcwkxaifsq",
+    "envFile": ".env.supabase",
+    "supabaseProfile": "repuestos-felix"
+  },
+  "windows": {
+    "productName": "Repuestos Felix",
+    "windowTitle": "Repuestos Félix",
+    "identifier": "com.repuestosfelix.pos",
+    "startMenuFolder": "Repuestos Felix",
+    "dataFolder": "RepuestosFelix",
+    "pipePrefix": "repuestos-felix",
+    "installerPrefix": "Repuestos-Felix",
+    "shortDescription": "Punto de venta Repuestos Félix",
+    "signingKeyPath": "~/.tauri/repuestos-felix.key",
+    "signingPassPath": "~/.tauri/repuestos-felix.pass",
+    "updaterPubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEYzOUEzNjcyMzQyNEU3MjEKUldRaDV5UTBjamFhOCtKcEVVdmJ3eDRFeS9ieVFMQlU1NXZCbitBQW93b1p6UE9QYlhjOXJNYkYK",
+    "githubRepo": "thebuuba/Pos-Repuestos-Felix",
+    "releaseTagPrefix": "v"
+  }
+}

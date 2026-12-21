@@ -848,7 +848,7 @@ export const HELP_ARTICLES = [
     steps: [
       'Cuando salga una nueva versión de Windows, aparecerá un aviso integrado en la parte superior con los botones «Actualizar ahora» y «Más tarde» (también disponible dentro del diálogo de Sincronización).',
       'Pulsa «Actualizar ahora»: descarga la actualización firmada, la instala y reinicia el POS conservando todos tus datos.',
-      'Para usar el POS en tu celular o tablet, abre la dirección web de Repuestos Félix desde Chrome o Safari y toca «Instalar» / «Agregar a pantalla de inicio» (icono de descarga en la barra superior).',
+      'Para usar el POS en tu celular o tablet, abre la dirección web de tu sistema POS desde Chrome o Safari y toca «Instalar» / «Agregar a pantalla de inicio» (icono de descarga en la barra superior).',
     ],
     to: '/panel',
     actionLabel: 'Ir al Panel',

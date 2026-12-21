@@ -2,6 +2,7 @@ import { CreditCard, Printer, ReceiptText, RotateCcw, XCircle } from "lucide-rea
 import { formatDate, formatDateTime } from "../../lib/accounts.js";
 import { formatBusinessDateTime } from "../../lib/dates.js";
 import { formatMoney, formatNumber, formatUnitMoney } from "../../lib/format.js";
+import { APP_BRAND } from "../../lib/brand.js";
 import { cn } from "../../lib/utils.js";
 import { Button } from "../ui/button.jsx";
 import {
@@ -101,7 +102,7 @@ export function SaleDetailDialog({
             <div className="flex flex-wrap items-start justify-between gap-3 border-b border-dashed border-border pb-3.5">
               <div className="space-y-0.5 text-xs">
                 <p className="text-sm font-bold uppercase tracking-tight text-foreground">
-                  {business?.name || "Repuestos Félix"}
+                  {business?.name || APP_BRAND.name}
                 </p>
                 {business?.rnc && <p className="text-muted-foreground">{`RNC ${business.rnc}`}</p>}
                 {business?.address && <p className="text-muted-foreground">{business.address}</p>}

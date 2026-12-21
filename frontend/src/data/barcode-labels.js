@@ -1,5 +1,6 @@
 import { renderCode128Svg, sanitizeBarcodeText } from '../lib/barcode-code128.js';
 import { formatUnitMoney } from '../lib/format.js';
+import { APP_BRAND } from '../lib/brand.js';
 
 const STORAGE_KEY = 'felix-barcode-label-settings-v1';
 
@@ -189,7 +190,7 @@ function renderSingleLabelHtml(item, cfg, businessName) {
 /**
  * Construye el documento HTML autocontenido con @page exacto en mm listo para impresora de etiquetas o Carta.
  */
-export function buildBarcodePrintHtml({ entries = [], config = null, businessName = 'Repuestos Félix' } = {}) {
+export function buildBarcodePrintHtml({ entries = [], config = null, businessName = APP_BRAND.name } = {}) {
   const cfg = normalizeBarcodeLabelSettings(config);
   const expanded = [];
   for (const entry of entries) {
@@ -240,7 +241,7 @@ export function buildBarcodePrintHtml({ entries = [], config = null, businessNam
 <html lang="es">
 <head>
 <meta charset="utf-8" />
-<title>Etiquetas de código de barras — Repuestos Félix</title>
+<title>Etiquetas de código de barras — ${escapeHtml(businessName || APP_BRAND.name)}</title>
 <style>
   ${pageRule}
   * { box-sizing: border-box; margin: 0; padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -333,7 +334,7 @@ function isIosSafariLike() {
  * - En escritorio / ChromeOS / Android: iframe fuera de pantalla con dimensiones reales y limpieza tras `afterprint`.
  * - En iOS / iPadOS (donde `iframe.contentWindow.print()` suele imprimir la página padre): pestaña dedicada si el navegador lo permite.
  */
-export function printBarcodeLabels({ entries = [], config = null, businessName = 'Repuestos Félix' } = {}) {
+export function printBarcodeLabels({ entries = [], config = null, businessName = APP_BRAND.name } = {}) {
   const html = buildBarcodePrintHtml({ entries, config, businessName });
   if (typeof document === 'undefined' || typeof window === 'undefined') return html;
 

@@ -108,9 +108,18 @@ fn error_message(line: &str) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
+const APP_WINDOW_TITLE: &str = match option_env!("POS_WINDOW_TITLE") {
+    Some(value) if !value.is_empty() => value,
+    _ => "Repuestos Félix",
+};
+const APP_DATA_FOLDER: &str = match option_env!("POS_DATA_FOLDER") {
+    Some(value) if !value.is_empty() => value,
+    _ => "RepuestosFelix",
+};
+
 fn default_data_dir() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA")
-        .map(|local| Path::new(&local).join("RepuestosFelix").join("POS"))
+        .map(|local| Path::new(&local).join(APP_DATA_FOLDER).join("POS"))
 }
 
 const UPDATE_LOG_MAX_BYTES: usize = 256 * 1024;
@@ -704,7 +713,7 @@ fn show_startup_error(detail: &str, log_path: Option<&Path>) {
     #[cfg(windows)]
     {
         let clean = sanitize_diagnostic(detail);
-        let mut body = String::from("No se pudo abrir Repuestos Félix.");
+        let mut body = format!("No se pudo abrir {APP_WINDOW_TITLE}.");
         if !clean.is_empty() {
             body.push_str("\n\nDetalle:\n");
             body.push_str(&clean);
@@ -714,7 +723,7 @@ fn show_startup_error(detail: &str, log_path: Option<&Path>) {
             body.push_str(&path.display().to_string());
         }
         body.push_str("\n\nComprueba que no esté abierto, que WebView2 esté instalado y que la carpeta de datos permita escribir.");
-        message_box("Repuestos Félix", &body, 0x10);
+        message_box(APP_WINDOW_TITLE, &body, 0x10);
     }
     #[cfg(not(windows))]
     {
@@ -725,7 +734,7 @@ fn show_startup_error(detail: &str, log_path: Option<&Path>) {
 fn show_update_error(detail: &str) {
     #[cfg(windows)]
     {
-        message_box("Repuestos Félix", detail, 0x30);
+        message_box(APP_WINDOW_TITLE, detail, 0x30);
     }
     #[cfg(not(windows))]
     {
@@ -943,9 +952,9 @@ async fn apply_pending_update(app: tauri::AppHandle) {
                 Some("No se pudo completar la instalación. El servicio local se reinició y puedes seguir trabajando."),
             );
         } else {
-            show_update_error(
-                "No se pudo completar la instalación de la actualización ni reiniciar el servicio local. Cierra y vuelve a abrir Repuestos Félix para continuar.",
-            );
+            show_update_error(&format!(
+                "No se pudo completar la instalación de la actualización ni reiniciar el servicio local. Cierra y vuelve a abrir {APP_WINDOW_TITLE} para continuar.",
+            ));
             app.exit(1);
         }
         return;
@@ -974,7 +983,7 @@ fn main() {
                 let current_version = app.package_info().version.to_string();
                 refresh_shell_icons_if_version_changed(dir, &current_version);
                 let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
-                    .title("Repuestos Félix")
+                    .title(APP_WINDOW_TITLE)
                     .inner_size(1200.0, 850.0)
                     .min_inner_size(760.0, 600.0)
                     .maximized(true)

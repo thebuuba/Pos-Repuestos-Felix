@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import { Button } from './components/ui/button.jsx';
+import { APP_BRAND } from './lib/brand.js';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from './components/ui/dialog.jsx';
 
 const PwaContext = createContext(null);
@@ -81,7 +82,7 @@ export function PwaProvider({ enabled, children }) {
     {available && <Dialog open={help} onOpenChange={setHelp}>
       <DialogContent className="pwa-install-dialog" aria-describedby={undefined}>
         <DialogHeader>
-          <DialogTitle>Instalar Repuestos Félix</DialogTitle>
+          <DialogTitle>{`Instalar ${APP_BRAND.name}`}</DialogTitle>
         </DialogHeader>
         {error && <p role="status" className="text-sm text-destructive">{error}</p>}
         {prompt ? (

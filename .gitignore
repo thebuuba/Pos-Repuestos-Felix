@@ -12,3 +12,9 @@ certs/
 !.dev.vars.example
 dist/
 .agent-runs/
+clients/*
+!clients/_template/
+!clients/repuestos-felix/
+clients/**/.env
+clients/**/.env.*
+!clients/_template/.env*.example

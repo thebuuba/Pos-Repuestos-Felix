@@ -15,6 +15,7 @@ import { toast as ue } from "sonner";
 import { ConfirmDialog } from "../components/pos/confirm-dialog.jsx";
 import { Fragment, useCallback, useMemo, useRef, useState } from "react";
 import { formatMoney, formatNumber } from "../lib/format.js";
+import { APP_BRAND } from "../lib/brand.js";
 import { costUnits, decimalUnits, quantityUnits } from "../../../src/pos/operation-fields.js";
 import { buildRestockIntelligence } from "../data/restock-intelligence.js";
 import { computeRecentOutOfStock } from "../data/smart-notifications.js";
@@ -258,7 +259,7 @@ function InventoryPage() {
           onOpenChange={(open) => !open && setBarcodeItems(null)}
           initialItems={barcodeItems}
           products={products}
-          businessName={settings.business?.name || "Repuestos Félix"}
+          businessName={settings.business?.name || APP_BRAND.name}
         />
       )}
       <ConfirmDialog

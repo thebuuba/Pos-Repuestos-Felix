@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { copyFile, lstat, mkdir, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadClientProfile, resolveClientSlug } from './client-profile.mjs';
 
 const root = resolve(fileURLToPath(new URL('../', import.meta.url)));
 const destination = join(root, 'dist', 'windows-payload');
@@ -24,6 +25,7 @@ async function files(directory, prefix = '') {
 function permitted(path) {
   if (path.split('/').some(name => name.startsWith('.')) || /\.(?:sqlite|sqlite3|db|pem|key|pfx|log)$/i.test(path)) return false;
   return path === 'runtime/node.exe' || path === 'runtime/node-LICENSE.txt' || path === 'app/package.json' ||
+    path === 'app/client-runtime.json' ||
     /^app\/src\/(?:[\w-]+\/)*[\w-]+\.js$/.test(path) ||
     /^app\/supabase\/migrations\/\d+_[\w-]+\.sql$/.test(path) ||
     /^app\/assets\/(?:[\w.-]+\/)*[\w.-]+\.(?:html|js|css|png|jpg|woff2|txt|webmanifest)$/.test(path) ||
@@ -43,11 +45,22 @@ export async function verifyWindowsPayload() {
   return manifest;
 }
 
-export async function buildWindowsPayload() {
+export async function buildWindowsPayload(options = {}) {
   if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('Compila el instalador desde Windows x64.');
   if (process.versions.node !== '24.16.0') throw new Error('Esta entrega requiere Node 24.16.0 x64 para un runtime reproducible.');
-  const required = ['src/desktop/main.js', 'dist/operational/index.html', 'dist/operational/app.js', 'dist/operational/styles.css', 'src-tauri/licenses/node-LICENSE.txt'];
-  for (const path of required) if (!(await stat(join(root, path))).isFile()) throw new Error('Falta el recurso ' + path);
+  const profile = options.profile || await loadClientProfile(options.client ?? resolveClientSlug());
+  const assetsDir = options.assetsDir ? resolve(root, options.assetsDir) : join(root, 'dist', 'operational');
+  if (!profile.worker.publicOrigin || profile.worker.publicOrigin.includes('REEMPLAZAR')) {
+    throw new Error(`Configura worker.publicOrigin real en clients/${profile.slug}/profile.json antes de empaquetar Windows.`);
+  }
+  const required = [
+    join(root, 'src/desktop/main.js'),
+    join(assetsDir, 'index.html'),
+    join(assetsDir, 'app.js'),
+    join(assetsDir, 'styles.css'),
+    join(root, 'src-tauri/licenses/node-LICENSE.txt'),
+  ];
+  for (const filePath of required) if (!(await stat(filePath)).isFile()) throw new Error('Falta el recurso ' + filePath);
   if (relative(root, destination) !== join('dist', 'windows-payload')) throw new Error('Carpeta de salida fuera del proyecto.');
   await rm(destination, { recursive: true, force: true });
   await mkdir(destination, { recursive: true });
@@ -63,7 +76,7 @@ export async function buildWindowsPayload() {
   for (const file of await files(join(root, 'supabase', 'migrations'))) {
     if (/^\d+_[\w-]+\.sql$/.test(file)) await copy(join(root, 'supabase', 'migrations', file), 'app/supabase/migrations/' + file);
   }
-  for (const file of await files(join(root, 'dist', 'operational'))) await copy(join(root, 'dist', 'operational', file), 'app/assets/' + file);
+  for (const file of await files(assetsDir)) await copy(join(assetsDir, file), 'app/assets/' + file);
   const dependency = await realpath(join(root, 'node_modules', '@electric-sql', 'pglite'));
   const packageInfo = JSON.parse(await readFile(join(dependency, 'package.json'), 'utf8'));
   if (packageInfo.name !== '@electric-sql/pglite' || packageInfo.version !== '0.5.17') throw new Error('Versión PGlite distinta de la verificada.');
@@ -72,20 +85,32 @@ export async function buildWindowsPayload() {
   }
   await copy(process.execPath, 'runtime/node.exe');
   await copy(join(root, 'src-tauri', 'licenses', 'node-LICENSE.txt'), 'runtime/node-LICENSE.txt');
-  await writeFile(join(destination, 'app', 'package.json'), JSON.stringify({ name: 'repuestos-felix-windows-runtime', private: true, type: 'module' }, null, 2) + '\n');
+  await writeFile(join(destination, 'app', 'package.json'), JSON.stringify({ name: `${profile.slug}-windows-runtime`, private: true, type: 'module' }, null, 2) + '\n');
+  await writeFile(
+    join(destination, 'app', 'client-runtime.json'),
+    JSON.stringify({
+      slug: profile.slug,
+      origin: profile.worker.publicOrigin,
+      pipePrefix: profile.windows.pipePrefix,
+      brandName: profile.brand.name,
+    }, null, 2) + '\n',
+  );
   const records = [];
   for (const path of await files(destination)) {
     const content = await readFile(join(destination, path));
     records.push({ path: slash(path), bytes: content.length, sha256: digest(content) });
   }
-  await writeFile(manifestPath, JSON.stringify({ format: 'repuestos-felix-windows-payload-v1', node: process.versions.node,
+  await writeFile(manifestPath, JSON.stringify({ format: 'repuestos-felix-windows-payload-v1', client: profile.slug, node: process.versions.node,
     pglite: packageInfo.version, architecture: process.arch, files: records }, null, 2) + '\n');
   return verifyWindowsPayload();
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
-  if (args.length && !(args.length === 1 && args[0] === '--verify')) throw new Error('Usa --verify para comprobar el paquete existente.');
-  const result = args[0] === '--verify' ? await verifyWindowsPayload() : await buildWindowsPayload();
-  console.log(`Paquete Windows verificado: ${result.files.length} archivos; ${(result.files.reduce((total, file) => total + file.bytes, 0) / 1048576).toFixed(1)} MiB.`);
+  const verifyOnly = args.includes('--verify');
+  const slug = resolveClientSlug(args);
+  const assetsIdx = args.indexOf('--assets-dir');
+  const assetsDir = assetsIdx >= 0 ? args[assetsIdx + 1] : undefined;
+  const result = verifyOnly ? await verifyWindowsPayload() : await buildWindowsPayload({ client: slug, assetsDir });
+  console.log(`Paquete Windows verificado (${result.client || slug}): ${result.files.length} archivos; ${(result.files.reduce((total, file) => total + file.bytes, 0) / 1048576).toFixed(1)} MiB.`);
 }

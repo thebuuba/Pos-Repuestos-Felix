@@ -16,6 +16,7 @@ import {
 } from "../../data/barcode-labels.js";
 import { renderCode128Svg } from "../../lib/barcode-code128.js";
 import { formatUnitMoney } from "../../lib/format.js";
+import { APP_BRAND } from "../../lib/brand.js";
 
 const SAMPLE_ITEM = {
   code: "RF-10025",
@@ -25,7 +26,7 @@ const SAMPLE_ITEM = {
   copies: 1,
 };
 
-export function BarcodeLabelSettings({ businessName = "Repuestos Félix", className = "" }) {
+export function BarcodeLabelSettings({ businessName = APP_BRAND.name, className = "" }) {
   const [config, setConfig] = useState(() => readBarcodeLabelSettings());
   const [dimDraft, setDimDraft] = useState(() => ({
     widthMm: String(config.widthMm),

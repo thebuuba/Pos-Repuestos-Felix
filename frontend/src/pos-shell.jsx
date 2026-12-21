@@ -3,6 +3,7 @@ import { Component, Fragment, Suspense, useEffect, useRef, useState } from 'reac
 import { AlertTriangle } from 'lucide-react';
 import { toast as ue } from 'sonner';
 import { loadingLabel } from './loading-labels.js';
+import { APP_BRAND } from './lib/brand.js';
 import { Toaster } from './components/ui/sonner.jsx';
 import { Button } from './components/ui/button.jsx';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from './components/ui/dialog.jsx';
@@ -395,7 +396,7 @@ function InitialLoad({ runtime }) {
   return (
     <main className="pos-startup" aria-busy={!failed}>
       <img src="/icons/icon-192.png" alt="" width="64" height="64" />
-      <h1>Félix POS</h1>
+      <h1>{APP_BRAND.shortName}</h1>
       {failed ? <div className="pos-startup-error">
         <p role="alert">{runtime.readErrorRetryable ? 'Restableciendo la conexión…' : runtime.error}</p>
         {runtime.readErrorRetryable && <p>Volveremos a intentarlo automáticamente.</p>}

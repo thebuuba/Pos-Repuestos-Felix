@@ -9,6 +9,7 @@ import { LayoutGrid } from "lucide-react";
 import { toast as ue } from "sonner";
 import { NAV_GROUPS } from "../data/navigation.js";
 import { APP_VERSION } from "../lib/app-version.js";
+import { resolveBrand } from "../lib/brand.js";
 import { usePosStore } from "../data/pos-context.jsx";
 import { openPhysicalCashDrawer } from "../data/cash-drawer.js";
 import { handleGlobalListArrowKeyDown } from "../data/list-arrow-navigation.js";
@@ -53,7 +54,13 @@ function PosLayout({ children, preloadRoute = null }) {
   const sidebarTriggerRef = useRef(null);
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  const { runtime, products = [] } = usePosStore();
+  const { runtime, settings, products = [] } = usePosStore();
+  const brand = resolveBrand(settings?.business);
+  useEffect(() => {
+    if (brand.name && document.title !== brand.name) {
+      document.title = brand.name;
+    }
+  }, [brand.name]);
   const isOperational = Boolean(runtime);
   const isOwner = !runtime || (runtime.isOwner !== false && (!runtime.accountDetailsAvailable || Boolean(runtime.account?.username)));
   const reload = runtime?.reload;
@@ -332,14 +339,14 @@ function PosLayout({ children, preloadRoute = null }) {
         <div className="mx-auto w-full max-w-3xl px-4 pb-6 pt-4 md:px-6 md:pt-6">
           <div className="min-w-0">
             <h2 id="pos-mobile-menu-title" className="text-2xl font-semibold tracking-tight text-foreground md:text-[28px]">Más opciones</h2>
-            <p id="pos-mobile-menu-description" className="mt-1 text-sm text-muted-foreground">Todos los módulos de Repuestos Félix.</p>
+            <p id="pos-mobile-menu-description" className="mt-1 text-sm text-muted-foreground">{`Todos los módulos de ${brand.name}.`}</p>
           </div>
           <SidebarNav touch cards excludePaths={QUICK_LINK_PATHS} aria-label="Todos los módulos" className="mt-5"
             onPreloadRoute={preloadRoute}
             onNavigate={() => { closeMenu(); window.scrollTo(0, 0); }} />
           {APP_VERSION && (
             <footer data-app-version={APP_VERSION} className="mt-6 text-center text-[11px] text-muted-foreground tabular-nums">
-              Félix POS · v{APP_VERSION}
+              {`${brand.shortName} · v${APP_VERSION}`}
             </footer>
           )}
         </div>

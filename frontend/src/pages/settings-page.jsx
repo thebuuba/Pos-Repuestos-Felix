@@ -32,6 +32,7 @@ import { SelectContent } from "../components/ui/select.jsx";
 import { SelectItem } from "../components/ui/select.jsx";
 import { PRICE_LEVELS } from "../data/sales-options.js";
 import { APP_VERSION } from "../lib/app-version.js";
+import { APP_BRAND } from "../lib/brand.js";
 import { Textarea } from "../components/ui/textarea.jsx";
 import { Switch } from "../components/ui/switch.jsx";
 import { useRef, useState } from "react";
@@ -935,7 +936,7 @@ function SettingsPage() {
                     )}
 
                     <div id="facturacion-etiquetas" className="billing-section-anchor">
-                      <BarcodeLabelSettings businessName={settings.business?.name || "Repuestos Félix"} />
+                      <BarcodeLabelSettings businessName={settings.business?.name || APP_BRAND.name} />
                     </div>
                   </section>
                 )}
