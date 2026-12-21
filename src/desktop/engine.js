@@ -7,6 +7,7 @@ import {
   cashHeadFromBackup,
   extractCashBreakdownsFromBackup,
   extractOpeningOptionalBillsFromBackup,
+  extractThemeColorFromBackup,
   isCashSyncOperation,
   operationEffect,
 } from '../pos/sync-operations.js';
@@ -129,6 +130,16 @@ export class DesktopEngine {
     ) {
       snap.state.configuracion.billetesAperturaOpcionales = cachedOptionalBills;
     }
+    const cachedThemeColor = this.ledger.get('themeColor');
+    if (
+      snap?.state?.configuracion &&
+      typeof cachedThemeColor === 'string' &&
+      cachedThemeColor &&
+      !snap.state.configuracion.colorTema &&
+      !this.ledger.database.prepare("SELECT 1 FROM local_bitacora_actividad WHERE accion='config_color_tema' LIMIT 1").get()
+    ) {
+      snap.state.configuracion.colorTema = cachedThemeColor;
+    }
     return { ...snap, desktop: this.status() };
   }
   async productMovements(productId, role = 'dueno') {
@@ -212,6 +223,12 @@ export class DesktopEngine {
         ? download.snapshot.state.configuracion.billetesAperturaOpcionales
         : extractOpeningOptionalBillsFromBackup(download.backup);
     this.ledger.set('openingOptionalBills', openingOptionalBills);
+    const themeColor = typeof download.themeColor === 'string'
+      ? download.themeColor
+      : typeof download.snapshot?.state?.configuracion?.colorTema === 'string'
+        ? download.snapshot.state.configuracion.colorTema
+        : extractThemeColorFromBackup(download.backup);
+    this.ledger.set('themeColor', themeColor);
     const cashBreakdowns = download.cashBreakdowns && typeof download.cashBreakdowns === 'object'
       ? download.cashBreakdowns
       : extractCashBreakdownsFromBackup(download.backup);
@@ -275,6 +292,9 @@ export class DesktopEngine {
           this.ledger.set('revision', response.revision);
           if (method === 'PUT' && path === '/api/configuracion' && Array.isArray(response.result?.billetesAperturaOpcionales)) {
             this.ledger.set('openingOptionalBills', response.result.billetesAperturaOpcionales);
+          }
+          if (method === 'PUT' && path === '/api/configuracion' && typeof response.result?.colorTema === 'string') {
+            this.ledger.set('themeColor', response.result.colorTema);
           }
         });
       } catch (error) {

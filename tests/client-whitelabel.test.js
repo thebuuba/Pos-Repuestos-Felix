@@ -133,4 +133,67 @@ test('Perfil por defecto mantiene Repuestos Félix intacto y otro taller compila
   assert.match(updatedSidebar, /AUTO REPUESTOS\s*NORTE/i);
   assert.match(updatedSidebar, /809-555-7777/);
   assert.doesNotMatch(updatedSidebar, /Félix|Felix/i);
+
+  // Personalizar el color del sistema (paleta + color libre), verificar claro/oscuro y persistencia al recargar
+  await page.getByRole('radio', { name: /Azul taller/i }).click();
+  await page.getByRole('button', { name: 'Guardar color', exact: true }).click();
+  await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--primary').includes('224'));
+  // Esperar que terminen las transiciones CSS (150ms) antes de verificar color computado y capturas
+  await page.waitForTimeout(300);
+  const savedPrimaryLight = await page.evaluate(() => document.documentElement.style.getPropertyValue('--primary').trim());
+  assert.match(savedPrimaryLight, /^224\s/, `Debe aplicar HSL azul en modo claro, obtenido: ${savedPrimaryLight}`);
+  const lightRgb = await page.evaluate(() => {
+    const activeLink = document.querySelector('#pos-desktop-sidebar a[aria-current="page"]');
+    return activeLink ? getComputedStyle(activeLink).backgroundColor : '';
+  });
+  const lightMatch = lightRgb.match(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/);
+  assert.ok(lightMatch && Number(lightMatch[3]) > Number(lightMatch[1]), `Sidebar activo en modo claro debe ser azulado, obtenido: ${lightRgb}`);
+
+  if (process.env.THEME_COLOR_EVIDENCE_DIR) {
+    const { mkdir } = await import('node:fs/promises');
+    await mkdir(process.env.THEME_COLOR_EVIDENCE_DIR, { recursive: true });
+    await page.screenshot({ path: path.join(process.env.THEME_COLOR_EVIDENCE_DIR, 'color-azul-light.png') });
+  }
+
+  // Cambiar a modo oscuro y verificar adaptación de luminancia del color elegido
+  await page.getByRole('button', { name: 'Cambiar tema', exact: true }).click();
+  await page.waitForFunction(() => document.documentElement.classList.contains('dark'));
+  await page.waitForTimeout(300);
+  const savedPrimaryDark = await page.evaluate(() => document.documentElement.style.getPropertyValue('--primary').trim());
+  assert.match(savedPrimaryDark, /^224\s/, `Debe conservar el matiz azul adaptado en modo oscuro: ${savedPrimaryDark}`);
+  const darkRgb = await page.evaluate(() => {
+    const activeLink = document.querySelector('#pos-desktop-sidebar a[aria-current="page"]');
+    return activeLink ? getComputedStyle(activeLink).backgroundColor : '';
+  });
+  const darkMatch = darkRgb.match(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/);
+  assert.ok(darkMatch && Number(darkMatch[3]) > Number(darkMatch[1]) && Number(darkMatch[3]) < 120, `Sidebar activo en modo oscuro debe ser azul oscuro, obtenido: ${darkRgb}`);
+
+  if (process.env.THEME_COLOR_EVIDENCE_DIR) {
+    await page.screenshot({ path: path.join(process.env.THEME_COLOR_EVIDENCE_DIR, 'color-azul-dark.png') });
+  }
+
+  // Recargar y comprobar que persiste desde la base de datos (sin parpadeo)
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.locator('#theme-accent-hex').waitFor();
+  assert.equal(await page.locator('#theme-accent-hex').inputValue(), '#1D4ED8');
+  const afterReloadPrimary = await page.evaluate(() => document.documentElement.style.getPropertyValue('--primary').trim());
+  assert.match(afterReloadPrimary, /^224\s/);
+
+  if (process.env.THEME_COLOR_EVIDENCE_DIR) {
+    await page.goto(`${origin}/ventas`, { waitUntil: 'networkidle' });
+    await page.locator('[data-sale-search]').waitFor();
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: path.join(process.env.THEME_COLOR_EVIDENCE_DIR, 'ventas-azul-dark.png') });
+    await page.goto(`${origin}/configuracion`, { waitUntil: 'networkidle' });
+    await page.locator('#theme-accent-hex').waitFor();
+  }
+
+  // Probar color libre por código hex (#059669 verde esmeralda)
+  await page.locator('#theme-accent-hex').fill('#059669');
+  await page.getByRole('button', { name: 'Guardar color', exact: true }).click();
+  await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--primary').includes('161'));
+
+  // Restaurar rojo clásico original
+  await page.getByRole('button', { name: 'Restaurar rojo original', exact: true }).click();
+  await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--primary').trim() === '');
 });

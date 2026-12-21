@@ -14,6 +14,7 @@ import {
   parseOptionalOpeningBillsFromDetalle,
 } from './cash-operations.js';
 import { bootstrapTag } from './state-tag.js';
+import { parseThemeColorFromDetalle } from './contact-operations.js';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const instant = value => value === null ? null : new Date(value).toISOString();
@@ -72,6 +73,9 @@ export function operationEffect(method, path, body, result, backup) {
   }
   if (table === 'configuracion' && Array.isArray(result?.billetesAperturaOpcionales)) {
     effect.billetesAperturaOpcionales = result.billetesAperturaOpcionales;
+  }
+  if (table === 'configuracion' && typeof result?.colorTema === 'string') {
+    effect.colorTema = result.colorTema;
   }
   if (resource === 'ventas' || resource === 'compras') {
     const sale = resource === 'ventas';
@@ -164,6 +168,23 @@ export function extractOpeningOptionalBillsFromBackup(backup) {
   return latest ? (parseOptionalOpeningBillsFromDetalle(latest.detalle) ?? []) : [];
 }
 
+export function extractThemeColorFromBackup(backup) {
+  const rows = backup?.tables?.bitacora_actividad;
+  if (!Array.isArray(rows) || !rows.length) return '';
+  let latest = null;
+  let latestId = -1;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (!row || row.accion !== 'config_color_tema') continue;
+    const rowId = Number(row.id) || 0;
+    if (rowId >= latestId) {
+      latestId = rowId;
+      latest = row;
+    }
+  }
+  return latest ? (parseThemeColorFromDetalle(latest.detalle) ?? '') : '';
+}
+
 export function extractCashBreakdownsFromBackup(backup) {
   const rows = backup?.tables?.bitacora_actividad;
   if (!Array.isArray(rows) || !rows.length) return {};
@@ -213,12 +234,16 @@ async function bootstrap(client, databaseLabel, observed, backupVersion = CURREN
   const openingOptionalBills = Array.isArray(current?.state?.configuracion?.billetesAperturaOpcionales)
     ? current.state.configuracion.billetesAperturaOpcionales
     : extractOpeningOptionalBillsFromBackup(backup);
+  const themeColor = typeof current?.state?.configuracion?.colorTema === 'string'
+    ? current.state.configuracion.colorTema
+    : extractThemeColorFromBackup(backup);
   const cashBreakdowns = extractCashBreakdownsFromBackup(backup);
   return {
     snapshot: current,
     backup,
     catalogo,
     openingOptionalBills,
+    themeColor,
     cashBreakdowns,
     cashHead: cashHeadFromBackup(backup),
     etag: bootstrapTag({ ...current, backupVersion: resolvedVersion }),

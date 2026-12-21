@@ -45,18 +45,49 @@ function allowedKeys(body, mutable, existing) {
   if (existing) allowed.add('version');
   if (Object.keys(body).some(key => !allowed.has(key))) fail('El formulario contiene campos no admitidos.');
 }
+export function normalizeThemeColor(value) {
+  if (value === null || value === undefined || value === '') return '';
+  if (typeof value !== 'string') fail('Elige un color hexadecimal válido (ejemplo: #1d4ed8).');
+  const clean = value.trim().toLowerCase();
+  if (!clean) return '';
+  if (!/^#[0-9a-f]{6}$/.test(clean)) fail('Elige un color hexadecimal válido (ejemplo: #1d4ed8).');
+  return clean === '#c3131f' ? '' : clean;
+}
+
+export function formatThemeColorDetalle(color) {
+  const normalized = typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color.trim())
+    ? color.trim().toLowerCase()
+    : '';
+  return normalized ? `Color: ${normalized}` : 'Color: predeterminado';
+}
+
+export function parseThemeColorFromDetalle(detalle) {
+  if (typeof detalle !== 'string' || !detalle.trim()) return null;
+  const trimmed = detalle.trim().toLowerCase();
+  if (trimmed === 'color: predeterminado') return '';
+  const match = /^color:\s*(#[0-9a-f]{6})$/i.exec(trimmed);
+  if (!match) return null;
+  return match[1] === '#c3131f' ? '' : match[1];
+}
+
 export async function settingsOperation(client, body, actor = null) {
-  allowedKeys(body, [...Object.keys(settings), 'pinEdicion', 'pinEdicionActual', 'billetesAperturaOpcionales'], true);
+  allowedKeys(body, [...Object.keys(settings), 'pinEdicion', 'pinEdicionActual', 'billetesAperturaOpcionales', 'colorTema'], true);
   const changes = Object.entries(settings).filter(([field]) => Object.hasOwn(body, field));
   const hasPinChange = Object.hasOwn(body, 'pinEdicion');
   const hasOptionalBills = Object.hasOwn(body, 'billetesAperturaOpcionales');
-  if (!changes.length && !hasPinChange && !hasOptionalBills) fail('Indica los datos de configuración que deseas guardar.');
+  const hasThemeColor = Object.hasOwn(body, 'colorTema');
+  if (!changes.length && !hasPinChange && !hasOptionalBills && !hasThemeColor) fail('Indica los datos de configuración que deseas guardar.');
   const values = changes.map(([field]) => settingValue(field, body[field]));
   const columns = changes.map(([, [column]]) => column);
   let optionalBills = null;
   if (hasOptionalBills) {
     if (!isOwner(actor?.role)) fail('Solo el dueño puede configurar los billetes opcionales al abrir caja.', 403);
     optionalBills = normalizeOptionalOpeningBills(body.billetesAperturaOpcionales);
+  }
+  let themeColor = null;
+  if (hasThemeColor) {
+    if (!isOwner(actor?.role)) fail('Solo el dueño puede cambiar el color del sistema.', 403);
+    themeColor = normalizeThemeColor(body.colorTema);
   }
   let pinAction = null;
   if (hasPinChange) {
@@ -106,6 +137,7 @@ export async function settingsOperation(client, body, actor = null) {
     id: 1,
     ...(pinAction ? { pinAction } : {}),
     ...(hasOptionalBills ? { billetesAperturaOpcionales: optionalBills } : {}),
+    ...(hasThemeColor ? { colorTema: themeColor } : {}),
   };
 }
 

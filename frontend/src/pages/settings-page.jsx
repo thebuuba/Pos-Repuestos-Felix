@@ -15,6 +15,7 @@ import { EditPinSettings } from "../components/pos/edit-pin-settings.jsx";
 import { OpeningBillsSettings } from "../components/pos/opening-bills-settings.jsx";
 import { BarcodeLabelSettings } from "../components/pos/barcode-label-settings.jsx";
 import { ThermalTicketSettings } from "../components/pos/thermal-ticket-settings.jsx";
+import { ThemeColorSettings } from "../components/pos/theme-color-settings.jsx";
 import { isDesktopHardware } from "../data/cash-drawer.js";
 import { TabsContent } from "../components/ui/tabs.jsx";
 import { SectionCard } from "../components/pos/section-card.jsx";
@@ -213,7 +214,7 @@ function SettingsPage() {
             )}
           </TabsContent>
         )}
-        {(!runtime || isOwner) && <TabsContent value="negocio" className="mt-0">
+        {(!runtime || isOwner) && <TabsContent value="negocio" className="mt-0 space-y-6">
           <SectionCard
             title="Datos del negocio"
             description="Aparecen en el ticket y en los reportes."
@@ -298,6 +299,11 @@ function SettingsPage() {
             </Button>
             {controls("negocio")}
           </SectionCard>
+          <ThemeColorSettings
+            settings={settings}
+            runtime={runtime}
+            onUpdateSettings={updateSettings}
+          />
         </TabsContent>}
         {(!runtime || isOwner) && <TabsContent value="precios" className="mt-0">
           <SectionCard

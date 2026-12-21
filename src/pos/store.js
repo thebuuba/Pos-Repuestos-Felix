@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { saleDocumentTotals, saleLineAmounts } from '../domain/sale-pricing.js';
 import { validateState } from './legacy-state.js';
 import { OperationError, fail, text, productCode, id, money, cents, signedCents, wholePesos, quantityUnits, costUnits, decimalUnits } from './operation-fields.js';
-import { contactOperation, restoreContactOperation, settingsOperation } from './contact-operations.js';
+import { contactOperation, parseThemeColorFromDetalle, restoreContactOperation, settingsOperation } from './contact-operations.js';
 import { backupLayout, exportBackup, rows, tables } from './relational-backup.js';
 import {
   breakdownToRows,
@@ -80,7 +80,7 @@ const normalizeCashRows = (data) => ({
   ventas: data.ventas,
 });
 
-function presentConfig(config, billetesAperturaOpcionales = []) {
+function presentConfig(config, billetesAperturaOpcionales = [], colorTema = '') {
   return {
     empresa: config.empresa,
     itbisRate: Number(config.tasa_itbis),
@@ -93,6 +93,7 @@ function presentConfig(config, billetesAperturaOpcionales = []) {
       metaDiaria: config.meta_diaria === null ? null : Number(config.meta_diaria),
       pinEdicionActivo: Boolean(config.pin_edicion_hash),
       billetesAperturaOpcionales: Array.isArray(billetesAperturaOpcionales) ? billetesAperturaOpcionales : [],
+      colorTema: typeof colorTema === 'string' ? colorTema : '',
     },
   };
 }
@@ -306,6 +307,9 @@ export async function snapshot(client, databaseLabel, { compact = false } = {}) 
   const openingBillsSelect = withAudit
     ? `(SELECT detalle FROM public.bitacora_actividad WHERE accion='config_billetes_apertura' ORDER BY id DESC LIMIT 1)`
     : `NULL`;
+  const themeColorSelect = withAudit
+    ? `(SELECT detalle FROM public.bitacora_actividad WHERE accion='config_color_tema' ORDER BY id DESC LIMIT 1)`
+    : `NULL`;
   const heldPurchaseCte = withHeldPurchases
     ? `,
     held_purchase_lines AS (
@@ -517,7 +521,8 @@ export async function snapshot(client, databaseLabel, { compact = false } = {}) 
       ) ORDER BY ve.id) FROM public.ventas_espera ve LEFT JOIN held_sale_lines hl ON hl.espera_id=ve.id WHERE ve.activo), '[]'::json),
       'compras_espera', ${heldPurchaseSelect},
       'bitacora', ${auditSelect},
-      'billetes_apertura_detalle', ${openingBillsSelect}
+      'billetes_apertura_detalle', ${openingBillsSelect},
+      'color_tema_detalle', ${themeColorSelect}
     ) AS payload
     FROM pos_privado.sistema s WHERE s.id = 1
   `)).rows[0]?.payload;
@@ -531,7 +536,11 @@ export async function snapshot(client, databaseLabel, { compact = false } = {}) 
     state: {
       caja: cashPresentation(normalizeCashRows(row)),
       catalogo: row.catalogo,
-      ...presentConfig(row.configuracion, parseOptionalOpeningBillsFromDetalle(row.billetes_apertura_detalle) ?? []),
+      ...presentConfig(
+        row.configuracion,
+        parseOptionalOpeningBillsFromDetalle(row.billetes_apertura_detalle) ?? [],
+        parseThemeColorFromDetalle(row.color_tema_detalle) ?? '',
+      ),
       secuenciasNcf: presentNcf(row.secuencias_ncf),
       formulas: row.formulas,
       productos: row.productos,
@@ -942,7 +951,14 @@ async function buildDelta(client, method, path, body, result, databaseLabel, bas
       const optRow = (await client.query(`SELECT detalle FROM public.bitacora_actividad WHERE accion='config_billetes_apertura' ORDER BY id DESC LIMIT 1`)).rows[0];
       optionalBills = parseOptionalOpeningBillsFromDetalle(optRow?.detalle) ?? [];
     }
-    Object.assign(changes, presentConfig(cfg, optionalBills));
+    let themeColor = '';
+    if (typeof result?.colorTema === 'string') {
+      themeColor = result.colorTema;
+    } else if (withAudit) {
+      const colorRow = (await client.query(`SELECT detalle FROM public.bitacora_actividad WHERE accion='config_color_tema' ORDER BY id DESC LIMIT 1`)).rows[0];
+      themeColor = parseThemeColorFromDetalle(colorRow?.detalle) ?? '';
+    }
+    Object.assign(changes, presentConfig(cfg, optionalBills, themeColor));
   } else if (method === 'PUT' && path === '/api/ncf') {
     changes.secuenciasNcf = presentNcf((await client.query('SELECT id,tipo,prefijo,inicio,fin,actual,vencimiento::text AS vencimiento,activa,version FROM public.secuencias_ncf ORDER BY id')).rows);
   } else if (method === 'POST' && (path === '/api/taller' || /^\/api\/taller\/\d+\/(despachar|devolver|cancelar|facturar)$/.test(path))) {

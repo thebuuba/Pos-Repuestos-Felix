@@ -309,7 +309,7 @@ function AppSidebar({ onNavigate, onPreloadRoute, collapsed = false, onToggle, t
       ) : (
         <>
           <div className="flex h-16 shrink-0 items-center justify-between gap-1.5 px-5">
-            <Link to={brandTarget} onClick={onNavigate} className="min-w-0 shrink-0">
+            <Link to={brandTarget} onClick={onNavigate} className="min-w-0 flex-1">
               <BrandLogo />
             </Link>
             {onToggle && (

@@ -9,7 +9,8 @@ import { LayoutGrid } from "lucide-react";
 import { toast as ue } from "sonner";
 import { NAV_GROUPS } from "../data/navigation.js";
 import { APP_VERSION } from "../lib/app-version.js";
-import { resolveBrand } from "../lib/brand.js";
+import { APP_BRAND, resolveBrand } from "../lib/brand.js";
+import { applyAccentColor } from "../lib/theme-color.js";
 import { usePosStore } from "../data/pos-context.jsx";
 import { openPhysicalCashDrawer } from "../data/cash-drawer.js";
 import { handleGlobalListArrowKeyDown } from "../data/list-arrow-navigation.js";
@@ -61,6 +62,11 @@ function PosLayout({ children, preloadRoute = null }) {
       document.title = brand.name;
     }
   }, [brand.name]);
+  const savedThemeColor = runtime ? (settings?.themeColor || APP_BRAND.themeColor || "") : "";
+  useEffect(() => {
+    if (!runtime) return;
+    applyAccentColor(savedThemeColor, { persist: true });
+  }, [runtime, savedThemeColor]);
   const isOperational = Boolean(runtime);
   const isOwner = !runtime || (runtime.isOwner !== false && (!runtime.accountDetailsAvailable || Boolean(runtime.account?.username)));
   const reload = runtime?.reload;

@@ -2,6 +2,7 @@ import { pbkdf2Sync, randomBytes, timingSafeEqual } from 'node:crypto';
 import { OperationError, fail } from './operation-fields.js';
 import { normalizeRole } from './roles.js';
 import { formatCashBreakdown, formatOptionalOpeningBillsDetalle, normalizeCashBreakdown } from './cash-operations.js';
+import { formatThemeColorDetalle } from './contact-operations.js';
 
 const PIN_PATTERN = /^\d{4,8}$/;
 const PBKDF2_ITERATIONS = 60000;
@@ -487,6 +488,18 @@ export async function buildAuditForOperation(client, method, path, body, result,
     };
     const pinAction = result?.pinAction;
     const pinInfo = pinAction ? pinMap[pinAction] : null;
+    if (typeof result?.colorTema === 'string') {
+      return {
+        ...base,
+        modulo: 'configuracion',
+        accion: 'config_color_tema',
+        severidad: 'info',
+        entidad: 'configuracion',
+        entidadId: 1,
+        resumen: 'Actualizó el color principal del sistema',
+        detalle: formatThemeColorDetalle(result.colorTema),
+      };
+    }
     if (Array.isArray(result?.billetesAperturaOpcionales)) {
       const detalle = formatOptionalOpeningBillsDetalle(result.billetesAperturaOpcionales);
       return {

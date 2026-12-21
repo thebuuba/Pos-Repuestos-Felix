@@ -31,6 +31,7 @@
         --muted: hsl(240 4% 46%);
         --border: hsl(240 6% 90.5%);
         --red: hsl(356 82% 42%);
+        --err: hsl(356 82% 42%);
       }
         :root.dark {
           color-scheme: dark;
@@ -40,6 +41,7 @@
           --muted: hsl(240 5% 64%);
           --border: hsl(240 4% 17%);
           --red: hsl(356 78% 52%);
+          --err: hsl(356 78% 58%);
         }
       * {
         box-sizing: border-box;
@@ -80,7 +82,7 @@
         height: 36px;
         border-radius: 12px;
         background: var(--red);
-        color: white;
+        color: var(--red-fg, white);
         box-shadow: 0 1px 2px #0000000d;
       }
       .mark svg {
@@ -169,7 +171,7 @@
         border: 0;
         border-radius: 12px;
         background: var(--red);
-        color: white;
+        color: var(--red-fg, white);
         font:
           600 14px Inter,
           system-ui,
@@ -182,7 +184,7 @@
       }
       #error {
         margin: 0;
-        color: var(--red);
+        color: var(--err);
         font-size: 13px;
       }
       footer {
