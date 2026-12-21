@@ -2,6 +2,7 @@ import { canonicalLicensePayload, DEFAULT_LICENSE_PAUSED_MESSAGE, signLicensePay
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,47}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const INDEFINITE_DATE = '2099-12-31';
 const COOKIE_NAME = 'pos_lic_admin';
 const SESSION_TTL_SEC = 7 * 24 * 3600;
 
@@ -211,11 +212,15 @@ const ADMIN_HTML = `<!doctype html>
             <option value="suspended">Pausada / Suspendida</option>
           </select>
         </label>
-        <label>Vence el (fecha)
-          <input id="f-hasta" type="date" required />
+        <label class="full" style="display:flex;align-items:center;gap:10px;cursor:pointer;font-weight:600">
+          <input id="f-indefinite" type="checkbox" checked style="width:20px;height:20px;min-height:20px;accent-color:var(--primary)" />
+          <span>Sin vencimiento (activo indefinidamente hasta que lo pauses)</span>
         </label>
-        <label>Días de gracia offline
-          <input id="f-gracia" type="number" min="0" max="90" value="5" required />
+        <label id="f-hasta-wrap" hidden>Vence el (fecha opcional)
+          <input id="f-hasta" type="date" />
+        </label>
+        <label id="f-gracia-wrap" hidden>Días de gracia offline
+          <input id="f-gracia" type="number" min="0" max="90" value="5" />
         </label>
         <label class="full">Contacto de soporte (visible solo si está pausada)
           <input id="f-contacto" type="text" placeholder="Ej. WhatsApp 809-555-0000" maxlength="120" />
@@ -244,14 +249,34 @@ const ADMIN_JS = `(() => {
   const editForm = document.getElementById('edit-form');
   const fSlug = document.getElementById('f-slug');
   const fStatus = document.getElementById('f-status');
+  const fIndefinite = document.getElementById('f-indefinite');
+  const fHastaWrap = document.getElementById('f-hasta-wrap');
+  const fGraciaWrap = document.getElementById('f-gracia-wrap');
   const fHasta = document.getElementById('f-hasta');
   const fGracia = document.getElementById('f-gracia');
   const fContacto = document.getElementById('f-contacto');
   const fMensaje = document.getElementById('f-mensaje');
+  const INDEFINITE_DATE = '2099-12-31';
+
+  function isIndefiniteIso(iso) {
+    return typeof iso === 'string' && iso.slice(0, 4) >= '2099';
+  }
+
+  function syncDateVisibility() {
+    const hideDates = fIndefinite.checked || fStatus.value === 'suspended';
+    fHastaWrap.hidden = hideDates;
+    fGraciaWrap.hidden = hideDates;
+    fHasta.required = !hideDates;
+  }
+
+  fIndefinite.addEventListener('change', syncDateVisibility);
+  fStatus.addEventListener('change', syncDateVisibility);
 
   function addDays(baseIso, days) {
-    const start = baseIso && Number.isFinite(Date.parse(baseIso)) ? Math.max(Date.now(), Date.parse(baseIso)) : Date.now();
-    const d = new Date(start + days * 86400000);
+    const baseMs = baseIso && !isIndefiniteIso(baseIso) && Number.isFinite(Date.parse(baseIso))
+      ? Math.max(Date.now(), Date.parse(baseIso))
+      : Date.now();
+    const d = new Date(baseMs + days * 86400000);
     const y = d.getFullYear();
     const m = String(d.getMonth() + 1).padStart(2, '0');
     const day = String(d.getDate()).padStart(2, '0');
@@ -291,8 +316,10 @@ const ADMIN_JS = `(() => {
     });
     showBanner(
       payload.status === 'active'
-        ? 'Taller «' + payload.slug + '» activado hasta ' + payload.hasta + '.'
-        : 'Taller «' + payload.slug + '» pausado al instante.',
+        ? (payload.indefinite || payload.hasta === INDEFINITE_DATE
+            ? 'Taller «' + payload.slug + '» activo indefinidamente (sin vencimiento).'
+            : 'Taller «' + payload.slug + '» activado hasta ' + payload.hasta + '.')
+        : 'Taller «' + payload.slug + '» pausado indefinidamente hasta que lo reanudes.',
       true
     );
     await loadList();
@@ -301,12 +328,15 @@ const ADMIN_JS = `(() => {
 
   function fillForm(item) {
     const p = item.payload || {};
+    const indefinite = isIndefiniteIso(p.expiresAt);
     fSlug.value = item.slug;
     fStatus.value = p.status === 'suspended' ? 'suspended' : 'active';
-    fHasta.value = (p.expiresAt || '').slice(0, 10) || addDays(null, 30);
+    fIndefinite.checked = indefinite || p.status === 'suspended';
+    fHasta.value = (!indefinite && (p.expiresAt || '').slice(0, 10)) || addDays(null, 30);
     fGracia.value = String(p.graceDays ?? 5);
     fContacto.value = p.supportContact || '';
     fMensaje.value = p.supportMessage || '';
+    syncDateVisibility();
     editForm.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
 
@@ -320,7 +350,8 @@ const ADMIN_JS = `(() => {
     }
     for (const item of items) {
       const p = item.payload || {};
-      const expired = p.status === 'active' && Number.isFinite(Date.parse(p.expiresAt)) && Date.now() > Date.parse(p.expiresAt);
+      const indefinite = isIndefiniteIso(p.expiresAt);
+      const expired = p.status === 'active' && !indefinite && Number.isFinite(Date.parse(p.expiresAt)) && Date.now() > Date.parse(p.expiresAt);
       const card = document.createElement('div');
       card.className = 'item';
 
@@ -331,14 +362,18 @@ const ADMIN_JS = `(() => {
       title.textContent = item.slug;
       const badge = document.createElement('span');
       badge.className = 'badge ' + (p.status === 'suspended' ? 'badge-pause' : expired ? 'badge-warn' : 'badge-ok');
-      badge.textContent = p.status === 'suspended' ? 'PAUSADO' : expired ? 'VENCIDO' : 'ACTIVO';
+      badge.textContent = p.status === 'suspended' ? 'PAUSADO' : expired ? 'VENCIDO' : indefinite ? 'ACTIVO · INDEFINIDO' : 'ACTIVO';
       top.append(title, badge);
 
       const meta = document.createElement('div');
       meta.className = 'meta';
       const expText = (p.expiresAt || '').slice(0, 10) || '—';
       const line1 = document.createElement('span');
-      line1.textContent = 'Vence: ' + expText + ' · Gracia offline: ' + (p.graceDays ?? 5) + ' días';
+      line1.textContent = p.status === 'suspended'
+        ? 'Pausado indefinidamente hasta que pulses «Reanudar».'
+        : indefinite
+          ? 'Sin vencimiento · permanece activo hasta que lo pauses.'
+          : 'Vence: ' + expText + ' · Gracia offline: ' + (p.graceDays ?? 5) + ' días';
       meta.appendChild(line1);
       if (p.supportContact) {
         const line2 = document.createElement('span');
@@ -349,49 +384,52 @@ const ADMIN_JS = `(() => {
       const actions = document.createElement('div');
       actions.className = 'row';
 
-      const btn30 = document.createElement('button');
-      btn30.type = 'button';
-      btn30.className = 'btn btn-ok btn-sm';
-      btn30.textContent = 'Activar +30 días';
-      btn30.onclick = async () => {
-        btn30.disabled = true;
-        try {
-          await saveLicense({
-            slug: item.slug,
-            status: 'active',
-            hasta: addDays(p.status === 'active' ? p.expiresAt : null, 30),
-            graceDays: p.graceDays ?? 5,
-            supportContact: p.supportContact || '',
-            supportMessage: p.supportMessage || '',
-          });
-        } catch (err) {
-          showBanner(err.message, false);
-        } finally {
-          btn30.disabled = false;
-        }
-      };
+      if (p.status === 'suspended' || !indefinite || expired) {
+        const btnResume = document.createElement('button');
+        btnResume.type = 'button';
+        btnResume.className = 'btn btn-ok btn-sm';
+        btnResume.textContent = p.status === 'suspended' ? 'Reanudar (indefinido)' : 'Dejar indefinido';
+        btnResume.onclick = async () => {
+          btnResume.disabled = true;
+          try {
+            await saveLicense({
+              slug: item.slug,
+              status: 'active',
+              indefinite: true,
+              graceDays: p.graceDays ?? 5,
+              supportContact: p.supportContact || '',
+              supportMessage: p.supportMessage || '',
+            });
+          } catch (err) {
+            showBanner(err.message, false);
+            btnResume.disabled = false;
+          }
+        };
+        actions.append(btnResume);
+      }
 
-      const btnPause = document.createElement('button');
-      btnPause.type = 'button';
-      btnPause.className = 'btn btn-danger btn-sm';
-      btnPause.textContent = 'Pausar ahora';
-      btnPause.disabled = p.status === 'suspended';
-      btnPause.onclick = async () => {
-        btnPause.disabled = true;
-        try {
-          await saveLicense({
-            slug: item.slug,
-            status: 'suspended',
-            hasta: (p.expiresAt || '').slice(0, 10) || addDays(null, 0),
-            graceDays: p.graceDays ?? 5,
-            supportContact: p.supportContact || '',
-            supportMessage: p.supportMessage || '',
-          });
-        } catch (err) {
-          showBanner(err.message, false);
-          btnPause.disabled = false;
-        }
-      };
+      if (p.status !== 'suspended') {
+        const btnPause = document.createElement('button');
+        btnPause.type = 'button';
+        btnPause.className = 'btn btn-danger btn-sm';
+        btnPause.textContent = 'Pausar ahora';
+        btnPause.onclick = async () => {
+          btnPause.disabled = true;
+          try {
+            await saveLicense({
+              slug: item.slug,
+              status: 'suspended',
+              graceDays: p.graceDays ?? 5,
+              supportContact: p.supportContact || '',
+              supportMessage: p.supportMessage || '',
+            });
+          } catch (err) {
+            showBanner(err.message, false);
+            btnPause.disabled = false;
+          }
+        };
+        actions.append(btnPause);
+      }
 
       const btnEdit = document.createElement('button');
       btnEdit.type = 'button';
@@ -399,7 +437,7 @@ const ADMIN_JS = `(() => {
       btnEdit.textContent = 'Editar';
       btnEdit.onclick = () => fillForm(item);
 
-      actions.append(btn30, btnPause, btnEdit);
+      actions.append(btnEdit);
       card.append(top, meta, actions);
       listEl.appendChild(card);
     }
@@ -412,6 +450,7 @@ const ADMIN_JS = `(() => {
       appView.hidden = false;
       renderList(data.licenses || []);
       if (!fHasta.value) fHasta.value = addDays(null, 30);
+      syncDateVisibility();
     } catch (err) {
       if (err.status === 401) {
         appView.hidden = true;
@@ -451,8 +490,9 @@ const ADMIN_JS = `(() => {
       await saveLicense({
         slug: fSlug.value.trim().toLowerCase(),
         status: fStatus.value,
-        hasta: fHasta.value.trim(),
-        graceDays: Number(fGracia.value),
+        indefinite: fIndefinite.checked,
+        hasta: fIndefinite.checked ? INDEFINITE_DATE : fHasta.value.trim(),
+        graceDays: Number(fGracia.value || 5),
         supportContact: fContacto.value.trim(),
         supportMessage: fMensaje.value.trim(),
       });
@@ -549,11 +589,12 @@ export default {
         const status = body?.status === 'active' || body?.status === 'suspended' ? body.status : '';
         if (!status) return json(400, { error: 'Estado inválido.' });
         const hasta = typeof body?.hasta === 'string' ? body.hasta.trim() : '';
-        const expiresAt = DATE_RE.test(hasta)
-          ? `${hasta}T23:59:59-04:00`
-          : (status === 'suspended' ? new Date().toISOString() : '');
+        const isIndefinite = body?.indefinite === true || hasta === '' || hasta === 'indefinite';
+        const expiresAt = status === 'suspended'
+          ? (DATE_RE.test(hasta) ? `${hasta}T23:59:59-04:00` : new Date().toISOString())
+          : (isIndefinite ? `${INDEFINITE_DATE}T23:59:59-04:00` : (DATE_RE.test(hasta) ? `${hasta}T23:59:59-04:00` : ''));
         if (!expiresAt || !Number.isFinite(Date.parse(expiresAt))) {
-          return json(400, { error: 'Indica una fecha válida (YYYY-MM-DD).' });
+          return json(400, { error: 'Indica una fecha válida (YYYY-MM-DD) o marca Sin vencimiento.' });
         }
         const graceDays = Number.isInteger(Number(body?.graceDays)) ? Number(body.graceDays) : 5;
         if (graceDays < 0 || graceDays > 90) {

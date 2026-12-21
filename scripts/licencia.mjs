@@ -24,6 +24,8 @@ const ONEDRIVE_BACKUP_DIR = join(homedir(), 'OneDrive', 'Documentos', 'Respaldo-
 const DEFAULT_ADMIN_ACCOUNT_ID = '386205735992323ba10df4a616176353';
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,47}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const INDEFINITE_DATE = '2099-12-31';
+const isIndefiniteIso = iso => typeof iso === 'string' && iso.slice(0, 4) >= '2099';
 
 function parseArgs(argv) {
   const positionals = [];
@@ -204,8 +206,11 @@ async function cmdDeployServer(flags) {
 }
 
 function parseExpiresAt(hasta) {
-  if (!hasta || typeof hasta !== 'string' || !DATE_RE.test(hasta.trim())) {
-    throw new Error('Indica la fecha de vencimiento con --hasta YYYY-MM-DD (ejemplo: --hasta 2027-02-28).');
+  if (!hasta || hasta === true || hasta === 'indefinido' || hasta === 'indefinite') {
+    return `${INDEFINITE_DATE}T23:59:59-04:00`;
+  }
+  if (typeof hasta !== 'string' || !DATE_RE.test(hasta.trim())) {
+    throw new Error('Fecha inválida. Usa --hasta YYYY-MM-DD (o omítelo para activar indefinidamente).');
   }
   const iso = `${hasta.trim()}T23:59:59-04:00`;
   if (!Number.isFinite(Date.parse(iso))) {
@@ -286,9 +291,9 @@ async function cmdSetLicense(slugArg, status, flags) {
   const updatedProfile = await syncClientProfileLicense(slug, serverConfig, keys.publicKey, Boolean(flags.configurar));
 
   console.log(`\nLicencia actualizada para «${slug}»:`);
-  console.log(`  Estado:   ${status === 'active' ? 'ACTIVA' : 'SUSPENDIDA'}`);
+  console.log(`  Estado:   ${status === 'active' ? 'ACTIVA' : 'PAUSADA / SUSPENDIDA'}`);
   if (status === 'active') {
-    console.log(`  Vence:    ${expiresAt} (gracia offline: ${graceDays} días)`);
+    console.log(`  Vence:    ${isIndefiniteIso(expiresAt) ? 'Sin vencimiento (indefinido)' : `${expiresAt} (gracia offline: ${graceDays} días)`}`);
   }
   console.log(`  Endpoint: ${serverConfig.baseUrl}/v1/license/${slug}`);
   if (updatedProfile) {
@@ -318,7 +323,7 @@ async function cmdInspect(slugArg) {
   console.log(`Taller:          ${slug}`);
   console.log(`Firma Ed25519:   ${verifiedOnline.validSignature ? 'VÁLIDA' : 'INVÁLIDA'}`);
   console.log(`Estado payload:  ${token?.payload?.status || 'desconocido'}`);
-  console.log(`Vence:           ${token?.payload?.expiresAt || '-'}`);
+  console.log(`Vence:           ${isIndefiniteIso(token?.payload?.expiresAt) ? 'Sin vencimiento (indefinido)' : (token?.payload?.expiresAt || '-')}`);
   console.log(`Gracia offline:  ${token?.payload?.graceDays ?? '-'} días`);
   console.log(`Emitida:         ${token?.payload?.issuedAt || '-'}`);
   console.log(`Web permitida:   ${verifiedOnline.allowed ? 'SÍ' : `NO (${verifiedOnline.reason})`}`);
@@ -385,7 +390,8 @@ function usage() {
   pnpm licencia init
   pnpm licencia deploy-server [--account <id>]
   pnpm licencia admin-clave [nueva-clave]
-  pnpm licencia activar <slug> --hasta YYYY-MM-DD [--gracia 5] [--contacto "..."] [--mensaje "..."] [--configurar]
+  pnpm licencia activar <slug> [--hasta YYYY-MM-DD] [--gracia 5] [--contacto "..."] [--mensaje "..."] [--configurar]
+  pnpm licencia reanudar <slug>
   pnpm licencia suspender <slug> [--mensaje "..."] [--contacto "..."]
   pnpm licencia ver <slug>
 
@@ -402,7 +408,7 @@ async function main() {
   if (cmd === 'init') return cmdInit();
   if (cmd === 'deploy-server') return cmdDeployServer(flags);
   if (cmd === 'admin-clave' || cmd === 'admin') return cmdConfigureAdmin(positionals[1]);
-  if (cmd === 'activar' || cmd === 'set') return cmdSetLicense(positionals[1], 'active', flags);
+  if (cmd === 'activar' || cmd === 'reanudar' || cmd === 'set') return cmdSetLicense(positionals[1], 'active', flags);
   if (cmd === 'suspender' || cmd === 'pausar') return cmdSetLicense(positionals[1], 'suspended', flags);
   if (cmd === 'ver' || cmd === 'status') return cmdInspect(positionals[1]);
   throw new Error(`Subcomando desconocido: ${cmd}`);

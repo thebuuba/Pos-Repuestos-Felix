@@ -393,23 +393,24 @@ test('Panel /admin del Worker central autentica con cookie segura, firma Ed25519
   }), env);
   assert.equal(felixAttempt.status, 400);
 
-  // 5. Activa gordo-r desde el panel y el token firmado verifica con la llave pública
+  // 5. Activa gordo-r indefinidamente desde el panel y el token firmado verifica con la llave pública
   const saveRes = await licenseWorker.fetch(new Request(`${base}/admin/api/licenses`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Origin: base, Cookie: cookiePair },
-    body: JSON.stringify({ slug: 'gordo-r', status: 'active', hasta: '2027-03-31', graceDays: 5, supportContact: '809-555-0000' }),
+    body: JSON.stringify({ slug: 'gordo-r', status: 'active', indefinite: true, supportContact: '809-555-0000' }),
   }), env);
   assert.equal(saveRes.status, 200);
 
   const pubRes = await licenseWorker.fetch(new Request(`${base}/v1/license/gordo-r`), env);
   assert.equal(pubRes.status, 200);
   const signedToken = await pubRes.json();
+  assert.match(signedToken.payload.expiresAt, /^2099-12-31/);
   const verified = await verifyLicenseToken(signedToken, {
     enabled: true,
     slug: 'gordo-r',
     endpoint: `${base}/v1/license/gordo-r`,
     publicKey,
-  }, { nowMs: Date.parse('2026-12-21T18:00:00Z'), mode: 'online' });
+  }, { nowMs: Date.parse('2035-06-15T18:00:00Z'), mode: 'online' });
   assert.equal(verified.allowed, true);
   assert.equal(verified.validSignature, true);
 
