@@ -1,6 +1,6 @@
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Component, Fragment, Suspense, useEffect, useRef, useState } from 'react';
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, PauseCircle, RefreshCw } from 'lucide-react';
 import { toast as ue } from 'sonner';
 import { loadingLabel } from './loading-labels.js';
 import { APP_BRAND } from './lib/brand.js';
@@ -498,6 +498,52 @@ function ModuleContent({ children }) {
 }
 
 import { applyThermalTicketVars } from "./lib/thermal-ticket-settings.js";
+function ServicePausedScreen({ runtime }) {
+  const [checking, setChecking] = useState(false);
+  const info = runtime?.licensePaused;
+  const handleCheck = async () => {
+    if (checking || !runtime?.checkLicense) return;
+    setChecking(true);
+    try {
+      await runtime.checkLicense();
+    } catch { /* stay on pause screen */ }
+    finally { setChecking(false); }
+  };
+  return (
+    <main className="pos-startup">
+      <div className="mx-auto w-full max-w-md space-y-5 rounded-2xl border border-border bg-card p-7 text-center shadow-sm">
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-accent text-primary">
+          <PauseCircle className="h-6 w-6" aria-hidden="true" />
+        </div>
+        <div className="space-y-2">
+          <h1 className="text-xl font-semibold text-foreground">Servicio temporalmente pausado</h1>
+          <p className="text-sm text-muted-foreground">
+            {info?.message || 'Contacta a soporte para reactivar el acceso.'}
+          </p>
+          {info?.contact && (
+            <p className="pt-1 text-sm font-semibold text-foreground">{info.contact}</p>
+          )}
+        </div>
+        <div className="flex flex-wrap justify-center gap-2 pt-1">
+          <Button type="button" className="rounded-xl" disabled={checking} onClick={handleCheck}>
+            <RefreshCw className={checking ? 'h-4 w-4 animate-spin' : 'h-4 w-4'} />
+            {checking ? 'Verificando…' : 'Verificar acceso'}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            className="rounded-xl"
+            disabled={checking}
+            onClick={() => runtime?.logout?.().catch(() => {})}
+          >
+            Cerrar sesión
+          </Button>
+        </div>
+      </div>
+    </main>
+  );
+}
+
 export function PosShell({ pages, homePath, preloadRoute = null }) {
   const { runtime } = usePosStore();
   useEffect(() => {
@@ -533,6 +579,7 @@ export function PosShell({ pages, homePath, preloadRoute = null }) {
       <Button asChild><a href="/login">Iniciar sesión</a></Button>
     </main>
   );
+  if (runtime?.licensePaused) return <ServicePausedScreen runtime={runtime} />;
   return (
     <PwaProvider enabled={!!runtime}><BrowserRouter>
       {runtime && !runtime.snapshot ? <InitialLoad runtime={runtime} /> : <Draft><PosLayout preloadRoute={preloadRoute}>

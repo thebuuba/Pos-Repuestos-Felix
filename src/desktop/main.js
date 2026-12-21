@@ -79,6 +79,7 @@ const DEFAULT_CLIENT_RUNTIME = {
   origin: 'https://repuestos-felix-pos.repuestosfelix1994.workers.dev',
   pipePrefix: 'repuestos-felix',
   brandName: 'Repuestos Félix',
+  license: { enabled: false },
 };
 
 export function loadClientRuntime() {
@@ -86,13 +87,16 @@ export function loadClientRuntime() {
     const configPath = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'client-runtime.json');
     const parsed = JSON.parse(readFileSync(configPath, 'utf8'));
     if (parsed && typeof parsed === 'object') {
+      const slug = typeof parsed.slug === 'string' && parsed.slug ? parsed.slug : DEFAULT_CLIENT_RUNTIME.slug;
+      const rawLicense = parsed.license && typeof parsed.license === 'object' ? parsed.license : { enabled: false };
       return {
-        slug: typeof parsed.slug === 'string' && parsed.slug ? parsed.slug : DEFAULT_CLIENT_RUNTIME.slug,
+        slug,
         origin: typeof parsed.origin === 'string' && parsed.origin ? parsed.origin : DEFAULT_CLIENT_RUNTIME.origin,
         pipePrefix: typeof parsed.pipePrefix === 'string' && /^[a-z0-9-]{2,48}$/.test(parsed.pipePrefix)
           ? parsed.pipePrefix
           : DEFAULT_CLIENT_RUNTIME.pipePrefix,
         brandName: typeof parsed.brandName === 'string' && parsed.brandName ? parsed.brandName : DEFAULT_CLIENT_RUNTIME.brandName,
+        license: slug === 'repuestos-felix' ? { enabled: false } : rawLicense,
       };
     }
   } catch { /* Development and test runs default to Repuestos Félix runtime settings. */ }
@@ -113,7 +117,7 @@ async function lockDirectory(directory, pipePrefix = DEFAULT_CLIENT_RUNTIME.pipe
   return () => new Promise(done => pipe.close(done));
 }
 
-export async function startDesktop({ directory, assetsDirectory, remoteOptions, host } = {}) {
+export async function startDesktop({ directory, assetsDirectory, remoteOptions, host, serverOptions } = {}) {
   const clientRuntime = loadClientRuntime();
   let stage = 'lock';
   let release;
@@ -154,7 +158,7 @@ export async function startDesktop({ directory, assetsDirectory, remoteOptions, 
           }),
         }
       : null;
-    server = desktopServer(engine, remote, assetsDirectory, serverHost);
+    server = desktopServer(engine, remote, assetsDirectory, serverHost, { license: clientRuntime.license, ...serverOptions });
     const port = ledger.get('port');
     if (port !== null && (!Number.isSafeInteger(port) || port < 1 || port > 65535)) throw new Error('El puerto guardado del POS necesita revisión.');
     // IndexedDB is scoped to the origin. Keep the first assigned port so an

@@ -93,6 +93,14 @@ export async function buildWindowsPayload(options = {}) {
       origin: profile.worker.publicOrigin,
       pipePrefix: profile.windows.pipePrefix,
       brandName: profile.brand.name,
+      license: !profile.isDefault && profile.license?.enabled && profile.license.endpoint && profile.license.publicKey
+        ? {
+            enabled: true,
+            slug: profile.slug,
+            endpoint: profile.license.endpoint,
+            publicKey: profile.license.publicKey,
+          }
+        : { enabled: false },
     }, null, 2) + '\n',
   );
   const records = [];

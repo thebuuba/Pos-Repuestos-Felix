@@ -5,6 +5,13 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { matchesPassword, passwordRecord, tokenHash } from './credentials.js';
 import { matchesStateTag, stateTag } from '../pos/state-tag.js';
 import { allowedOperation, isOwner, normalizeRole, redactBackupTablesForRole, redactSnapshotForRole } from '../pos/roles.js';
+import {
+  fetchSignedLicenseToken,
+  licensePausedBody,
+  normalizeLicenseConfig,
+  verifyLicenseSignature,
+  verifyLicenseToken,
+} from '../license.js';
 
 const pages = new Set(['/', '/index.html', '/panel', '/ventas', '/inventario', '/compras', '/taller', '/caja', '/clientes', '/suplidores', '/reportes', '/cuentas-por-cobrar', '/cuentas-por-pagar', '/recordatorios', '/configuracion', '/ayuda']);
 const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.webmanifest': 'application/manifest+json' };
@@ -14,10 +21,72 @@ const security = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosni
 const error = (message, status = 400) => Object.assign(new Error(message), { status });
 const labels = { productos: 'Producto', clientes: 'Cliente', suplidores: 'Suplidor', formulas: 'Fórmula', recordatorios: 'Recordatorio', espera: 'Venta en espera', 'compras-espera': 'Compra en espera', configuracion: 'Configuración', ventas: 'Venta', compras: 'Compra', caja: 'Caja', cuentas: 'Abono', ncf: 'Comprobante NCF', taller: 'Cuenta taller' };
 
-export function desktopServer(engine, remote, assetsDirectory, desktopHost = null) {
+export function desktopServer(engine, remote, assetsDirectory, desktopHost = null, options = {}) {
   const ledger = engine.ledger;
-  let syncing = null, authenticationAttempt = null, stopped = false;
+  const licenseConfig = normalizeLicenseConfig(options?.license);
+  const licenseFetcher = options?.licenseFetcher || fetch;
+  const licenseNow = options?.licenseNow || (() => Date.now());
+  let syncing = null, authenticationAttempt = null, stopped = false, licenseRefreshFlight = null;
   const sameProfile = (current, expected) => current?.id === expected?.id && current?.generation === expected?.generation;
+
+  async function refreshDesktopLicense({ force = false } = {}) {
+    if (!licenseConfig.enabled) return { allowed: true, enabled: false };
+    if (licenseRefreshFlight && !force) return licenseRefreshFlight;
+    const job = (async () => {
+      let candidate = null;
+      try {
+        candidate = await fetchSignedLicenseToken(licenseConfig.endpoint, { fetcher: licenseFetcher, timeoutMs: 4000 });
+      } catch {
+        try {
+          const fromWorker = await remote.request('/api/license/token', { timeoutMs: 4000 });
+          if (fromWorker?.token) candidate = fromWorker.token;
+        } catch { /* offline: keep stored token */ }
+      }
+      if (candidate) {
+        const sig = await verifyLicenseSignature(candidate, licenseConfig);
+        if (sig.valid) {
+          const stored = { payload: sig.payload, signature: candidate.signature };
+          ledger.set('licenseToken', stored);
+          const issuedMs = Date.parse(sig.payload.issuedAt) || 0;
+          const prevMax = Number(ledger.get('licenseMaxSeenMs') || 0);
+          const nowMs = licenseNow();
+          ledger.set('licenseMaxSeenMs', Math.max(prevMax, nowMs, issuedMs));
+        }
+      }
+      return evaluateDesktopLicense({ allowFetch: false });
+    })().finally(() => { if (licenseRefreshFlight === job) licenseRefreshFlight = null; });
+    licenseRefreshFlight = job;
+    return job;
+  }
+
+  async function evaluateDesktopLicense({ allowFetch = true } = {}) {
+    if (!licenseConfig.enabled) return { allowed: true, enabled: false };
+    let storedToken = ledger.get('licenseToken');
+    if (!storedToken && allowFetch) {
+      return refreshDesktopLicense({ force: true });
+    }
+    const nowMs = licenseNow();
+    const prevMax = Number(ledger.get('licenseMaxSeenMs') || 0);
+    if (nowMs > prevMax) ledger.set('licenseMaxSeenMs', nowMs);
+    return verifyLicenseToken(storedToken, licenseConfig, {
+      nowMs,
+      mode: 'offline',
+      maxSeenMs: Math.max(prevMax, nowMs),
+    });
+  }
+
+  async function requireDesktopLicense() {
+    if (!licenseConfig.enabled) return;
+    const check = await evaluateDesktopLicense({ allowFetch: true });
+    if (!check.allowed) {
+      const payload = licensePausedBody(check);
+      throw Object.assign(new Error(payload.error), {
+        status: 402,
+        code: payload.code,
+        license: payload.license,
+      });
+    }
+  }
   function revokeAccess(expected) {
     if (stopped) return;
     const profile = ledger.get('profile');
@@ -51,6 +120,7 @@ export function desktopServer(engine, remote, assetsDirectory, desktopHost = nul
     };
     syncing = (async () => {
       try {
+        if (licenseConfig.enabled) await refreshDesktopLicense().catch(() => {});
         const identity = await request('/api/account');
         await engine.serial(() => {
           const current = currentProfile();
@@ -60,6 +130,9 @@ export function desktopServer(engine, remote, assetsDirectory, desktopHost = nul
         return await engine.synchronize(request, currentProfile, { retryConflicts });
       } catch (cause) {
         if (stopped) return null;
+        if (cause.status === 402 && licenseConfig.enabled) {
+          await refreshDesktopLicense({ force: true }).catch(() => {});
+        }
         if (sameProfile(ledger.get('profile'), profile)) {
           engine.connection = cause.status === 401 ? 'authentication' : 'offline';
           engine.lastError = cause.status === 401 ? cause.message : 'Sin conexión al servidor. Las operaciones confirmadas quedan guardadas en este equipo.';
@@ -130,8 +203,15 @@ export function desktopServer(engine, remote, assetsDirectory, desktopHost = nul
             }
             const nextRole = normalizeRole(identity.role);
             const roleChanged = Boolean(profile && normalizeRole(profile.role) !== nextRole);
+            if (licenseConfig.enabled) {
+              await refreshDesktopLicense({ force: true }).catch(() => {});
+            }
             if (!engine.pool || (roleChanged && !ledger.pending().length)) {
-              await engine.adopt(await remote.request('/api/sync/bootstrap'));
+              try {
+                await engine.adopt(await remote.request('/api/sync/bootstrap'));
+              } catch (bootstrapCause) {
+                if (bootstrapCause.status !== 402) throw bootstrapCause;
+              }
             } else if (roleChanged) {
               ledger.set('needsRefresh', true);
             }
@@ -336,6 +416,15 @@ export function desktopServer(engine, remote, assetsDirectory, desktopHost = nul
         return send(200, { ok: true, printer: outcome?.printer || printer });
       }
       if (path === '/api/desktop/sync' && request.method === 'POST') return send(200, await synchronize(!body?.background));
+      if (path === '/api/desktop/license/check' && request.method === 'POST') {
+        requireAccess();
+        if (!licenseConfig.enabled) return send(200, { paused: false });
+        const check = await refreshDesktopLicense({ force: true });
+        if (!check.allowed) {
+          return send(200, { paused: true, message: check.message, contact: check.contact });
+        }
+        return send(200, { paused: false });
+      }
       if (path === '/api/desktop/conflict/discard' && request.method === 'POST') {
         const profile = requireAccess();
         await engine.discardConflict(body?.operationId, profile);
@@ -400,6 +489,7 @@ export function desktopServer(engine, remote, assetsDirectory, desktopHost = nul
         if (!engine.pool && syncing) await syncing.catch(() => {});
         return await engine.serial(async () => {
           const profile = requireAccess();
+          await requireDesktopLicense();
           const role = normalizeRole(profile.role);
           const tag = stateTag({ databaseId: ledger.get('databaseId'), revision: ledger.get('revision'), databaseLabel: 'Este equipo · almacenamiento local', role });
           const headers = { ETag: tag, 'X-Felix-Role': role };
@@ -453,11 +543,13 @@ export function desktopServer(engine, remote, assetsDirectory, desktopHost = nul
       }
       if (path === '/api/backup' && request.method === 'GET') {
         const profile = requireAccess();
+        await requireDesktopLicense();
         if (!allowedOperation(normalizeRole(profile.role), 'GET', '/api/backup')) throw error('Tu cuenta de cajero no tiene permiso para esta operación.', 403);
         return send(200, ledger.backup());
       }
       if (path.startsWith('/api/') && ['POST', 'PUT', 'DELETE'].includes(request.method)) {
         const profile = requireAccess();
+        await requireDesktopLicense();
         const role = normalizeRole(profile.role);
         if (!allowedOperation(role, request.method, path)) throw error('Tu cuenta de cajero no tiene permiso para esta operación.', 403);
         const rawDelta = request.headers['x-felix-delta'];
@@ -490,7 +582,7 @@ export function desktopServer(engine, remote, assetsDirectory, desktopHost = nul
         'Content-Type': mime[Object.keys(mime).find(extension => name.endsWith(extension))],
       });
       response.end(request.method === 'HEAD' ? undefined : data);
-    } catch (cause) { send(cause.status || 503, { error: cause.status ? cause.message : 'No se confirmó la operación. Los datos guardados permanecen en este equipo.', ...(cause.status && cause.code ? { code: cause.code } : {}), ...(cause.rejection && { rejection: cause.rejection }) }); }
+    } catch (cause) { send(cause.status || 503, { error: cause.status ? cause.message : 'No se confirmó la operación. Los datos guardados permanecen en este equipo.', ...(cause.status && cause.code ? { code: cause.code } : {}), ...(cause.license && { license: cause.license }), ...(cause.rejection && { rejection: cause.rejection }) }); }
   });
   server.once('listening', () => { synchronize().catch(() => {}); });
   server.on('close', () => { stopped = true; clearInterval(timer); });

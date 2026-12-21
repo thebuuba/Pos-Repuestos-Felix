@@ -80,9 +80,22 @@ export function validateClientProfile(raw, slug) {
   }
   const installerPrefix = String(windows.installerPrefix || productName.replace(/\s+/g, '-').replace(/[^a-zA-Z0-9._-]/g, '')).trim();
 
+  const isDefault = slug === DEFAULT_CLIENT_SLUG;
+  const rawLicense = raw.license && typeof raw.license === 'object' ? raw.license : {};
+  // Repuestos Félix nunca activa bloqueo por licencia.
+  const licenseEnabled = !isDefault && rawLicense.enabled === true;
+  const license = licenseEnabled
+    ? {
+        enabled: true,
+        slug,
+        endpoint: String(rawLicense.endpoint || '').trim(),
+        publicKey: String(rawLicense.publicKey || '').trim(),
+      }
+    : { enabled: false, slug, endpoint: '', publicKey: '' };
+
   return {
     slug,
-    isDefault: slug === DEFAULT_CLIENT_SLUG,
+    isDefault,
     clientDir: path.join(ROOT, 'clients', slug),
     brand: {
       name,
@@ -118,6 +131,7 @@ export function validateClientProfile(raw, slug) {
       githubRepo: String(windows.githubRepo || '').trim(),
       releaseTagPrefix: String(windows.releaseTagPrefix || 'v').trim(),
     },
+    license,
   };
 }
 

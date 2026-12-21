@@ -6,6 +6,7 @@ import { stateTag, matchesStateTag, bootstrapTag } from '../pos/state-tag.js';
 import { allowedOperation, redactBootstrapForRole, redactSnapshotForRole, userRole } from '../pos/roles.js';
 import { hostingConfig, authorized, validCredentials, sessionCookie, clearSessionCookie } from '../hosting.js';
 import { accountSession } from '../supabase-auth.js';
+import { licensePausedBody } from '../license.js';
 
 const pageRoutes = new Set([
   '/', '/index.html', '/panel', '/ventas', '/inventario', '/compras', '/taller', '/caja', '/clientes', '/suplidores',
@@ -117,7 +118,7 @@ export async function handleRequest(request, options = {}) {
   return response;
 }
 
-async function route(request, { pool, hosting, databaseLabel = 'PostgreSQL', readAsset }, account) {
+async function route(request, { pool, hosting, databaseLabel = 'PostgreSQL', readAsset, licenseGuard = null }, account) {
   const securityHeaders = securityFor(hosting);
   try {
     const url = new URL(request.url);
@@ -173,6 +174,24 @@ async function route(request, { pool, hosting, databaseLabel = 'PostgreSQL', rea
     }
     if (pathname.startsWith('/api/')) {
       const role = account?.user ? userRole(account.user) : 'dueno';
+      if (pathname === '/api/license/token' && request.method === 'GET') {
+        if (!licenseGuard?.enabled) return json(200, { enabled: false, token: null });
+        const status = await licenseGuard.check({ force: request.headers.get('x-felix-license-refresh') === '1' });
+        return json(200, {
+          enabled: true,
+          token: status.token || null,
+          paused: !status.allowed,
+          message: status.message || '',
+          contact: status.contact || '',
+        });
+      }
+      if (licenseGuard?.enabled && !(pathname === '/api/account' && request.method === 'GET')) {
+        const forceRefresh = request.headers.get('x-felix-license-refresh') === '1';
+        const status = await licenseGuard.check({ force: forceRefresh });
+        if (!status.allowed) {
+          return json(402, licensePausedBody(status));
+        }
+      }
       if (pathname === '/api/account') {
         if (request.method === 'GET') return json(200, {
           id: account?.user?.id || 'local', username: account?.user?.email.split('@')[0] || hosting.username || 'Usuario local',

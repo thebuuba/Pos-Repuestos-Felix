@@ -37,6 +37,14 @@ async function main() {
         vars: {
           DATABASE_LABEL: profile.worker.databaseLabel,
           PUBLIC_ORIGIN: profile.worker.publicOrigin,
+          ...(profile.license?.enabled && profile.license.endpoint && profile.license.publicKey
+            ? {
+                LICENSE_ENABLED: 'true',
+                LICENSE_SLUG: profile.slug,
+                LICENSE_ENDPOINT: profile.license.endpoint,
+                LICENSE_PUBLIC_KEY: profile.license.publicKey,
+              }
+            : {}),
         },
         hyperdrive: [{ binding: 'HYPERDRIVE', id: profile.worker.hyperdriveId }],
       };

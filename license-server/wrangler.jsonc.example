@@ -1,0 +1,14 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "pos-licencias",
+  "account_id": "REEMPLAZAR_CON_TU_ACCOUNT_ID",
+  "main": "worker.js",
+  "compatibility_date": "2026-04-01",
+  "workers_dev": true,
+  "kv_namespaces": [
+    {
+      "binding": "LICENSES",
+      "id": "REEMPLAZAR_CON_TU_KV_ID"
+    }
+  ]
+}

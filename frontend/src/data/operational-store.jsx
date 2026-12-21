@@ -766,7 +766,7 @@ export function OperationalStoreProvider({ client, children }) {
   const runtime = useMemo(() => ({
     ...state, mode: desktopMode ? 'desktop' : 'online', databaseId, revision: snapshot?.revision ?? null,
     role, isOwner: isOwner(role), account,
-    accountDetailsAvailable: true, reload: client.reload, retryPending: client.retryPending,
+    accountDetailsAvailable: true, reload: client.reload, checkLicense: client.checkLicense, retryPending: client.retryPending,
     readArchives: client.readArchives, archivePending: client.archivePending, logout: client.logout,
   }), [state, desktopMode, databaseId, snapshot?.revision, role, account, client]);
   const auditLog = useMemo(() => rawState?.bitacora ?? [], [rawState?.bitacora]);

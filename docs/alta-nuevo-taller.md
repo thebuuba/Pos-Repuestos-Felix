@@ -128,7 +128,30 @@ En el plan gratuito de Supabase, un proyecto que pasa **7 días seguidos sin act
 ### 5. Consejo al crecer a varios talleres (Cloudflare)
 Aunque cada cliente puede tener su propia cuenta de Cloudflare, cuando administres varios talleres resulta mucho más ágil alojar los Workers de tus clientes dentro de **una sola cuenta de Cloudflare del administrador** (manteniendo las bases de datos de Supabase completamente separadas por cliente). Así puedes desplegar actualizaciones a múltiples talleres con un único API token.
 
-### 6. Checklist rápido al entregar un taller nuevo
+### 6. Control centralizado de licencias (solo talleres externos; Repuestos Félix siempre excluido)
+Cada taller externo puede vincularse a tu servidor central de licencias con pases firmados Ed25519:
+- **Invisible** mientras la licencia esté activa.
+- **Repuestos Félix** queda excluido permanentemente (`license.enabled: false`).
+- Funciona en **Web, PWA y Windows offline** (con días de gracia configurables y protección contra atrasar el reloj del equipo).
+
+```powershell
+# 1. Crear llave maestra local (una sola vez; respaldar %USERPROFILE%\.tauri\license-master.key):
+pnpm licencia init
+
+# 2. Desplegar el servidor central en tu cuenta de Cloudflare (una sola vez):
+pnpm licencia deploy-server
+
+# 3. Activar/renovar un taller y vincular su perfil:
+pnpm licencia activar <slug> --hasta 2027-02-28 --gracia 5 --contacto "WhatsApp 809-xxx-xxxx" --configurar
+
+# 4. Suspender un taller al instante:
+pnpm licencia suspender <slug> --contacto "WhatsApp 809-xxx-xxxx"
+
+# 5. Ver estado y firma en vivo:
+pnpm licencia ver <slug>
+```
+
+### 7. Checklist rápido al entregar un taller nuevo
 1. Instalar el `.exe` en la computadora Windows del taller y verificar arranque + sincronización.
 2. Iniciar sesión con el usuario dueño creado y **cambiar de inmediato la contraseña inicial** en **Configuración → Mi cuenta**.
 3. Completar teléfono, RNC, dirección, pie de ticket y **Color del sistema** en **Configuración → Negocio**.

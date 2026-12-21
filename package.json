@@ -11,6 +11,7 @@
     "agentes": "node scripts/orchestrate.mjs",
     "cliente:nuevo": "node scripts/client-new.mjs",
     "cliente:migrar": "node scripts/client-migrate.mjs",
+    "licencia": "node scripts/licencia.mjs",
     "usuarios:crear": "powershell -NoProfile -File scripts/crear-usuario.ps1",
     "netpos:prepare": "python scripts/netpos/prepare.py",
     "netpos:import": "node scripts/netpos/import.mjs",

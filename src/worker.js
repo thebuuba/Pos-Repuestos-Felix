@@ -1,8 +1,22 @@
 import pg from 'pg';
 import { handleRequest } from './http/app.js';
 import { hostingConfig } from './hosting.js';
+import { createLicenseGuard, licenseConfigFromEnv } from './license.js';
 
 const logError = (event, error) => console.error(JSON.stringify({ event, code: error.code || error.name }));
+const guardCache = new Map();
+
+function licenseGuardForEnv(env) {
+  const cfg = licenseConfigFromEnv(env);
+  if (!cfg.enabled) return null;
+  const key = `${cfg.slug}|${cfg.endpoint}|${cfg.publicKey}`;
+  let guard = guardCache.get(key);
+  if (!guard) {
+    guard = createLicenseGuard(cfg);
+    guardCache.set(key, guard);
+  }
+  return guard;
+}
 
 export default {
   async fetch(request, env, ctx) {
@@ -30,6 +44,7 @@ export default {
       };
       return await handleRequest(proxied, {
         pool: database, hosting, databaseLabel: env.DATABASE_LABEL || 'Supabase POS',
+        licenseGuard: licenseGuardForEnv(env),
         readAsset(path) { return env.ASSETS.fetch(new Request(new URL('/' + path, url.origin))); },
       });
     } catch (error) {

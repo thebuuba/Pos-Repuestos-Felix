@@ -957,7 +957,7 @@ export function createPosClient() {
   // reload. The journal is shared; another tab's pending sale is not this draft.
   let saleOperationId = null;
   try { saleOperationId = sessionStorage.getItem('repuestos-felix-venta-pendiente'); } catch { /* Optional receipt ownership. */ }
-  let state = { snapshot: null, viewerRole: null, pending: null, inFlightOperationId: null, archiveCount: 0, busy: false, recovering: false, recoveryIssue: null, pendingBlockedAt: 0, resolution: null, saleOperationId, readErrorRetryable: false, connection: 'checking', error: null, lastSync: null, authenticationRequired: false };
+  let state = { snapshot: null, viewerRole: null, pending: null, inFlightOperationId: null, archiveCount: 0, busy: false, recovering: false, recoveryIssue: null, pendingBlockedAt: 0, resolution: null, saleOperationId, readErrorRetryable: false, connection: 'checking', error: null, lastSync: null, authenticationRequired: false, licensePaused: null };
   const listeners = new Set();
   const retired = new Set();
   const changes = new BroadcastChannel('repuestos-felix-operaciones');
@@ -1046,6 +1046,16 @@ export function createPosClient() {
     set({ pending: nextPending, archiveCount, ...(nextPending ? {} : { pendingBlockedAt: 0 }) });
     return nextPending;
   }
+  function pauseService(body) {
+    const message = body?.license?.message || body?.error || 'Servicio temporalmente pausado. Contacta a soporte para reactivar el acceso.';
+    const contact = body?.license?.contact || '';
+    set({
+      licensePaused: { message, contact },
+      readErrorRetryable: false,
+      error: null,
+      connection: 'unavailable',
+    });
+  }
   function lockSession() {
     etag = null;
     lastConfirmedSync = null;
@@ -1053,7 +1063,7 @@ export function createPosClient() {
     clearCachedSnapshot().catch(() => {});
     clearDraftStorage();
     try { sessionStorage.removeItem('repuestos-felix-venta-pendiente'); } catch { /* Optional receipt ownership. */ }
-    set({ authenticationRequired: true, snapshot: null, viewerRole: null, resolution: null, saleOperationId: null, lastSync: null, connection: 'unavailable' });
+    set({ authenticationRequired: true, licensePaused: null, snapshot: null, viewerRole: null, resolution: null, saleOperationId: null, lastSync: null, connection: 'unavailable' });
   }
   changes.onmessage = event => {
     if (event.data === 'logout') lockSession();
@@ -1080,7 +1090,7 @@ export function createPosClient() {
     etag = tag;
     lastConfirmedSync = new Date().toISOString();
     if (tag && !skipCacheWrite) writeCachedSnapshot(snapshot, tag);
-    set({ snapshot, ...(viewerRole ? { viewerRole } : {}), connection: 'connected', authenticationRequired: false, readErrorRetryable: false, error: operationError, lastSync: lastConfirmedSync });
+    set({ snapshot, ...(viewerRole ? { viewerRole } : {}), connection: 'connected', authenticationRequired: false, licensePaused: null, readErrorRetryable: false, error: operationError, lastSync: lastConfirmedSync });
   }
 
   async function working(work, background = false, readSequence = null) {
@@ -1108,7 +1118,7 @@ export function createPosClient() {
     }
   }
 
-  function readSnapshot({ fresh = false, background = false, conditional = false } = {}) {
+  function readSnapshot({ fresh = false, background = false, conditional = false, forceLicenseRefresh = false } = {}) {
     if (state.authenticationRequired) return Promise.reject(new Error('Inicia sesión para acceder al sistema.'));
     if (reading && !fresh) return reading;
     const sequence = ++issued;
@@ -1130,6 +1140,7 @@ export function createPosClient() {
           headers: {
             'X-Felix-Compact': '1',
             ...(previousTag ? { 'If-None-Match': previousTag } : {}),
+            ...(forceLicenseRefresh ? { 'X-Felix-License-Refresh': '1' } : {}),
           },
           signal: timeout.signal,
         });
@@ -1142,20 +1153,28 @@ export function createPosClient() {
           } else if (previous === state.snapshot && previousTag === etag) {
             latestConfirmed = Math.max(latestConfirmed, sequence);
             lastConfirmedSync = new Date().toISOString();
-            if (state.connection !== 'connected' || state.authenticationRequired || state.readErrorRetryable || state.error !== operationError || (responseRole && state.viewerRole !== responseRole)) {
-              set({ ...(responseRole ? { viewerRole: responseRole } : {}), connection: 'connected', authenticationRequired: false, readErrorRetryable: false, error: operationError, lastSync: lastConfirmedSync });
+            if (state.connection !== 'connected' || state.authenticationRequired || state.licensePaused || state.readErrorRetryable || state.error !== operationError || (responseRole && state.viewerRole !== responseRole)) {
+              set({ ...(responseRole ? { viewerRole: responseRole } : {}), connection: 'connected', authenticationRequired: false, licensePaused: null, readErrorRetryable: false, error: operationError, lastSync: lastConfirmedSync });
             }
           }
           return previous;
         }
         if (response.status === 401 && sequence >= latestConfirmed) lockSession();
-        if (response.status !== 200) throw new Error((await serviceError(response))?.error || 'El servicio no confirmó la lectura del catálogo.');
+        if (response.status !== 200) {
+          const errBody = await serviceError(response);
+          if (response.status === 402 && errBody?.code === 'LICENSE_PAUSED') {
+            pauseService(errBody);
+          }
+          const err = new Error(errBody?.error || 'El servicio no confirmó la lectura del catálogo.');
+          if (errBody?.code) err.code = errBody.code;
+          throw err;
+        }
         const observed = checkSnapshot(expandCompactSnapshot(await response.json()));
         apply(observed, response.headers.get('ETag'), sequence, { viewerRole: responseRole });
         return observed;
       } catch (error) {
-        if (response && [400, 401, 403, 404, 409].includes(response.status)) error.recoveryStopped = true;
-        if (sequence === issued) set({ connection: 'unavailable', lastSync: lastConfirmedSync, readErrorRetryable: !response || response.status >= 500 ||
+        if (response && [400, 401, 402, 403, 404, 409].includes(response.status)) error.recoveryStopped = true;
+        if (sequence === issued && !(response?.status === 402 && error?.code === 'LICENSE_PAUSED')) set({ connection: 'unavailable', lastSync: lastConfirmedSync, readErrorRetryable: !response || response.status >= 500 ||
           [408, 429].includes(response.status) || error instanceof TypeError || ['TimeoutError', 'AbortError'].includes(error.name) });
         if (error instanceof TypeError || ['TimeoutError', 'AbortError'].includes(error.name)) throw new Error('No se pudo conectar con el servicio.');
         throw error;
@@ -1163,6 +1182,25 @@ export function createPosClient() {
     }, background, sequence).finally(() => { if (reading === job) reading = null; });
     reading = job;
     return job;
+  }
+
+  async function checkLicense() {
+    if (typeof window !== 'undefined' && window.__FELIX_DESKTOP__) {
+      await fetch('/api/desktop/license/check', {
+        method: 'POST',
+        credentials: 'same-origin',
+        mode: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      }).catch(() => {});
+    }
+    try {
+      await readSnapshot({ fresh: true, forceLicenseRefresh: true });
+      return { paused: false };
+    } catch (err) {
+      if (err?.code === 'LICENSE_PAUSED') return { paused: true };
+      throw err;
+    }
   }
 
   async function reload(options = {}) {
@@ -1251,7 +1289,12 @@ export function createPosClient() {
         if (received.status !== 200) {
           if (received.status === 401 && request >= latestConfirmed) lockSession();
           const body = await serviceError(received);
-          const proven = [400, 403, 404, 409].includes(received.status) && matchesPacket(body?.rejection, sending);
+          if (received.status === 402 && body?.code === 'LICENSE_PAUSED') {
+            pauseService(body);
+            await updatePending(current => current?.id === sending.id ? null : current).catch(() => {});
+            definitive = true;
+          }
+          const proven = !definitive && [400, 403, 404, 409].includes(received.status) && matchesPacket(body?.rejection, sending);
           // Even an unproven conflict may announce a restored generation.
           // Conditional fresh read verifies the live generation with 304 (0 bytes) when unchanged.
           if (proven || received.status === 409) {
@@ -1442,7 +1485,7 @@ export function createPosClient() {
   return {
     getState: () => state,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
-    reload, writeOperation, retryPending, readArchives, archivePending, logout,
+    reload, checkLicense, writeOperation, retryPending, readArchives, archivePending, logout,
     dispose() { disposed = true; clearTimeout(retryTimer); changes.close(); listeners.clear(); },
   };
 }
