@@ -32,19 +32,6 @@ function encodeBase64Url(bytes) {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-function decodeBase64Url(str) {
-  if (typeof str !== 'string' || !str) return null;
-  try {
-    const padded = str.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((str.length + 3) % 4);
-    const binary = atob(padded);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    return bytes;
-  } catch {
-    return null;
-  }
-}
-
 async function sha256Bytes(text) {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(text)));
   return new Uint8Array(buf);
@@ -117,128 +104,577 @@ const ADMIN_HTML = `<!doctype html>
   <title>Control de Licencias · POS</title>
   <style>
     :root {
-      color-scheme: light dark;
-      --bg: #f4f4f6; --card: #ffffff; --fg: #141417; --muted: #686873;
-      --border: #e4e4e9; --primary: #1d4ed8; --primary-fg: #ffffff;
-      --ok-bg: #dcfce7; --ok-fg: #166534;
-      --pause-bg: #fee2e2; --pause-fg: #991b1b;
-      --warn-bg: #fef3c7; --warn-fg: #92400e;
+      color-scheme: light;
+      --background: 240 10% 96.5%;
+      --foreground: 240 10% 8%;
+      --card: 0 0% 100%;
+      --card-foreground: 240 10% 8%;
+      --primary: 356 82% 42%;
+      --primary-foreground: 0 0% 100%;
+      --secondary: 240 7% 95%;
+      --muted: 240 7% 95%;
+      --muted-foreground: 240 4% 46%;
+      --accent: 356 90% 96.5%;
+      --accent-foreground: 356 75% 34%;
+      --border: 240 6% 90.5%;
+      --input: 240 6% 88%;
+      --ok-bg: 142 76% 94%;
+      --ok-fg: 142 72% 27%;
+      --ok-dot: 142 71% 45%;
+      --warn-bg: 48 96% 92%;
+      --warn-fg: 32 81% 29%;
+      --warn-dot: 38 92% 50%;
+      --pause-bg: 356 90% 95%;
+      --pause-fg: 356 75% 34%;
+      --pause-dot: 356 82% 46%;
     }
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --bg: #0e0e11; --card: #17171c; --fg: #f4f4f6; --muted: #a1a1aa;
-        --border: #27272e; --primary: #3b82f6; --primary-fg: #ffffff;
-        --ok-bg: #14532d66; --ok-fg: #86efac;
-        --pause-bg: #7f1d1d66; --pause-fg: #fca5a5;
-        --warn-bg: #78350f66; --warn-fg: #fcd34d;
-      }
+    :root.dark {
+      color-scheme: dark;
+      --background: 240 6% 5.5%;
+      --foreground: 0 0% 96%;
+      --card: 240 5% 9%;
+      --card-foreground: 0 0% 96%;
+      --primary: 356 78% 52%;
+      --primary-foreground: 0 0% 100%;
+      --secondary: 240 4% 15%;
+      --muted: 240 4% 14%;
+      --muted-foreground: 240 5% 64%;
+      --accent: 356 45% 16%;
+      --accent-foreground: 356 90% 82%;
+      --border: 240 4% 17%;
+      --input: 240 4% 20%;
+      --ok-bg: 145 55% 14%;
+      --ok-fg: 142 69% 70%;
+      --ok-dot: 142 69% 58%;
+      --warn-bg: 36 52% 15%;
+      --warn-fg: 43 96% 72%;
+      --warn-dot: 38 92% 60%;
+      --pause-bg: 356 45% 16%;
+      --pause-fg: 356 90% 82%;
+      --pause-dot: 356 78% 58%;
     }
     * { box-sizing: border-box; }
-    body { margin: 0; min-height: 100svh; background: var(--bg); color: var(--fg); font: 15px/1.45 Inter, system-ui, -apple-system, sans-serif; padding: 16px; }
-    .wrap { max-width: 760px; margin: 0 auto; display: grid; gap: 16px; }
-    .card { background: var(--card); border: 1px solid var(--border); border-radius: 18px; padding: 20px; }
-    .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
-    h1 { margin: 0; font-size: 20px; letter-spacing: -0.3px; }
-    h2 { margin: 0 0 12px; font-size: 16px; }
-    p { margin: 0; color: var(--muted); font-size: 13px; }
-    .form-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
-    .full { grid-column: 1 / -1; }
-    label { display: grid; gap: 6px; font-size: 13px; font-weight: 600; }
-    input, select { width: 100%; min-height: 44px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); font: inherit; font-size: 16px; }
-    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 42px; padding: 0 16px; border-radius: 12px; border: 1px solid transparent; font: 600 14px/1 system-ui, sans-serif; cursor: pointer; background: var(--primary); color: var(--primary-fg); }
-    .btn:disabled { opacity: 0.6; cursor: wait; }
-    .btn-outline { background: transparent; color: var(--fg); border-color: var(--border); }
-    .btn-danger { background: #dc2626; color: #fff; }
-    .btn-ok { background: #16a34a; color: #fff; }
-    .btn-sm { min-height: 36px; padding: 0 12px; font-size: 13px; border-radius: 10px; }
-    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-    .list { display: grid; gap: 12px; }
-    .item { border: 1px solid var(--border); border-radius: 14px; padding: 14px; display: grid; gap: 10px; background: var(--bg); }
-    .item-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
-    .slug { font-size: 16px; font-weight: 700; }
-    .badge { display: inline-flex; align-items: center; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; }
-    .badge-ok { background: var(--ok-bg); color: var(--ok-fg); }
-    .badge-pause { background: var(--pause-bg); color: var(--pause-fg); }
-    .badge-warn { background: var(--warn-bg); color: var(--warn-fg); }
-    .meta { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
-    .msg { padding: 10px 14px; border-radius: 12px; font-size: 13px; font-weight: 500; }
-    .msg-ok { background: var(--ok-bg); color: var(--ok-fg); }
-    .msg-err { background: var(--pause-bg); color: var(--pause-fg); }
+    html, body { margin: 0; min-height: 100%; }
+    body {
+      min-height: 100svh;
+      background: hsl(var(--background));
+      color: hsl(var(--foreground));
+      font: 400 14px/1.5 Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
     [hidden] { display: none !important; }
-    .login-card { max-width: 400px; margin: 12vh auto 0; }
+    button, input, select { font: inherit; color: inherit; }
+
+    /* Shared Brand Mark (exact Polymet BrandLogo style) */
+    .brand { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
+    .brand-mark {
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 36px; height: 36px; flex-shrink: 0; border-radius: 12px;
+      background: hsl(var(--primary)); color: hsl(var(--primary-foreground));
+      box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
+    }
+    .brand-mark svg { width: 18px; height: 18px; }
+    .brand-copy { min-width: 0; line-height: 1.15; }
+    .brand-title {
+      margin: 0; font-size: 15px; font-weight: 800; letter-spacing: -0.02em;
+      text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .brand-title em { font-style: normal; color: hsl(var(--primary)); }
+    .brand-sub { margin: 2px 0 0; font-size: 11px; font-weight: 500; color: hsl(var(--muted-foreground)); }
+
+    /* Buttons (Polymet rounded-xl / rounded-full tokens) */
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+      height: 40px; padding: 0 16px; border-radius: 12px;
+      border: 1px solid transparent; font-size: 13.5px; font-weight: 600;
+      cursor: pointer; transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, opacity 140ms ease;
+      white-space: nowrap;
+    }
+    .btn svg { width: 16px; height: 16px; flex-shrink: 0; }
+    .btn:focus-visible, input:focus-visible, select:focus-visible {
+      outline: 2px solid hsl(var(--primary)); outline-offset: 2px;
+    }
+    .btn:disabled { opacity: 0.55; cursor: wait; }
+    .btn-primary {
+      background: hsl(var(--primary)); color: hsl(var(--primary-foreground));
+      box-shadow: 0 4px 12px -4px hsl(var(--primary) / 0.45);
+    }
+    .btn-primary:hover:not(:disabled) { background: hsl(var(--primary) / 0.9); }
+    .btn-outline {
+      background: hsl(var(--card)); color: hsl(var(--foreground));
+      border-color: hsl(var(--border)); box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+    }
+    .btn-outline:hover:not(:disabled) { background: hsl(var(--muted)); }
+    .btn-soft {
+      background: hsl(var(--accent)); color: hsl(var(--accent-foreground));
+      border-color: hsl(var(--primary) / 0.25);
+    }
+    .btn-soft:hover:not(:disabled) { background: hsl(var(--primary) / 0.16); }
+    .btn-ok {
+      background: hsl(var(--ok-bg)); color: hsl(var(--ok-fg));
+      border-color: hsl(var(--ok-dot) / 0.35);
+    }
+    .btn-ok:hover:not(:disabled) { filter: brightness(0.96); }
+    .btn-icon { width: 40px; padding: 0; }
+    .btn-sm { height: 36px; padding: 0 12px; font-size: 12.5px; border-radius: 11px; }
+    .btn-sm svg { width: 14px; height: 14px; }
+
+    /* Login screen (mirrors frontend/login.html) */
+    .login-shell {
+      min-height: 100svh; display: grid; place-items: center; padding: 24px;
+      position: relative;
+    }
+    .login-theme-btn { position: fixed; top: 16px; right: 16px; }
+    .login-card {
+      width: 100%; max-width: 420px; padding: 32px;
+      background: hsl(var(--card)); border: 1px solid hsl(var(--border));
+      border-radius: 24px; box-shadow: 0 4px 20px rgb(0 0 0 / 0.04);
+    }
+    .login-card h1 { margin: 24px 0 6px; font-size: 24px; font-weight: 600; letter-spacing: -0.025em; }
+    .login-card > p { margin: 0 0 22px; color: hsl(var(--muted-foreground)); font-size: 13.5px; }
+    .login-footer {
+      margin-top: 22px; padding-top: 18px; border-top: 1px solid hsl(var(--border));
+      font-size: 12px; color: hsl(var(--muted-foreground)); text-align: center;
+    }
+
+    /* Sticky TopBar (mirrors frontend/src/components/pos/top-bar.jsx) */
+    .topbar {
+      position: sticky; top: 0; z-index: 30;
+      height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 0 clamp(16px, 2.5vw, 32px);
+      background: hsl(var(--card) / 0.88); backdrop-filter: blur(12px);
+      border-bottom: 1px solid hsl(var(--border));
+    }
+    .topbar-actions { display: flex; align-items: center; gap: 8px; }
+    .status-pill {
+      display: inline-flex; align-items: center; gap: 7px;
+      padding: 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 600;
+      background: hsl(var(--ok-bg)); color: hsl(var(--ok-fg));
+    }
+    .status-dot { width: 7px; height: 7px; border-radius: 999px; background: hsl(var(--ok-dot)); }
+
+    /* Main Workspace (Polymet container + PageHeader + StatCards + 2-column grid) */
+    .main {
+      max-width: 1360px; margin: 0 auto;
+      padding: 24px clamp(16px, 2.5vw, 32px) 40px;
+      display: grid; gap: 20px;
+    }
+    .page-header {
+      display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px;
+    }
+    .page-header h1 { margin: 0; font-size: clamp(22px, 2.4vw, 28px); font-weight: 600; letter-spacing: -0.025em; line-height: 1.2; }
+    .page-header p { margin: 4px 0 0; font-size: 13.5px; color: hsl(var(--muted-foreground)); }
+
+    /* KPI Strip (exact Polymet StatCard hierarchy: first card primary red) */
+    .stats-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+    .stat-card {
+      border-radius: 24px; padding: 18px 20px;
+      background: hsl(var(--card)); border: 1px solid hsl(var(--border));
+      display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+      box-shadow: 0 1px 2px rgb(0 0 0 / 0.03);
+    }
+    .stat-card-primary {
+      background: hsl(var(--primary)); color: hsl(var(--primary-foreground));
+      border-color: transparent;
+      box-shadow: 0 10px 24px -12px hsl(var(--primary) / 0.55);
+    }
+    .stat-label { margin: 0; font-size: 12.5px; font-weight: 500; color: hsl(var(--muted-foreground)); }
+    .stat-card-primary .stat-label { color: hsl(var(--primary-foreground) / 0.82); }
+    .stat-value { margin: 6px 0 0; font-size: 28px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.1; font-variant-numeric: tabular-nums; }
+    .stat-sub { margin: 4px 0 0; font-size: 11.5px; color: hsl(var(--muted-foreground)); }
+    .stat-card-primary .stat-sub { color: hsl(var(--primary-foreground) / 0.75); }
+    .stat-icon {
+      width: 38px; height: 38px; border-radius: 12px; flex-shrink: 0;
+      display: inline-flex; align-items: center; justify-content: center;
+      background: hsl(var(--muted)); color: hsl(var(--foreground));
+    }
+    .stat-card-primary .stat-icon { background: hsl(var(--primary-foreground) / 0.16); color: hsl(var(--primary-foreground)); }
+    .stat-icon-ok { background: hsl(var(--ok-bg)); color: hsl(var(--ok-fg)); }
+    .stat-icon-warn { background: hsl(var(--warn-bg)); color: hsl(var(--warn-fg)); }
+    .stat-icon-pause { background: hsl(var(--pause-bg)); color: hsl(var(--pause-fg)); }
+    .stat-icon svg { width: 18px; height: 18px; }
+
+    /* Toast / Notice Banner */
+    .notice {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 12px 16px; border-radius: 16px; font-size: 13.5px; font-weight: 500;
+      border: 1px solid transparent;
+    }
+    .notice-ok { background: hsl(var(--ok-bg)); color: hsl(var(--ok-fg)); border-color: hsl(var(--ok-dot) / 0.3); }
+    .notice-err { background: hsl(var(--pause-bg)); color: hsl(var(--pause-fg)); border-color: hsl(var(--pause-dot) / 0.35); }
+
+    /* Two-column SectionCards (60% list / 40% editor) */
+    .workspace { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(340px, 1fr); gap: 20px; align-items: start; }
+    .section-card {
+      background: hsl(var(--card)); border: 1px solid hsl(var(--border));
+      border-radius: 24px; padding: 22px;
+      box-shadow: 0 1px 2px rgb(0 0 0 / 0.03);
+    }
+    .section-sticky { position: sticky; top: 84px; }
+    .section-head {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+      margin-bottom: 18px;
+    }
+    .section-title-group { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .section-icon {
+      width: 38px; height: 38px; border-radius: 12px; flex-shrink: 0;
+      display: inline-flex; align-items: center; justify-content: center;
+      background: hsl(var(--accent)); color: hsl(var(--primary));
+    }
+    .section-icon svg { width: 18px; height: 18px; }
+    .section-head h2 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -0.015em; }
+    .section-head p { margin: 2px 0 0; font-size: 12.5px; color: hsl(var(--muted-foreground)); }
+
+    /* Filter Toolbar */
+    .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 16px; }
+    .search-wrap { position: relative; flex: 1 1 200px; }
+    .search-wrap svg {
+      position: absolute; left: 12px; top: 50%; transform: translateY(-50%);
+      width: 15px; height: 15px; color: hsl(var(--muted-foreground)); pointer-events: none;
+    }
+    .search-input {
+      width: 100%; height: 38px; padding: 0 12px 0 36px; border-radius: 12px;
+      border: 1px solid transparent; background: hsl(var(--muted));
+      font-size: 13.5px; transition: background-color 140ms ease, border-color 140ms ease;
+    }
+    .search-input:focus { background: hsl(var(--card)); border-color: hsl(var(--input)); }
+    .segmented {
+      display: inline-flex; padding: 3px; border-radius: 12px;
+      background: hsl(var(--muted)); gap: 2px;
+    }
+    .segmented-full { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
+    .seg-btn {
+      border: 0; background: transparent; color: hsl(var(--muted-foreground));
+      height: 32px; padding: 0 12px; border-radius: 9px; font-size: 12.5px; font-weight: 600;
+      cursor: pointer; transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+    }
+    .seg-btn:hover { color: hsl(var(--foreground)); }
+    .seg-btn[aria-pressed="true"] {
+      background: hsl(var(--card)); color: hsl(var(--foreground));
+      box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+    }
+    .seg-btn-danger[aria-pressed="true"] {
+      background: hsl(var(--primary)); color: hsl(var(--primary-foreground));
+    }
+
+    /* Workshop Cards */
+    .list { display: grid; gap: 12px; }
+    .workshop-card {
+      border: 1px solid hsl(var(--border)); border-radius: 18px; padding: 16px;
+      background: hsl(var(--background) / 0.55);
+      display: grid; gap: 12px;
+      transition: border-color 140ms ease, background-color 140ms ease;
+    }
+    .workshop-card.is-selected {
+      border-color: hsl(var(--primary) / 0.55);
+      background: hsl(var(--accent) / 0.35);
+    }
+    .workshop-top { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px; }
+    .workshop-id { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .workshop-avatar {
+      width: 38px; height: 38px; border-radius: 12px; flex-shrink: 0;
+      display: inline-flex; align-items: center; justify-content: center;
+      font-size: 14px; font-weight: 800; text-transform: uppercase;
+      background: hsl(var(--card)); border: 1px solid hsl(var(--border));
+      color: hsl(var(--foreground));
+    }
+    .workshop-name { margin: 0; font-size: 15.5px; font-weight: 700; letter-spacing: -0.01em; }
+    .workshop-slug { margin: 1px 0 0; font-size: 12px; color: hsl(var(--muted-foreground)); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .badge {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 700;
+      white-space: nowrap;
+    }
+    .badge-dot { width: 6px; height: 6px; border-radius: 999px; background: currentColor; }
+    .badge-ok { background: hsl(var(--ok-bg)); color: hsl(var(--ok-fg)); }
+    .badge-warn { background: hsl(var(--warn-bg)); color: hsl(var(--warn-fg)); }
+    .badge-pause { background: hsl(var(--pause-bg)); color: hsl(var(--pause-fg)); }
+
+    .workshop-meta {
+      display: flex; flex-wrap: wrap; gap: 8px 16px;
+      font-size: 12.5px; color: hsl(var(--muted-foreground));
+      padding: 10px 12px; border-radius: 12px;
+      background: hsl(var(--card)); border: 1px solid hsl(var(--border) / 0.7);
+    }
+    .meta-item { display: inline-flex; align-items: center; gap: 6px; }
+    .meta-item strong { color: hsl(var(--foreground)); font-weight: 600; }
+    .workshop-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+    /* Form Controls */
+    .form-stack { display: grid; gap: 14px; }
+    .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .field { display: grid; gap: 6px; }
+    .field label, .field-label { font-size: 12.5px; font-weight: 600; color: hsl(var(--foreground)); }
+    .field-hint { font-size: 11.5px; color: hsl(var(--muted-foreground)); margin: 0; }
+    .input {
+      width: 100%; height: 42px; padding: 0 13px; border-radius: 12px;
+      border: 1px solid hsl(var(--input)); background: hsl(var(--background));
+      font-size: 14px; transition: border-color 140ms ease, background-color 140ms ease;
+    }
+    .input:focus { background: hsl(var(--card)); border-color: hsl(var(--primary)); }
+    .preset-row { display: flex; flex-wrap: wrap; gap: 6px; }
+    .chip {
+      height: 30px; padding: 0 11px; border-radius: 999px;
+      border: 1px solid hsl(var(--border)); background: hsl(var(--card));
+      color: hsl(var(--foreground)); font-size: 12px; font-weight: 600;
+      cursor: pointer; transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+    }
+    .chip:hover { border-color: hsl(var(--primary) / 0.5); background: hsl(var(--accent)); color: hsl(var(--accent-foreground)); }
+    .mode-box {
+      display: grid; gap: 12px; padding: 14px; border-radius: 16px;
+      background: hsl(var(--muted) / 0.55); border: 1px solid hsl(var(--border));
+    }
+    .form-actions { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 4px; }
+    .form-actions .btn-primary { flex: 1 1 160px; }
+    .empty-box {
+      text-align: center; padding: 32px 16px; border-radius: 18px;
+      border: 1px dashed hsl(var(--border)); color: hsl(var(--muted-foreground));
+      font-size: 13.5px;
+    }
+
+    @media (max-width: 1023px) {
+      .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .workspace { grid-template-columns: 1fr; }
+      .section-sticky { position: static; }
+      .status-pill { display: none; }
+    }
+    @media (max-width: 639px) {
+      .topbar { padding: 0 14px; }
+      .main { padding: 16px 14px 32px; gap: 14px; }
+      .section-card { padding: 16px; border-radius: 20px; }
+      .stat-card { padding: 14px 16px; border-radius: 20px; }
+      .stat-value { font-size: 24px; }
+      .field-row { grid-template-columns: 1fr; }
+      .input, .search-input { font-size: 16px; }
+      .btn, .btn-sm { min-height: 42px; }
+      .topbar .btn-text { display: none; }
+      .topbar .btn-refresh { width: 40px; padding: 0; }
+    }
   </style>
 </head>
 <body>
-  <div id="login-view" class="card login-card" hidden>
-    <h1 style="margin-bottom:6px">Control de Licencias</h1>
-    <p style="margin-bottom:18px">Panel privado de administración. Repuestos Félix está excluido.</p>
-    <form id="login-form" style="display:grid;gap:14px">
-      <label>Contraseña de administrador
-        <input id="admin-pass" type="password" autocomplete="current-password" required autofocus />
-      </label>
-      <div id="login-error" class="msg msg-err" hidden></div>
-      <button type="submit" class="btn">Entrar al panel</button>
-    </form>
+  <div id="login-view" class="login-shell" hidden>
+    <button id="login-theme-btn" type="button" class="btn btn-outline btn-icon login-theme-btn" aria-label="Cambiar tema"></button>
+    <div class="login-card">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        </span>
+        <div class="brand-copy">
+          <p class="brand-title">CONTROL <em>POS</em></p>
+          <p class="brand-sub">Panel privado de licencias</p>
+        </div>
+      </div>
+      <h1>Iniciar sesión</h1>
+      <p>Activa, renueva o pausa talleres externos desde tu celular o PC. Repuestos Félix está excluido.</p>
+      <form id="login-form" class="form-stack">
+        <div class="field">
+          <label for="admin-pass">Contraseña de administrador</label>
+          <input id="admin-pass" class="input" type="password" autocomplete="current-password" required autofocus />
+        </div>
+        <div id="login-error" class="notice notice-err" role="alert" hidden></div>
+        <button type="submit" class="btn btn-primary" style="width:100%;height:44px">Entrar al panel</button>
+      </form>
+      <div class="login-footer">Firma Ed25519 · Gestión centralizada</div>
+    </div>
   </div>
 
-  <div id="app-view" class="wrap" hidden>
-    <div class="card head">
-      <div>
-        <h1>Control de Licencias</h1>
-        <p>Activa, renueva o pausa talleres externos desde cualquier dispositivo.</p>
-      </div>
-      <div class="row">
-        <button id="refresh-btn" type="button" class="btn btn-outline btn-sm">Actualizar</button>
-        <button id="logout-btn" type="button" class="btn btn-outline btn-sm">Salir</button>
-      </div>
-    </div>
-
-    <div id="banner" class="msg" hidden></div>
-
-    <div class="card">
-      <h2>Talleres registrados</h2>
-      <div id="license-list" class="list"><p>Cargando talleres…</p></div>
-    </div>
-
-    <div class="card">
-      <h2>Configurar / agregar taller</h2>
-      <form id="edit-form" class="form-grid">
-        <label>Slug del taller
-          <input id="f-slug" type="text" placeholder="ej. gordo-r" required autocapitalize="none" spellcheck="false" />
-        </label>
-        <label>Estado
-          <select id="f-status">
-            <option value="active">Activa</option>
-            <option value="suspended">Pausada / Suspendida</option>
-          </select>
-        </label>
-        <label class="full" style="display:flex;align-items:center;gap:10px;cursor:pointer;font-weight:600">
-          <input id="f-indefinite" type="checkbox" checked style="width:20px;height:20px;min-height:20px;accent-color:var(--primary)" />
-          <span>Sin vencimiento (activo indefinidamente hasta que lo pauses)</span>
-        </label>
-        <label id="f-hasta-wrap" hidden>Vence el (fecha opcional)
-          <input id="f-hasta" type="date" />
-        </label>
-        <label id="f-gracia-wrap" hidden>Días de gracia offline
-          <input id="f-gracia" type="number" min="0" max="90" value="5" />
-        </label>
-        <label class="full">Contacto de soporte (visible solo si está pausada)
-          <input id="f-contacto" type="text" placeholder="Ej. WhatsApp 809-555-0000" maxlength="120" />
-        </label>
-        <label class="full">Mensaje al pausar
-          <input id="f-mensaje" type="text" placeholder="Servicio temporalmente pausado. Contacta al administrador para reactivar el acceso." maxlength="300" />
-        </label>
-        <div class="full row">
-          <button type="submit" class="btn">Guardar cambios</button>
+  <div id="app-view" hidden>
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        </span>
+        <div class="brand-copy">
+          <p class="brand-title">CONTROL <em>POS</em></p>
+          <p class="brand-sub">Licencias de talleres</p>
         </div>
-      </form>
-    </div>
+      </div>
+      <div class="topbar-actions">
+        <span class="status-pill"><span class="status-dot"></span>Conectado</span>
+        <button id="refresh-btn" type="button" class="btn btn-outline btn-refresh" aria-label="Actualizar talleres">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+          <span class="btn-text">Actualizar</span>
+        </button>
+        <button id="theme-btn" type="button" class="btn btn-outline btn-icon" aria-label="Cambiar tema"></button>
+        <button id="logout-btn" type="button" class="btn btn-outline" aria-label="Cerrar sesión">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          <span class="btn-text">Salir</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="main">
+      <div class="page-header">
+        <div>
+          <h1>Control de licencias</h1>
+          <p>Pausa o reanuda talleres al instante, sin fecha límite o con vencimiento automático.</p>
+        </div>
+      </div>
+
+      <section class="stats-grid" aria-label="Resumen de talleres">
+        <div class="stat-card stat-card-primary">
+          <div>
+            <p class="stat-label">Talleres registrados</p>
+            <p id="stat-total" class="stat-value">0</p>
+            <p class="stat-sub">Repuestos Félix excluido</p>
+          </div>
+          <span class="stat-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+          </span>
+        </div>
+        <div class="stat-card">
+          <div>
+            <p class="stat-label">Activos</p>
+            <p id="stat-active" class="stat-value">0</p>
+            <p id="stat-active-sub" class="stat-sub">0 indefinidos · 0 con fecha</p>
+          </div>
+          <span class="stat-icon stat-icon-ok" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+          </span>
+        </div>
+        <div class="stat-card">
+          <div>
+            <p class="stat-label">Con fecha / vencidos</p>
+            <p id="stat-dated" class="stat-value">0</p>
+            <p id="stat-dated-sub" class="stat-sub">Corte automático activo</p>
+          </div>
+          <span class="stat-icon stat-icon-warn" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+          </span>
+        </div>
+        <div class="stat-card">
+          <div>
+            <p class="stat-label">Pausados</p>
+            <p id="stat-paused" class="stat-value">0</p>
+            <p class="stat-sub">Sin pérdida de datos</p>
+          </div>
+          <span class="stat-icon stat-icon-pause" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="10" y1="15" x2="10" y2="9"/><line x1="14" y1="15" x2="14" y2="9"/></svg>
+          </span>
+        </div>
+      </section>
+
+      <div id="banner" class="notice" role="status" hidden></div>
+
+      <div class="workspace">
+        <section class="section-card">
+          <div class="section-head">
+            <div class="section-title-group">
+              <span class="section-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>
+              </span>
+              <div>
+                <h2>Talleres registrados</h2>
+                <p>Control rápido en 1 toque: indefinido, por fecha o pausa inmediata.</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="toolbar">
+            <div class="search-wrap">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input id="search-input" class="search-input" type="search" placeholder="Buscar taller…" aria-label="Buscar taller" />
+            </div>
+            <div class="segmented" role="group" aria-label="Filtrar talleres">
+              <button type="button" class="seg-btn" data-filter="all" aria-pressed="true">Todos</button>
+              <button type="button" class="seg-btn" data-filter="active" aria-pressed="false">Activos</button>
+              <button type="button" class="seg-btn" data-filter="paused" aria-pressed="false">Pausados</button>
+            </div>
+          </div>
+
+          <div id="license-list" class="list">
+            <div class="empty-box">Cargando talleres…</div>
+          </div>
+        </section>
+
+        <section class="section-card section-sticky">
+          <div class="section-head">
+            <div class="section-title-group">
+              <span class="section-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+              </span>
+              <div>
+                <h2 id="editor-title">Configurar taller</h2>
+                <p>Elige acceso sin vencimiento o con fecha de corte automática.</p>
+              </div>
+            </div>
+          </div>
+
+          <form id="edit-form" class="form-stack">
+            <div class="field">
+              <label for="f-slug">Identificador del taller (slug)</label>
+              <input id="f-slug" class="input" type="text" placeholder="ej. gordo-r" required autocapitalize="none" spellcheck="false" />
+            </div>
+
+            <div class="field">
+              <span class="field-label">Estado del servicio</span>
+              <div class="segmented segmented-full" role="group" aria-label="Estado del servicio">
+                <button id="st-active" type="button" class="seg-btn" aria-pressed="true">Activo</button>
+                <button id="st-suspended" type="button" class="seg-btn seg-btn-danger" aria-pressed="false">Pausado</button>
+              </div>
+            </div>
+
+            <div id="mode-section" class="mode-box">
+              <div class="field">
+                <span class="field-label">Tipo de vigencia</span>
+                <div class="segmented segmented-full" role="group" aria-label="Tipo de vigencia">
+                  <button id="md-indefinite" type="button" class="seg-btn" aria-pressed="true">Sin vencimiento</button>
+                  <button id="md-dated" type="button" class="seg-btn" aria-pressed="false">Con fecha</button>
+                </div>
+                <p id="mode-hint" class="field-hint">Permanece activo indefinidamente hasta que pulses Pausar.</p>
+              </div>
+
+              <div id="dated-fields" class="form-stack" hidden>
+                <div class="preset-row" aria-label="Atajos de fecha">
+                  <button type="button" class="chip" data-days="7">+7 días</button>
+                  <button type="button" class="chip" data-days="15">+15 días</button>
+                  <button type="button" class="chip" data-days="30">+30 días</button>
+                  <button type="button" class="chip" data-days="90">+90 días</button>
+                  <button type="button" class="chip" data-days="365">+1 año</button>
+                </div>
+                <div class="field-row">
+                  <div class="field">
+                    <label for="f-hasta">Fecha de vencimiento</label>
+                    <input id="f-hasta" class="input" type="date" />
+                  </div>
+                  <div class="field">
+                    <label for="f-gracia">Gracia offline (días)</label>
+                    <input id="f-gracia" class="input" type="number" min="0" max="90" value="5" />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="f-contacto">Contacto de soporte (solo si está pausado)</label>
+              <input id="f-contacto" class="input" type="text" placeholder="Ej. WhatsApp 809-555-0000" maxlength="120" />
+            </div>
+
+            <div class="field">
+              <label for="f-mensaje">Mensaje al pausar</label>
+              <input id="f-mensaje" class="input" type="text" placeholder="Servicio temporalmente pausado. Contacta al administrador para reactivar el acceso." maxlength="300" />
+            </div>
+
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary">Guardar cambios</button>
+              <button id="reset-btn" type="button" class="btn btn-outline">Limpiar</button>
+            </div>
+          </form>
+        </section>
+      </div>
+    </main>
   </div>
   <script src="/admin/app.js" defer></script>
 </body>
 </html>`;
 
 const ADMIN_JS = `(() => {
+  const INDEFINITE_DATE = '2099-12-31';
+  const THEME_KEY = 'felix-admin-theme';
+  const SUN_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>';
+  const MOON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>';
+
   const loginView = document.getElementById('login-view');
   const appView = document.getElementById('app-view');
   const loginForm = document.getElementById('login-form');
@@ -246,31 +682,64 @@ const ADMIN_JS = `(() => {
   const adminPass = document.getElementById('admin-pass');
   const listEl = document.getElementById('license-list');
   const bannerEl = document.getElementById('banner');
+  const searchInput = document.getElementById('search-input');
+  const filterBtns = Array.from(document.querySelectorAll('[data-filter]'));
+  const themeBtns = [document.getElementById('theme-btn'), document.getElementById('login-theme-btn')];
+
+  const statTotal = document.getElementById('stat-total');
+  const statActive = document.getElementById('stat-active');
+  const statActiveSub = document.getElementById('stat-active-sub');
+  const statDated = document.getElementById('stat-dated');
+  const statDatedSub = document.getElementById('stat-dated-sub');
+  const statPaused = document.getElementById('stat-paused');
+
   const editForm = document.getElementById('edit-form');
+  const editorTitle = document.getElementById('editor-title');
   const fSlug = document.getElementById('f-slug');
-  const fStatus = document.getElementById('f-status');
-  const fIndefinite = document.getElementById('f-indefinite');
-  const fHastaWrap = document.getElementById('f-hasta-wrap');
-  const fGraciaWrap = document.getElementById('f-gracia-wrap');
+  const stActive = document.getElementById('st-active');
+  const stSuspended = document.getElementById('st-suspended');
+  const modeSection = document.getElementById('mode-section');
+  const mdIndefinite = document.getElementById('md-indefinite');
+  const mdDated = document.getElementById('md-dated');
+  const modeHint = document.getElementById('mode-hint');
+  const datedFields = document.getElementById('dated-fields');
   const fHasta = document.getElementById('f-hasta');
   const fGracia = document.getElementById('f-gracia');
   const fContacto = document.getElementById('f-contacto');
   const fMensaje = document.getElementById('f-mensaje');
-  const INDEFINITE_DATE = '2099-12-31';
+  const resetBtn = document.getElementById('reset-btn');
+  const presetChips = Array.from(document.querySelectorAll('[data-days]'));
+
+  let allLicenses = [];
+  let activeFilter = 'all';
+  let formStatus = 'active';
+  let formMode = 'indefinite';
+  let selectedSlug = '';
+
+  function applyTheme(dark) {
+    document.documentElement.classList.toggle('dark', dark);
+    for (const btn of themeBtns) {
+      if (!btn) continue;
+      btn.innerHTML = dark ? SUN_SVG : MOON_SVG;
+      btn.title = dark ? 'Modo claro' : 'Modo oscuro';
+    }
+    try { localStorage.setItem(THEME_KEY, dark ? 'dark' : 'light'); } catch {}
+  }
+
+  (function initTheme() {
+    let saved = '';
+    try { saved = localStorage.getItem(THEME_KEY) || ''; } catch {}
+    const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    applyTheme(saved ? saved === 'dark' : prefersDark);
+  })();
+
+  for (const btn of themeBtns) {
+    btn?.addEventListener('click', () => applyTheme(!document.documentElement.classList.contains('dark')));
+  }
 
   function isIndefiniteIso(iso) {
     return typeof iso === 'string' && iso.slice(0, 4) >= '2099';
   }
-
-  function syncDateVisibility() {
-    const hideDates = fIndefinite.checked || fStatus.value === 'suspended';
-    fHastaWrap.hidden = hideDates;
-    fGraciaWrap.hidden = hideDates;
-    fHasta.required = !hideDates;
-  }
-
-  fIndefinite.addEventListener('change', syncDateVisibility);
-  fStatus.addEventListener('change', syncDateVisibility);
 
   function addDays(baseIso, days) {
     const baseMs = baseIso && !isIndefiniteIso(baseIso) && Number.isFinite(Date.parse(baseIso))
@@ -283,9 +752,71 @@ const ADMIN_JS = `(() => {
     return y + '-' + m + '-' + day;
   }
 
+  function formatDateEs(iso) {
+    if (!iso || isIndefiniteIso(iso)) return 'Sin vencimiento';
+    const ms = Date.parse(iso);
+    if (!Number.isFinite(ms)) return iso.slice(0, 10);
+    try {
+      return new Intl.DateTimeFormat('es-DO', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'America/Santo_Domingo' }).format(new Date(ms));
+    } catch {
+      return iso.slice(0, 10);
+    }
+  }
+
+  function formatSlugTitle(slug) {
+    return String(slug || '').split('-').filter(Boolean).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+  }
+
+  function syncFormControls() {
+    stActive.setAttribute('aria-pressed', String(formStatus === 'active'));
+    stSuspended.setAttribute('aria-pressed', String(formStatus === 'suspended'));
+    mdIndefinite.setAttribute('aria-pressed', String(formMode === 'indefinite'));
+    mdDated.setAttribute('aria-pressed', String(formMode === 'dated'));
+    modeSection.hidden = formStatus === 'suspended';
+    datedFields.hidden = formStatus === 'suspended' || formMode !== 'dated';
+    fHasta.required = formStatus === 'active' && formMode === 'dated';
+    modeHint.textContent = formMode === 'indefinite'
+      ? 'Permanece activo indefinidamente hasta que pulses Pausar ahora.'
+      : 'Al pasar la fecha de corte (más los días de gracia offline), el POS se pausa automáticamente incluso sin internet.';
+  }
+
+  stActive.addEventListener('click', () => { formStatus = 'active'; syncFormControls(); });
+  stSuspended.addEventListener('click', () => { formStatus = 'suspended'; syncFormControls(); });
+  mdIndefinite.addEventListener('click', () => { formMode = 'indefinite'; syncFormControls(); });
+  mdDated.addEventListener('click', () => {
+    formMode = 'dated';
+    if (!fHasta.value) fHasta.value = addDays(null, 30);
+    syncFormControls();
+  });
+
+  for (const chip of presetChips) {
+    chip.addEventListener('click', () => {
+      const days = Number(chip.getAttribute('data-days') || '30');
+      formStatus = 'active';
+      formMode = 'dated';
+      fHasta.value = addDays(null, days);
+      syncFormControls();
+    });
+  }
+
+  function resetForm() {
+    selectedSlug = '';
+    editorTitle.textContent = 'Configurar taller';
+    fSlug.value = '';
+    formStatus = 'active';
+    formMode = 'indefinite';
+    fHasta.value = addDays(null, 30);
+    fGracia.value = '5';
+    fContacto.value = '';
+    fMensaje.value = '';
+    syncFormControls();
+    renderList();
+  }
+  resetBtn.addEventListener('click', resetForm);
+
   function showBanner(text, ok) {
     bannerEl.textContent = text;
-    bannerEl.className = 'msg ' + (ok ? 'msg-ok' : 'msg-err');
+    bannerEl.className = 'notice ' + (ok ? 'notice-ok' : 'notice-err');
     bannerEl.hidden = false;
   }
 
@@ -318,7 +849,7 @@ const ADMIN_JS = `(() => {
       payload.status === 'active'
         ? (payload.indefinite || payload.hasta === INDEFINITE_DATE
             ? 'Taller «' + payload.slug + '» activo indefinidamente (sin vencimiento).'
-            : 'Taller «' + payload.slug + '» activado hasta ' + payload.hasta + '.')
+            : 'Taller «' + payload.slug + '» activo con vencimiento al ' + formatDateEs(payload.hasta + 'T23:59:59-04:00') + '.')
         : 'Taller «' + payload.slug + '» pausado indefinidamente hasta que lo reanudes.',
       true
     );
@@ -329,66 +860,140 @@ const ADMIN_JS = `(() => {
   function fillForm(item) {
     const p = item.payload || {};
     const indefinite = isIndefiniteIso(p.expiresAt);
+    selectedSlug = item.slug;
+    editorTitle.textContent = 'Editar · ' + formatSlugTitle(item.slug);
     fSlug.value = item.slug;
-    fStatus.value = p.status === 'suspended' ? 'suspended' : 'active';
-    fIndefinite.checked = indefinite || p.status === 'suspended';
+    formStatus = p.status === 'suspended' ? 'suspended' : 'active';
+    formMode = (indefinite || p.status === 'suspended') ? 'indefinite' : 'dated';
     fHasta.value = (!indefinite && (p.expiresAt || '').slice(0, 10)) || addDays(null, 30);
     fGracia.value = String(p.graceDays ?? 5);
     fContacto.value = p.supportContact || '';
     fMensaje.value = p.supportMessage || '';
-    syncDateVisibility();
-    editForm.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    syncFormControls();
+    renderList();
+    if (window.innerWidth < 1024) {
+      editForm.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
   }
 
-  function renderList(items) {
+  function updateStats() {
+    let activeCount = 0;
+    let indefCount = 0;
+    let datedCount = 0;
+    let expiredCount = 0;
+    let pausedCount = 0;
+    for (const item of allLicenses) {
+      const p = item.payload || {};
+      const indef = isIndefiniteIso(p.expiresAt);
+      const expired = p.status === 'active' && !indef && Number.isFinite(Date.parse(p.expiresAt)) && Date.now() > Date.parse(p.expiresAt);
+      if (p.status === 'suspended') {
+        pausedCount++;
+      } else if (expired) {
+        expiredCount++;
+        datedCount++;
+      } else {
+        activeCount++;
+        if (indef) indefCount++;
+        else datedCount++;
+      }
+    }
+    statTotal.textContent = String(allLicenses.length);
+    statActive.textContent = String(activeCount);
+    statActiveSub.textContent = indefCount + ' indefinido' + (indefCount === 1 ? '' : 's') + ' · ' + (activeCount - indefCount) + ' con fecha';
+    statDated.textContent = String(datedCount);
+    statDatedSub.textContent = expiredCount > 0 ? (expiredCount + ' vencido' + (expiredCount === 1 ? '' : 's')) : 'Corte automático al vencer';
+    statPaused.textContent = String(pausedCount);
+  }
+
+  function renderList() {
     listEl.innerHTML = '';
-    if (!items.length) {
-      const empty = document.createElement('p');
-      empty.textContent = 'No hay talleres registrados todavía.';
+    const q = (searchInput.value || '').trim().toLowerCase();
+    const filtered = allLicenses.filter(item => {
+      const p = item.payload || {};
+      const isPaused = p.status === 'suspended';
+      if (activeFilter === 'active' && isPaused) return false;
+      if (activeFilter === 'paused' && !isPaused) return false;
+      if (q && !item.slug.toLowerCase().includes(q) && !formatSlugTitle(item.slug).toLowerCase().includes(q)) return false;
+      return true;
+    });
+
+    if (!filtered.length) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-box';
+      empty.textContent = allLicenses.length ? 'No hay talleres que coincidan con el filtro.' : 'No hay talleres registrados todavía.';
       listEl.appendChild(empty);
       return;
     }
-    for (const item of items) {
+
+    for (const item of filtered) {
       const p = item.payload || {};
       const indefinite = isIndefiniteIso(p.expiresAt);
       const expired = p.status === 'active' && !indefinite && Number.isFinite(Date.parse(p.expiresAt)) && Date.now() > Date.parse(p.expiresAt);
-      const card = document.createElement('div');
-      card.className = 'item';
+      const card = document.createElement('article');
+      card.className = 'workshop-card' + (selectedSlug === item.slug ? ' is-selected' : '');
 
       const top = document.createElement('div');
-      top.className = 'item-top';
-      const title = document.createElement('span');
-      title.className = 'slug';
-      title.textContent = item.slug;
+      top.className = 'workshop-top';
+
+      const idWrap = document.createElement('div');
+      idWrap.className = 'workshop-id';
+      const avatar = document.createElement('span');
+      avatar.className = 'workshop-avatar';
+      avatar.textContent = item.slug.slice(0, 2);
+      const nameBox = document.createElement('div');
+      const title = document.createElement('p');
+      title.className = 'workshop-name';
+      title.textContent = formatSlugTitle(item.slug);
+      const slugEl = document.createElement('p');
+      slugEl.className = 'workshop-slug';
+      slugEl.textContent = item.slug;
+      nameBox.append(title, slugEl);
+      idWrap.append(avatar, nameBox);
+
       const badge = document.createElement('span');
       badge.className = 'badge ' + (p.status === 'suspended' ? 'badge-pause' : expired ? 'badge-warn' : 'badge-ok');
-      badge.textContent = p.status === 'suspended' ? 'PAUSADO' : expired ? 'VENCIDO' : indefinite ? 'ACTIVO · INDEFINIDO' : 'ACTIVO';
-      top.append(title, badge);
+      const dot = document.createElement('span');
+      dot.className = 'badge-dot';
+      const badgeLabel = document.createElement('span');
+      badgeLabel.textContent = p.status === 'suspended'
+        ? 'Pausado'
+        : expired
+          ? 'Vencido'
+          : indefinite
+            ? 'Activo · Indefinido'
+            : 'Activo · Con fecha';
+      badge.append(dot, badgeLabel);
+      top.append(idWrap, badge);
 
       const meta = document.createElement('div');
-      meta.className = 'meta';
-      const expText = (p.expiresAt || '').slice(0, 10) || '—';
-      const line1 = document.createElement('span');
-      line1.textContent = p.status === 'suspended'
-        ? 'Pausado indefinidamente hasta que pulses «Reanudar».'
-        : indefinite
-          ? 'Sin vencimiento · permanece activo hasta que lo pauses.'
-          : 'Vence: ' + expText + ' · Gracia offline: ' + (p.graceDays ?? 5) + ' días';
-      meta.appendChild(line1);
+      meta.className = 'workshop-meta';
+      const m1 = document.createElement('span');
+      m1.className = 'meta-item';
+      if (p.status === 'suspended') {
+        m1.innerHTML = '<span>Estado:</span> <strong>Pausado indefinidamente</strong>';
+      } else if (indefinite) {
+        m1.innerHTML = '<span>Vigencia:</span> <strong>Sin fecha límite</strong>';
+      } else {
+        m1.innerHTML = '<span>Vence:</span> <strong>' + formatDateEs(p.expiresAt) + '</strong> · Gracia: ' + (p.graceDays ?? 5) + 'd';
+      }
+      meta.appendChild(m1);
       if (p.supportContact) {
-        const line2 = document.createElement('span');
-        line2.textContent = 'Contacto: ' + p.supportContact;
-        meta.appendChild(line2);
+        const m2 = document.createElement('span');
+        m2.className = 'meta-item';
+        const s = document.createElement('strong');
+        s.textContent = p.supportContact;
+        m2.append('Contacto: ', s);
+        meta.appendChild(m2);
       }
 
       const actions = document.createElement('div');
-      actions.className = 'row';
+      actions.className = 'workshop-actions';
 
       if (p.status === 'suspended' || !indefinite || expired) {
         const btnResume = document.createElement('button');
         btnResume.type = 'button';
         btnResume.className = 'btn btn-ok btn-sm';
-        btnResume.textContent = p.status === 'suspended' ? 'Reanudar (indefinido)' : 'Dejar indefinido';
+        btnResume.textContent = p.status === 'suspended' ? 'Reanudar indefinido' : 'Cambiar a indefinido';
         btnResume.onclick = async () => {
           btnResume.disabled = true;
           try {
@@ -408,10 +1013,34 @@ const ADMIN_JS = `(() => {
         actions.append(btnResume);
       }
 
+      const btn30 = document.createElement('button');
+      btn30.type = 'button';
+      btn30.className = 'btn btn-outline btn-sm';
+      btn30.textContent = (p.status === 'active' && !indefinite && !expired) ? 'Renovar +30 días' : 'Activar 30 días';
+      btn30.onclick = async () => {
+        btn30.disabled = true;
+        try {
+          await saveLicense({
+            slug: item.slug,
+            status: 'active',
+            indefinite: false,
+            hasta: addDays(p.status === 'active' && !indefinite ? p.expiresAt : null, 30),
+            graceDays: p.graceDays ?? 5,
+            supportContact: p.supportContact || '',
+            supportMessage: p.supportMessage || '',
+          });
+        } catch (err) {
+          showBanner(err.message, false);
+        } finally {
+          btn30.disabled = false;
+        }
+      };
+      actions.append(btn30);
+
       if (p.status !== 'suspended') {
         const btnPause = document.createElement('button');
         btnPause.type = 'button';
-        btnPause.className = 'btn btn-danger btn-sm';
+        btnPause.className = 'btn btn-primary btn-sm';
         btnPause.textContent = 'Pausar ahora';
         btnPause.onclick = async () => {
           btnPause.disabled = true;
@@ -436,21 +1065,32 @@ const ADMIN_JS = `(() => {
       btnEdit.className = 'btn btn-outline btn-sm';
       btnEdit.textContent = 'Editar';
       btnEdit.onclick = () => fillForm(item);
-
       actions.append(btnEdit);
+
       card.append(top, meta, actions);
       listEl.appendChild(card);
     }
   }
 
+  for (const btn of filterBtns) {
+    btn.addEventListener('click', () => {
+      activeFilter = btn.getAttribute('data-filter') || 'all';
+      for (const b of filterBtns) b.setAttribute('aria-pressed', String(b === btn));
+      renderList();
+    });
+  }
+  searchInput.addEventListener('input', renderList);
+
   async function loadList() {
     try {
       const data = await api('/admin/api/licenses', { method: 'GET' });
+      allLicenses = data.licenses || [];
       loginView.hidden = true;
       appView.hidden = false;
-      renderList(data.licenses || []);
+      updateStats();
+      renderList();
       if (!fHasta.value) fHasta.value = addDays(null, 30);
-      syncDateVisibility();
+      syncFormControls();
     } catch (err) {
       if (err.status === 401) {
         appView.hidden = true;
@@ -465,7 +1105,7 @@ const ADMIN_JS = `(() => {
   loginForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     loginError.hidden = true;
-    const btn = loginForm.querySelector('button');
+    const btn = loginForm.querySelector('button[type="submit"]');
     btn.disabled = true;
     try {
       await api('/admin/login', {
@@ -487,11 +1127,12 @@ const ADMIN_JS = `(() => {
     const btn = editForm.querySelector('button[type="submit"]');
     btn.disabled = true;
     try {
+      const isIndefinite = formMode === 'indefinite';
       await saveLicense({
         slug: fSlug.value.trim().toLowerCase(),
-        status: fStatus.value,
-        indefinite: fIndefinite.checked,
-        hasta: fIndefinite.checked ? INDEFINITE_DATE : fHasta.value.trim(),
+        status: formStatus,
+        indefinite: isIndefinite,
+        hasta: isIndefinite ? INDEFINITE_DATE : fHasta.value.trim(),
         graceDays: Number(fGracia.value || 5),
         supportContact: fContacto.value.trim(),
         supportMessage: fMensaje.value.trim(),
@@ -594,7 +1235,7 @@ export default {
           ? (DATE_RE.test(hasta) ? `${hasta}T23:59:59-04:00` : new Date().toISOString())
           : (isIndefinite ? `${INDEFINITE_DATE}T23:59:59-04:00` : (DATE_RE.test(hasta) ? `${hasta}T23:59:59-04:00` : ''));
         if (!expiresAt || !Number.isFinite(Date.parse(expiresAt))) {
-          return json(400, { error: 'Indica una fecha válida (YYYY-MM-DD) o marca Sin vencimiento.' });
+          return json(400, { error: 'Indica una fecha válida (YYYY-MM-DD) o selecciona Sin vencimiento.' });
         }
         const graceDays = Number.isInteger(Number(body?.graceDays)) ? Number(body.graceDays) : 5;
         if (graceDays < 0 || graceDays > 90) {
