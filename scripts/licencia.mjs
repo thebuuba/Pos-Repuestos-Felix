@@ -20,7 +20,11 @@ const MASTER_KEY_PATH = join(TAURI_DIR, 'license-master.key');
 const MASTER_PUB_PATH = join(TAURI_DIR, 'license-master.key.pub');
 const SERVER_CONFIG_PATH = join(ROOT, 'clients', '.license-server.json');
 const LICENSE_WRANGLER_PATH = join(ROOT, 'license-server', 'wrangler.jsonc');
-const ONEDRIVE_BACKUP_DIR = join(homedir(), 'OneDrive', 'Documentos', 'Respaldo-Privado-POS');
+const ONEDRIVE_BACKUP_DIR = [
+  join(homedir(), 'OneDrive', 'Documentos', 'Respaldo-Privado-POS'),
+  join(homedir(), 'Library', 'CloudStorage', 'OneDrive-Personal', 'Documentos', 'Respaldo-Privado-POS'),
+  join(homedir(), 'Library', 'CloudStorage', 'OneDrive-Personal', 'Documents', 'Respaldo-Privado-POS'),
+].find(candidate => existsSync(candidate)) || join(homedir(), 'OneDrive', 'Documentos', 'Respaldo-Privado-POS');
 const DEFAULT_ADMIN_ACCOUNT_ID = '386205735992323ba10df4a616176353';
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,47}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;

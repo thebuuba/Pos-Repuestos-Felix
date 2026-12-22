@@ -39,10 +39,10 @@ pnpm cliente:migrar -- --client taller-ejemplo
 ## Paso 3 — Crear el usuario dueño del taller
 
 ```powershell
-pnpm usuarios:crear -Client taller-ejemplo -Usuario dueno -Rol dueno
+pnpm usuarios:crear -- --client taller-ejemplo --usuario dueno --rol dueno
 ```
 
-*(El dueño luego puede crear cajeros directamente desde **Configuración → Usuarios** dentro del POS).*
+*(Funciona en Windows, Mac y Linux. El dueño luego puede crear cajeros directamente desde **Configuración → Usuarios** dentro del POS).*
 
 ---
 
@@ -99,16 +99,21 @@ Todos los comandos sin `-Client` / `--client` siguen usando automáticamente `cl
 ### 1. Un solo código fuente para todos los talleres
 No existe un repositorio de código por cliente. Toda mejora o corrección se desarrolla y prueba **una sola vez** en este repositorio y luego se publica hacia los talleres que decidas actualizar:
 
-```powershell
+```bash
 # Solo si la nueva versión agregó archivos .sql nuevos en supabase/migrations/:
 pnpm cliente:migrar -- --client <slug>
 
-# Desplegar Web / PWA:
+# Desplegar Web / PWA (lee automáticamente clients/<slug>/.env.cloudflare si existe):
 pnpm deploy:worker -- --client <slug>
 
 # Compilar y publicar actualización automática de Windows:
+# - Desde Windows local:
 pnpm build:windows -Client <slug>
 pnpm release:windows -Client <slug>
+
+# - Desde Mac, Linux o cualquier equipo (compila y firma en GitHub Actions Windows):
+pnpm release:windows:sync-secrets   # solo cuando agregues o cambies un taller/llave
+pnpm release:windows:nube -- --client <slug>
 ```
 
 ### 2. Respaldo obligatorio fuera de Git (llaves y perfiles)

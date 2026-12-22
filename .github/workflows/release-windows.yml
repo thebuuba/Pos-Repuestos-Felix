@@ -1,0 +1,121 @@
+name: Compilar instalador Windows firmado
+
+on:
+  workflow_dispatch:
+    inputs:
+      client:
+        description: 'Slug del taller (ej. repuestos-felix, gordo-r)'
+        required: true
+        default: 'repuestos-felix'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v4
+
+      - name: Configurar pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.8.0
+
+      - name: Configurar Node 24.16.0 x64
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.16.0'
+          architecture: 'x64'
+          cache: 'pnpm'
+
+      - name: Configurar Rust estable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Caché de compilación Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Instalar dependencias
+        run: pnpm install --frozen-lockfile
+
+      - name: Preparar perfil y llaves de firma del cliente
+        shell: pwsh
+        env:
+          CLIENT_SLUG: ${{ inputs.client }}
+          WINDOWS_CLIENTS_BUNDLE: ${{ secrets.WINDOWS_CLIENTS_BUNDLE }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $slug = $env:CLIENT_SLUG.Trim().ToLowerInvariant()
+          if ($slug -notmatch '^[a-z0-9][a-z0-9-]{1,47}$') {
+            throw "Slug de cliente inválido: $slug"
+          }
+          if (-not $env:WINDOWS_CLIENTS_BUNDLE) {
+            throw 'Falta el secreto cifrado WINDOWS_CLIENTS_BUNDLE en GitHub Actions. Ejecuta: pnpm release:windows:sync-secrets'
+          }
+          $bundle = $env:WINDOWS_CLIENTS_BUNDLE | ConvertFrom-Json -AsHashtable
+          if (-not $bundle.ContainsKey($slug)) {
+            throw "El cliente '$slug' no está registrado en WINDOWS_CLIENTS_BUNDLE. Ejecuta: pnpm release:windows:sync-secrets"
+          }
+          $entry = $bundle[$slug]
+          if (-not $entry.signingKey) {
+            throw "Falta signingKey para '$slug' en WINDOWS_CLIENTS_BUNDLE."
+          }
+
+          $tauriDir = Join-Path $env:USERPROFILE '.tauri'
+          New-Item -ItemType Directory -Force -Path $tauriDir | Out-Null
+          $keyPath = Join-Path $tauriDir "$slug.key"
+          $passPath = Join-Path $tauriDir "$slug.pass"
+          [IO.File]::WriteAllText($keyPath, ([string]$entry.signingKey).Trim() + "`n", [Text.UTF8Encoding]::new($false))
+          if ($entry.signingPass) {
+            [IO.File]::WriteAllText($passPath, ([string]$entry.signingPass).Trim() + "`n", [Text.UTF8Encoding]::new($false))
+          }
+
+          if ($slug -ne 'repuestos-felix') {
+            if (-not $entry.profile) {
+              throw "Falta profile.json para '$slug' en WINDOWS_CLIENTS_BUNDLE."
+            }
+            $clientDir = Join-Path (Get-Location) "clients/$slug"
+            New-Item -ItemType Directory -Force -Path $clientDir | Out-Null
+            $profileJson = ($entry.profile | ConvertTo-Json -Depth 10) + "`n"
+            [IO.File]::WriteAllText((Join-Path $clientDir 'profile.json'), $profileJson, [Text.UTF8Encoding]::new($false))
+          }
+          Write-Output "Perfil y llave preparados en memoria segura para: $slug"
+
+      - name: Compilar y firmar instalador Windows (.exe + .sig + latest.json)
+        shell: powershell
+        env:
+          CLIENT_SLUG: ${{ inputs.client }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $slug = $env:CLIENT_SLUG.Trim().ToLowerInvariant()
+          & .\scripts\windows-build.ps1 -Client $slug
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Limpiar llaves temporales
+        if: always()
+        shell: pwsh
+        run: |
+          Remove-Item -Recurse -Force (Join-Path $env:USERPROFILE '.tauri') -ErrorAction SilentlyContinue
+
+      - name: Publicar artefactos firmados de la compilación
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release-${{ inputs.client }}
+          path: |
+            dist/releases/*.exe
+            dist/releases/*.sig
+            dist/releases/latest.json
+            dist/releases/SHA256.txt
+            dist/releases/${{ inputs.client }}/*.exe
+            dist/releases/${{ inputs.client }}/*.sig
+            dist/releases/${{ inputs.client }}/latest.json
+            dist/releases/${{ inputs.client }}/SHA256.txt
+          if-no-files-found: error
+          retention-days: 7

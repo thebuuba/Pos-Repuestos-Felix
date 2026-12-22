@@ -56,9 +56,15 @@ async function main() {
     throw new Error(`Falta el archivo de variables del taller: ${envFilePath}`);
   }
   process.loadEnvFile(envFilePath);
+  // Cargar token opcional de Cloudflare por cliente (clients/<slug>/.env.cloudflare, ignorado en Git)
+  const cfEnvPath = join(root, 'clients', profile.slug, '.env.cloudflare');
+  if (!process.env.CLOUDFLARE_API_TOKEN && existsSync(cfEnvPath)) {
+    process.loadEnvFile(cfEnvPath);
+  }
   const auth = authConfig(process.env);
-  const projectRef = profile.isDefault
-    ? (await readFile(join(root, 'supabase/.temp/project-ref'), 'utf8')).trim()
+  const projectRefPath = join(root, 'supabase/.temp/project-ref');
+  const projectRef = profile.isDefault && existsSync(projectRefPath)
+    ? (await readFile(projectRefPath, 'utf8')).trim()
     : profile.worker.supabaseProjectRef;
   if (!projectRef || projectRef.includes('REEMPLAZAR')) {
     throw new Error(`Configura worker.supabaseProjectRef real en clients/${profile.slug}/profile.json.`);
