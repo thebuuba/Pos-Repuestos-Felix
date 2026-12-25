@@ -3542,12 +3542,8 @@ tbody > tr[data-arrow-focus="true"]:focus {
   .inv-desktop-table .inv-stock-badge { width: auto; padding: 1px 6px; line-height: 1.15; }
   .inv-desktop-table .inv-stock-meter { width: 4.5rem; }
   .inv-desktop-table .inv-stock-meter > div:last-child { margin-top: 2px; }
-  .inv-desktop-table .inv-actions-group,
-  .inv-desktop-table .mobile-touch-controls { gap: 1px !important; flex-wrap: nowrap; }
-  .inv-desktop-table .inv-actions-group button,
-  .inv-desktop-table .mobile-touch-controls button { width: 17px !important; height: 17px !important; min-width: 17px !important; min-height: 17px !important; padding: 0 !important; border-radius: 4px; }
-  .inv-desktop-table .inv-actions-group button svg,
-  .inv-desktop-table .mobile-touch-controls button svg { width: 11px !important; height: 11px !important; }
+  .inv-desktop-table .inv-actions-trigger { width: 24px !important; height: 22px !important; min-width: 24px !important; min-height: 22px !important; padding: 0 !important; border-radius: 6px; }
+  .inv-desktop-table .inv-actions-trigger svg { width: 15px !important; height: 15px !important; }
   .purchase-lines-table th { padding: 4px 6px !important; }
   .purchase-lines-table td { padding: 2px 6px !important; }
   .purchase-lines-table .purchase-col-article p { line-height: 1.15; margin: 0; }
@@ -3574,12 +3570,8 @@ tbody > tr[data-arrow-focus="true"]:focus {
   .inv-desktop-table .inv-col-product { min-width: 180px; padding-left: 6px; padding-right: 6px; }
   .inv-product-code,
   .inv-product-reference { font-size: 11px; letter-spacing: -0.02em; white-space: nowrap; }
-  .inv-desktop-table .inv-actions-group,
-  .inv-desktop-table .mobile-touch-controls { gap: 1px !important; }
-  .inv-desktop-table .inv-actions-group button,
-  .inv-desktop-table .mobile-touch-controls button { width: 16px !important; height: 16px !important; min-width: 16px !important; min-height: 16px !important; }
-  .inv-desktop-table .inv-actions-group button svg,
-  .inv-desktop-table .mobile-touch-controls button svg { width: 11px !important; height: 11px !important; }
+  .inv-desktop-table .inv-actions-trigger { width: 22px !important; height: 20px !important; min-width: 22px !important; min-height: 20px !important; }
+  .inv-desktop-table .inv-actions-trigger svg { width: 14px !important; height: 14px !important; }
 }
 @media (min-width: 1440px) {
   .inv-desktop-table th { padding: 5px 6px; }
@@ -3589,18 +3581,64 @@ tbody > tr[data-arrow-focus="true"]:focus {
   .inv-desktop-table th:last-child,
   .inv-desktop-table td:last-child { padding-right: 8px; }
   .inv-desktop-table .inv-col-product { padding-left: 10px; padding-right: 10px; }
-  .inv-desktop-table .inv-actions-group,
-  .inv-desktop-table .mobile-touch-controls { gap: 1px !important; }
-  .inv-desktop-table .inv-actions-group button,
-  .inv-desktop-table .mobile-touch-controls button { width: 18px !important; height: 18px !important; min-width: 18px !important; min-height: 18px !important; }
-  .inv-desktop-table .inv-actions-group button svg,
-  .inv-desktop-table .mobile-touch-controls button svg { width: 12px !important; height: 12px !important; }
 }
 @media (min-width: 1680px) {
   .inv-desktop-table th { padding: 5px 8px; }
   .inv-desktop-table td { padding: 2px 8px; }
-  .inv-desktop-table .inv-actions-group,
-  .inv-desktop-table .mobile-touch-controls { gap: 2px !important; }
+}
+
+/* Menú desplegable de acciones por fila en Inventario */
+.inv-actions-popover {
+  position: fixed;
+  z-index: 60;
+  min-width: 176px;
+  padding: 4px;
+  border-radius: 12px;
+  border: 1px solid hsl(var(--border));
+  background: hsl(var(--popover));
+  color: hsl(var(--popover-foreground));
+  box-shadow: 0 10px 28px -6px rgba(0, 0, 0, 0.16), 0 4px 10px -4px rgba(0, 0, 0, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.dark .inv-actions-popover {
+  box-shadow: 0 12px 32px -4px rgba(0, 0, 0, 0.55);
+}
+.inv-actions-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: hsl(var(--popover-foreground));
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.25;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 100ms ease, color 100ms ease;
+}
+.inv-actions-menu-item:hover,
+.inv-actions-menu-item:focus-visible {
+  background: hsl(var(--muted));
+  outline: none;
+}
+.inv-actions-menu-divider {
+  height: 1px;
+  margin: 3px 6px;
+  background: hsl(var(--border));
+}
+.inv-actions-menu-danger {
+  color: hsl(var(--primary));
+}
+.inv-actions-menu-danger:hover,
+.inv-actions-menu-danger:focus-visible {
+  background: hsl(var(--accent));
+  color: hsl(var(--primary));
 }
 
 /* Exact cash payment turns Register Sale button green */

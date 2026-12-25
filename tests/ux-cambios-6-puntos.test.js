@@ -160,8 +160,9 @@ test('E2E 6 puntos: búsqueda ABRO, ajustar existencia limpia, Compras sin colum
   assert.ok(!invBodyText.includes('RD$'), 'Inventario no debe mostrar RD$');
   if (EVIDENCE_DIR) await page.screenshot({ path: path.join(EVIDENCE_DIR, '03-inventario-min-sin-rd.png') });
 
-  // Ajustar existencia
-  await page.locator('.inv-desktop-table tbody tr', { hasText: 'ABR-01' }).getByRole('button', { name: /Ajustar existencia/i }).click();
+  // Ajustar existencia desde el menú desplegable de acciones de la fila
+  await page.locator('.inv-desktop-table tbody tr', { hasText: 'ABR-01' }).locator('[data-inv-actions-trigger]').click();
+  await page.locator('[data-inv-actions-menu]').getByRole('menuitem', { name: /Ajustar existencia/i }).click();
   const adjDlg = page.getByRole('dialog');
   await adjDlg.waitFor();
   const qtyInput = adjDlg.locator('#quick-stock-qty');

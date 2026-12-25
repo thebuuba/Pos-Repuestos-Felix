@@ -1,5 +1,6 @@
 // Recovered from the approved Polymet reference; see docs/design/polymet-reference.json.
-import { ArrowDown, ArrowUp, Barcode, Clock, Copy, History, PackageSearch, Pencil, RotateCcw, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Barcode, Clock, Copy, History, MoreHorizontal, PackageSearch, Pencil, RotateCcw, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { Input } from "../ui/input.jsx";
 import { Select } from "../ui/select.jsx";
@@ -258,17 +259,92 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
   const pendingScrollTopRef = useRef(initialState.scrollTop);
   const persistTimerRef = useRef(null);
   const sortFlashTimerRef = useRef(null);
+  const actionMenuRef = useRef(null);
+  const actionTriggerRef = useRef(null);
   const latestMemoryRef = useRef(null);
 
   const [startIndex, setStartIndex] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(540);
   const [mobileVisibleCount, setMobileVisibleCount] = useState(MOBILE_BATCH_SIZE);
   const [sortFlashCol, setSortFlashCol] = useState(null);
+  const [actionMenu, setActionMenu] = useState(null);
 
   const selectedIndex = useMemo(() => {
     if (selectedProductId == null) return -1;
     return rows.findIndex((p) => p.id === selectedProductId);
   }, [rows, selectedProductId]);
+
+  const activeMenuProduct = useMemo(() => {
+    if (!actionMenu) return null;
+    return rows.find((p) => p.id === actionMenu.productId) ?? null;
+  }, [actionMenu, rows]);
+
+  const closeActionMenu = useCallback((restoreFocus = false) => {
+    setActionMenu(null);
+    if (restoreFocus && actionTriggerRef.current) {
+      actionTriggerRef.current.focus({ preventScroll: true });
+    }
+  }, []);
+
+  const toggleActionMenu = useCallback((product, triggerEl) => {
+    setActionMenu((prev) => {
+      if (prev && prev.productId === product.id) return null;
+      actionTriggerRef.current = triggerEl;
+      const rect = triggerEl.getBoundingClientRect();
+      const spaceBelow = window.innerHeight - rect.bottom;
+      const openUp = spaceBelow < 216 && rect.top > spaceBelow;
+      return {
+        productId: product.id,
+        top: openUp ? Math.max(8, rect.top - 4) : Math.min(window.innerHeight - 8, rect.bottom + 4),
+        right: Math.max(8, window.innerWidth - rect.right),
+        openUp,
+      };
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!actionMenu) return undefined;
+    const onPointerDown = (e) => {
+      const target = e.target;
+      if (actionMenuRef.current?.contains(target)) return;
+      if (actionTriggerRef.current?.contains(target)) return;
+      setActionMenu(null);
+    };
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        closeActionMenu(true);
+        return;
+      }
+      if ((e.key === "ArrowDown" || e.key === "ArrowUp") && actionMenuRef.current) {
+        const items = [...actionMenuRef.current.querySelectorAll('[role="menuitem"]')];
+        if (!items.length) return;
+        e.preventDefault();
+        const currentIdx = items.indexOf(document.activeElement);
+        const nextIdx = e.key === "ArrowDown"
+          ? (currentIdx + 1) % items.length
+          : (currentIdx - 1 + items.length) % items.length;
+        items[nextIdx]?.focus();
+      }
+    };
+    const onDismiss = () => setActionMenu(null);
+    const scroller = scrollRef.current;
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("resize", onDismiss);
+    scroller?.addEventListener("scroll", onDismiss, { passive: true });
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("resize", onDismiss);
+      scroller?.removeEventListener("scroll", onDismiss);
+    };
+  }, [actionMenu, closeActionMenu]);
+
+  useEffect(() => {
+    if (actionMenu && !activeMenuProduct) setActionMenu(null);
+  }, [actionMenu, activeMenuProduct]);
 
   useEffect(() => () => {
     if (sortFlashTimerRef.current) window.clearTimeout(sortFlashTimerRef.current);
@@ -1014,7 +1090,7 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                 </th>
                 {showCosts && (
                   <th className="px-3 py-2 text-right font-medium" aria-sort={sortBy === "p3" ? (sortDir === "asc" ? "ascending" : "descending") : undefined}>
-                    {renderSortHeader("p3", "Lista", "P/Lista", "ml-auto")}
+                    {renderSortHeader("p3", "P/Lista", "P/Lista", "ml-auto")}
                   </th>
                 )}
                 {showCosts && (
@@ -1023,7 +1099,7 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                   </th>
                 )}
                 <th className="px-3 py-2 text-right font-medium" aria-sort={sortBy === "p2" ? (sortDir === "asc" ? "ascending" : "descending") : undefined}>
-                  {renderSortHeader("p2", "Mayor", "P/Mayor", "ml-auto")}
+                  {renderSortHeader("p2", "P/Mayor", "P/Mayor", "ml-auto")}
                 </th>
                 <th className="px-3 py-2 text-right font-medium" aria-sort={sortBy === "p1" ? (sortDir === "asc" ? "ascending" : "descending") : undefined}>
                   {renderSortHeader("p1", "Detalle", "Detalle", "ml-auto")}
@@ -1034,7 +1110,7 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                   </th>
                 )}
                 {showActions && (
-                  <th className="inv-col-actions px-1.5 py-2 text-right font-medium" title="Acciones">
+                  <th className="inv-col-actions px-1.5 py-2 text-center font-medium" title="Acciones">
                     {"Acc."}
                   </th>
                 )}
@@ -1150,69 +1226,29 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                       </td>
                     )}
                     {showActions && (
-                      <td className="inv-col-actions px-1.5 py-1" onClick={(e) => e.stopPropagation()}>
-                        <div className="inv-actions-group mobile-touch-controls flex justify-end gap-0.5">
-                          {onPrintBarcode && (
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="h-8 w-8 text-muted-foreground"
-                              onClick={() => onPrintBarcode(p)}
-                              aria-label="Imprimir código de barras"
-                              title="Imprimir código de barras"
-                            >
-                              <Barcode />
-                            </Button>
-                          )}
-                          {onHistory && (
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="h-8 w-8 text-muted-foreground"
-                              onClick={() => onHistory(p)}
-                              aria-label="Historial"
-                              title="Historial de movimientos"
-                            >
-                              <History />
-                            </Button>
-                          )}
-                          {onAdjustStock && (
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="h-8 w-8 text-muted-foreground"
-                              onClick={() => onAdjustStock(p)}
-                              aria-label="Ajustar existencia"
-                              title="Sacar unidades o ajustar existencia"
-                            >
-                              <SlidersHorizontal />
-                            </Button>
-                          )}
-                          {onEdit && (
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              data-row-primary-action
-                              className="h-8 w-8 text-muted-foreground"
-                              onClick={() => onEdit(p)}
-                              aria-label="Editar"
-                              title="Editar artículo"
-                            >
-                              <Pencil />
-                            </Button>
-                          )}
-                          {onDelete && (
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="h-8 w-8 text-muted-foreground hover:bg-accent hover:text-primary"
-                              onClick={() => onDelete(p)}
-                              aria-label="Eliminar"
-                              title="Eliminar artículo"
-                            >
-                              <Trash2 />
-                            </Button>
-                          )}
+                      <td className="inv-col-actions px-1.5 py-1 text-center" onClick={(e) => e.stopPropagation()}>
+                        <div className="inv-actions-group flex justify-center">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            data-inv-actions-trigger={p.id}
+                            aria-haspopup="menu"
+                            aria-expanded={actionMenu?.productId === p.id}
+                            aria-label={`Acciones de ${p.name}`}
+                            title="Acciones"
+                            className={cn(
+                              "inv-actions-trigger text-muted-foreground hover:bg-muted hover:text-foreground",
+                              actionMenu?.productId === p.id && "inv-actions-trigger-open bg-muted text-foreground",
+                            )}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setFilters((prev) => ({ ...prev, selectedProductId: p.id }));
+                              toggleActionMenu(p, e.currentTarget);
+                            }}
+                          >
+                            <MoreHorizontal className="h-4 w-4" />
+                          </Button>
                         </div>
                       </td>
                     )}
@@ -1239,6 +1275,101 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                 {` · Fila ${formatNumber(selectedIndex + 1)} de ${formatNumber(rows.length)}`}
               </p>
             </div>
+          )}
+          {actionMenu && activeMenuProduct && typeof document !== "undefined" && createPortal(
+            <div
+              ref={actionMenuRef}
+              role="menu"
+              aria-label={`Acciones de ${activeMenuProduct.name}`}
+              data-inv-actions-menu={activeMenuProduct.id}
+              className="inv-actions-popover"
+              style={
+                actionMenu.openUp
+                  ? { right: `${actionMenu.right}px`, bottom: `${window.innerHeight - actionMenu.top}px` }
+                  : { right: `${actionMenu.right}px`, top: `${actionMenu.top}px` }
+              }
+              onClick={(e) => e.stopPropagation()}
+            >
+              {onPrintBarcode && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="inv-actions-menu-item"
+                  onClick={() => {
+                    const target = activeMenuProduct;
+                    closeActionMenu(false);
+                    onPrintBarcode(target);
+                  }}
+                >
+                  <Barcode className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                  <span>{"Imprimir etiqueta"}</span>
+                </button>
+              )}
+              {onHistory && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="inv-actions-menu-item"
+                  onClick={() => {
+                    const target = activeMenuProduct;
+                    closeActionMenu(false);
+                    onHistory(target);
+                  }}
+                >
+                  <History className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                  <span>{"Historial"}</span>
+                </button>
+              )}
+              {onAdjustStock && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="inv-actions-menu-item"
+                  onClick={() => {
+                    const target = activeMenuProduct;
+                    closeActionMenu(false);
+                    onAdjustStock(target);
+                  }}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                  <span>{"Ajustar existencia"}</span>
+                </button>
+              )}
+              {onEdit && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="inv-actions-menu-item"
+                  onClick={() => {
+                    const target = activeMenuProduct;
+                    closeActionMenu(false);
+                    onEdit(target);
+                  }}
+                >
+                  <Pencil className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                  <span>{"Editar"}</span>
+                </button>
+              )}
+              {onDelete && (
+                <>
+                  <div className="inv-actions-menu-divider" role="separator" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="inv-actions-menu-item inv-actions-menu-danger"
+                    onClick={() => {
+                      const target = activeMenuProduct;
+                      closeActionMenu(false);
+                      onDelete(target);
+                    }}
+                  >
+                    <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                    <span>{"Eliminar"}</span>
+                  </button>
+                </>
+              )}
+            </div>,
+            document.body,
           )}
           </>
       )}

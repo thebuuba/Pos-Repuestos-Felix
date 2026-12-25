@@ -391,13 +391,27 @@ test('E2E 5 puntos + audio del dueño: Inventario ancho/enteros/iconos, cotejo c
     `Columna Producto en 1280px debe ser amplia (>=340px), fue ${Math.round(invCheck1280.productWidth)}px`,
   );
   assert.ok(
-    invCheck1280.actionsWidth <= 112,
-    `Columna Acciones en 1280px debe estar reducida (<=112px), fue ${Math.round(invCheck1280.actionsWidth)}px`,
+    invCheck1280.actionsWidth <= 56,
+    `Columna Acciones en 1280px debe ser un único botón compacto (<=56px), fue ${Math.round(invCheck1280.actionsWidth)}px`,
   );
+  assert.equal(invCheck1280.actionBtnWidths.length, 1, 'Cada fila de Inventario debe mostrar 1 solo botón desplegable de acciones');
   assert.ok(
-    invCheck1280.actionBtnWidths.every((w) => w <= 20),
-    `Botones de icono en Inventario deben ser compactos (<=20px): ${JSON.stringify(invCheck1280.actionBtnWidths)}`,
+    invCheck1280.actionBtnWidths[0] <= 28,
+    `Botón desplegable de acciones en Inventario debe ser compacto (<=28px): ${JSON.stringify(invCheck1280.actionBtnWidths)}`,
   );
+  // Verificar que al hacer clic en el botón de acciones se abre el menú con las 5 opciones
+  const firstActionTrigger = page.locator('.inv-desktop-table tbody tr[data-product-row] [data-inv-actions-trigger]').first();
+  await firstActionTrigger.click();
+  const actionMenuPop = page.locator('[data-inv-actions-menu]');
+  await actionMenuPop.waitFor();
+  const menuItems = await actionMenuPop.getByRole('menuitem').allTextContents();
+  assert.deepEqual(
+    menuItems.map((t) => t.trim()),
+    ['Imprimir etiqueta', 'Historial', 'Ajustar existencia', 'Editar', 'Eliminar'],
+    `El menú de acciones debe mostrar las 5 opciones en orden: ${JSON.stringify(menuItems)}`,
+  );
+  await page.keyboard.press('Escape');
+  await actionMenuPop.waitFor({ state: 'hidden' });
   // Ninguna columna numérica ni margen debe tener decimales (.)
   assert.ok(
     invCheck1280.numTexts.every((t) => !t.includes('.')),
