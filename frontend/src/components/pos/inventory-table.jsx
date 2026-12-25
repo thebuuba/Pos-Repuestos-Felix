@@ -9,7 +9,7 @@ import { SelectContent } from "../ui/select.jsx";
 import { SelectItem } from "../ui/select.jsx";
 import { cn } from "../../lib/utils.js";
 import { formatAlertTime, formatBusinessDateTime } from "../../lib/dates.js";
-import { formatNumber, formatUnitMoney } from "../../lib/format.js";
+import { formatNumber, formatUnitMoney, formatWholeMoney } from "../../lib/format.js";
 import { Button } from "../ui/button.jsx";
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
@@ -818,37 +818,52 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                       {showCosts && (
                         <div className="min-w-0">
                           <p className="text-[11px] text-muted-foreground">{"P/Lista"}</p>
-                          <p className="truncate font-medium text-muted-foreground">
-                            {listVal == null ? "—" : formatUnitMoney(listVal)}
+                          <p
+                            className="truncate font-medium text-muted-foreground"
+                            title={listVal == null ? undefined : formatUnitMoney(listVal)}
+                          >
+                            {listVal == null ? "—" : formatWholeMoney(listVal)}
                           </p>
                         </div>
                       )}
                       {showCosts && (
                         <div className="min-w-0">
                           <p className="text-[11px] text-muted-foreground">{"Costo"}</p>
-                          <p className="truncate font-medium text-muted-foreground">
-                            {formatUnitMoney(p.costExact ?? p.cost)}
+                          <p
+                            className="truncate font-medium text-muted-foreground"
+                            title={formatUnitMoney(p.costExact ?? p.cost)}
+                          >
+                            {formatWholeMoney(p.costExact ?? p.cost)}
                           </p>
                         </div>
                       )}
                       <div className="min-w-0">
                         <p className="text-[11px] text-muted-foreground">{"P/Mayor"}</p>
-                        <p className="truncate font-medium text-foreground">
-                          {formatUnitMoney(p.pricesExact?.p2 ?? p.prices.p2)}
+                        <p
+                          className="truncate font-medium text-foreground"
+                          title={formatUnitMoney(p.pricesExact?.p2 ?? p.prices.p2)}
+                        >
+                          {formatWholeMoney(p.pricesExact?.p2 ?? p.prices.p2)}
                         </p>
                       </div>
                       <div className="min-w-0">
                         <p className="text-[11px] text-muted-foreground">{"Detalle"}</p>
-                        <p className="truncate font-semibold text-foreground">
-                          {formatUnitMoney(p.pricesExact?.p1 ?? p.prices.p1)}
+                        <p
+                          className="truncate font-semibold text-foreground"
+                          title={formatUnitMoney(p.pricesExact?.p1 ?? p.prices.p1)}
+                        >
+                          {formatWholeMoney(p.pricesExact?.p1 ?? p.prices.p1)}
                         </p>
                       </div>
                     </div>
                     {showCosts && (
                       <div className="border-t border-border/60 pt-2 text-right">
                         <p className="text-[11px] text-muted-foreground">{"Margen"}</p>
-                        <p className="truncate font-medium text-muted-foreground">
-                          {margin === null ? "—" : `${margin.toFixed(1)}%`}
+                        <p
+                          className="truncate font-medium text-muted-foreground"
+                          title={margin === null ? undefined : `${margin.toFixed(1)}%`}
+                        >
+                          {margin === null ? "—" : `${Math.round(margin)}%`}
                         </p>
                       </div>
                     )}
@@ -1032,7 +1047,7 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                   </th>
                 )}
                 {showActions && (
-                  <th className="w-28 px-5 py-2 text-right font-medium">
+                  <th className="inv-col-actions px-1.5 py-2 text-right font-medium">
                     {"Acciones"}
                   </th>
                 )}
@@ -1096,11 +1111,11 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                         )}
                       </div>
                     </td>
-                    <td className="px-2 py-1 text-center">
+                    <td className="inv-col-stock px-1.5 py-1 text-center">
                       <span
                         title={`Existencia: ${formatNumber(p.stock)} · Mínimo: ${formatNumber(p.minStock)} (${ui.label})`}
                         className={cn(
-                          "inline-flex min-w-[44px] items-center justify-center rounded-full px-2.5 py-0.5 text-xs font-semibold tabular-nums",
+                          "inv-stock-pill inline-flex items-center justify-center rounded-full px-1.5 py-0.5 text-xs font-semibold tabular-nums",
                           ui.bg,
                           ui.text,
                         )}
@@ -1108,33 +1123,48 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                         {formatNumber(p.stock)}
                       </span>
                     </td>
-                    <td className="px-2 py-1 text-center text-xs text-muted-foreground tabular-nums" title={`Mínimo: ${formatNumber(p.minStock ?? 0)}`}>
+                    <td className="inv-col-min px-1.5 py-1 text-center text-xs text-muted-foreground tabular-nums" title={`Mínimo: ${formatNumber(p.minStock ?? 0)}`}>
                       {formatNumber(p.minStock ?? 0)}
                     </td>
                     {showCosts && (
-                      <td className="px-3 py-1.5 text-right tabular-nums text-muted-foreground">
-                        {listVal == null ? "—" : formatUnitMoney(listVal)}
+                      <td
+                        className="inv-col-num px-2 py-1 text-right tabular-nums text-muted-foreground"
+                        title={listVal == null ? undefined : formatUnitMoney(listVal)}
+                      >
+                        {listVal == null ? "—" : formatWholeMoney(listVal)}
                       </td>
                     )}
                     {showCosts && (
-                      <td className="px-3 py-1.5 text-right tabular-nums text-muted-foreground">
-                        {formatUnitMoney(p.costExact ?? p.cost)}
+                      <td
+                        className="inv-col-num px-2 py-1 text-right tabular-nums text-muted-foreground"
+                        title={formatUnitMoney(p.costExact ?? p.cost)}
+                      >
+                        {formatWholeMoney(p.costExact ?? p.cost)}
                       </td>
                     )}
-                    <td className="px-3 py-1.5 text-right tabular-nums">
-                      {formatUnitMoney(p.pricesExact?.p2 ?? p.prices.p2)}
+                    <td
+                      className="inv-col-num px-2 py-1 text-right tabular-nums"
+                      title={formatUnitMoney(p.pricesExact?.p2 ?? p.prices.p2)}
+                    >
+                      {formatWholeMoney(p.pricesExact?.p2 ?? p.prices.p2)}
                     </td>
-                    <td className="px-3 py-1.5 text-right font-semibold tabular-nums">
-                      {formatUnitMoney(p.pricesExact?.p1 ?? p.prices.p1)}
+                    <td
+                      className="inv-col-num px-2 py-1 text-right font-semibold tabular-nums"
+                      title={formatUnitMoney(p.pricesExact?.p1 ?? p.prices.p1)}
+                    >
+                      {formatWholeMoney(p.pricesExact?.p1 ?? p.prices.p1)}
                     </td>
                     {showCosts && (
-                      <td className="px-3 py-1.5 text-right tabular-nums text-muted-foreground">
-                        {margin === null ? "—" : `${margin.toFixed(1)}%`}
+                      <td
+                        className="inv-col-num px-2 py-1 text-right tabular-nums text-muted-foreground"
+                        title={margin === null ? undefined : `${margin.toFixed(1)}%`}
+                      >
+                        {margin === null ? "—" : `${Math.round(margin)}%`}
                       </td>
                     )}
                     {showActions && (
-                      <td className="px-5 py-1.5" onClick={(e) => e.stopPropagation()}>
-                        <div className="mobile-touch-controls flex justify-end gap-1">
+                      <td className="inv-col-actions px-1.5 py-1" onClick={(e) => e.stopPropagation()}>
+                        <div className="inv-actions-group mobile-touch-controls flex justify-end gap-0.5">
                           {onPrintBarcode && (
                             <Button
                               variant="ghost"

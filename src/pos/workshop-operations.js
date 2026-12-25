@@ -2,6 +2,7 @@ import { saleDocumentTotals, saleLineAmounts } from '../domain/sale-pricing.js';
 import { cents, costUnits, decimalUnits, fail, id, money, quantityUnits, text } from './operation-fields.js';
 import { lockCash } from './cash-operations.js';
 import { addDaysIso, nextNcfIfActive } from './account-operations.js';
+import { readCustomerAllowsCredit } from './contact-operations.js';
 import { isOwner, MAX_CASHIER_DISCOUNT_BPS } from './roles.js';
 
 const quantityText = value => decimalUnits(value, 2);
@@ -257,7 +258,7 @@ export async function cancelWorkshopAccount(client, accountId, body, actor, occu
   return { id: accountId, cancelled: true };
 }
 
-export async function billWorkshopAccount(client, accountId, body, actor, occurredAt = null, allowNcf = true) {
+export async function billWorkshopAccount(client, accountId, body, actor, occurredAt = null, allowNcf = true, customerCreditPolicy = null) {
   // Orden global de bloqueos: caja primero, luego cuenta, cliente e ítems.
   const turn = await lockCash(client, body.cajaId, undefined, occurredAt);
   const expectedVersion = id(body.version, 'la versión de la cuenta de taller');
@@ -332,6 +333,9 @@ export async function billWorkshopAccount(client, accountId, body, actor, occurr
   if (body.condicion === 'Credito') {
     if (customer.es_contado) {
       fail('Selecciona un cliente registrado antes de pasar la cuenta a crédito.');
+    }
+    if (!(await readCustomerAllowsCredit(client, customer.id, customerCreditPolicy))) {
+      fail('Este cliente no tiene crédito autorizado (solo ventas al contado).', 409);
     }
     const limitCents = customer.limite_credito === null ? 0n : cents(customer.limite_credito);
     if (limitCents > 0n) {

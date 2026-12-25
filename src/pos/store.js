@@ -2,7 +2,14 @@ import { createHash, randomUUID } from 'node:crypto';
 import { saleDocumentTotals, saleLineAmounts } from '../domain/sale-pricing.js';
 import { validateState } from './legacy-state.js';
 import { OperationError, fail, text, productCode, id, money, cents, signedCents, wholePesos, quantityUnits, costUnits, decimalUnits } from './operation-fields.js';
-import { contactOperation, parseThemeColorFromDetalle, restoreContactOperation, settingsOperation } from './contact-operations.js';
+import {
+  contactOperation,
+  parseCustomerCreditFromDetalle,
+  parseThemeColorFromDetalle,
+  readCustomerAllowsCredit,
+  restoreContactOperation,
+  settingsOperation,
+} from './contact-operations.js';
 import { backupLayout, exportBackup, rows, tables } from './relational-backup.js';
 import {
   breakdownToRows,
@@ -80,6 +87,16 @@ const normalizeCashRows = (data) => ({
   ventas: data.ventas,
 });
 
+function presentCustomerRow(row, fallbackPolicy = null) {
+  const { creditoDetalle, ...rest } = row;
+  const parsed = parseCustomerCreditFromDetalle(creditoDetalle);
+  const fallback = fallbackPolicy && typeof fallbackPolicy === 'object' ? fallbackPolicy[String(rest.id)] : undefined;
+  const allowsCredit = typeof parsed === 'boolean' ? parsed : (typeof fallback === 'boolean' ? fallback : true);
+  return {
+    ...rest,
+    permiteCredito: rest.esContado ? false : allowsCredit,
+  };
+}
 function presentConfig(config, billetesAperturaOpcionales = [], colorTema = '') {
   return {
     empresa: config.empresa,
@@ -195,7 +212,7 @@ export async function snapshotVersion(client, databaseLabel) {
   if (!system) fail('Ejecuta las migraciones de la base antes de iniciar.', 503);
   return { databaseId: system.database_id, revision: number(system.revision), databaseLabel };
 }
-export async function snapshot(client, databaseLabel, { compact = false } = {}) {
+export async function snapshot(client, databaseLabel, { compact = false, customerCreditPolicy = null } = {}) {
   const productExpr = compact
     ? `json_build_array(
         p.id, p.version, p.codigo, p.nombre, p.marca, p.categoria, p.ubicacion,
@@ -310,6 +327,17 @@ export async function snapshot(client, databaseLabel, { compact = false } = {}) 
   const themeColorSelect = withAudit
     ? `(SELECT detalle FROM public.bitacora_actividad WHERE accion='config_color_tema' ORDER BY id DESC LIMIT 1)`
     : `NULL`;
+  const customerCreditCte = withAudit
+    ? `,
+    customer_credit_policy AS (
+      SELECT DISTINCT ON (entidad_id) entidad_id AS cliente_id, detalle
+      FROM public.bitacora_actividad
+      WHERE entidad='cliente' AND accion='cliente_credito' AND entidad_id IS NOT NULL
+      ORDER BY entidad_id, id DESC
+    )`
+    : '';
+  const customerCreditField = withAudit ? `'creditoDetalle', ccp.detalle,` : `'creditoDetalle', NULL,`;
+  const customerCreditJoin = withAudit ? 'LEFT JOIN customer_credit_policy ccp ON ccp.cliente_id=c.id' : '';
   const heldPurchaseCte = withHeldPurchases
     ? `,
     held_purchase_lines AS (
@@ -429,7 +457,7 @@ export async function snapshot(client, databaseLabel, { compact = false } = {}) 
         'id', id, 'producto_id', producto_id, 'nivel_precio', nivel_precio, 'cantidad', cantidad::text
       ) ORDER BY id) AS items
       FROM public.ventas_espera_items GROUP BY espera_id
-    )${heldPurchaseCte}
+    )${heldPurchaseCte}${customerCreditCte}
     SELECT json_build_object(
       'databaseId', s.database_id,
       'revision', s.revision,
@@ -447,8 +475,9 @@ export async function snapshot(client, databaseLabel, { compact = false } = {}) 
         'correo', c.correo, 'direccion', c.direccion,
         'limiteCredito', CASE WHEN c.limite_credito IS NULL THEN NULL ELSE c.limite_credito::double precision END,
         'esContado', c.es_contado,
+        ${customerCreditField}
         'deuda', (c.saldo_apertura + COALESCE(cs.total, 0) - COALESCE(cp.pagado, 0) - COALESCE(crc.devuelto, 0))::double precision
-      ) ORDER BY c.id) FROM public.clientes c LEFT JOIN customer_sales cs ON cs.cliente_id=c.id LEFT JOIN customer_paid cp ON cp.cliente_id=c.id LEFT JOIN customer_returned_credit crc ON crc.cliente_id=c.id WHERE c.activo), '[]'::json),
+      ) ORDER BY c.id) FROM public.clientes c LEFT JOIN customer_sales cs ON cs.cliente_id=c.id LEFT JOIN customer_paid cp ON cp.cliente_id=c.id LEFT JOIN customer_returned_credit crc ON crc.cliente_id=c.id ${customerCreditJoin} WHERE c.activo), '[]'::json),
       'suplidores', COALESCE((SELECT json_agg(json_build_object(
         'id', sp.id, 'version', sp.version, 'nombre', sp.nombre, 'rnc', sp.rnc, 'tel', sp.tel,
         'correo', sp.correo, 'contacto', sp.contacto, 'diasCredito', sp.dias_credito,
@@ -544,7 +573,7 @@ export async function snapshot(client, databaseLabel, { compact = false } = {}) 
       secuenciasNcf: presentNcf(row.secuencias_ncf),
       formulas: row.formulas,
       productos: row.productos,
-      clientes: row.clientes,
+      clientes: row.clientes.map(c => presentCustomerRow(c, customerCreditPolicy)),
       suplidores: row.suplidores,
       facturas: row.ventas.map(v => presentSale(v, v.items)),
       compras: row.compras.map(c => presentPurchase(c, c.items)),
@@ -601,14 +630,19 @@ async function fetchProductsSlice(client, ids) {
   `, [ids])).rows[0].rows;
 }
 
-async function fetchCustomersSlice(client, ids) {
+async function fetchCustomersSlice(client, ids, customerCreditPolicy = null) {
   if (!ids.length) return [];
-  return (await client.query(`
+  const withAudit = await hasAuditTable(client);
+  const creditSubquery = withAudit
+    ? `(SELECT detalle FROM public.bitacora_actividad b WHERE b.entidad='cliente' AND b.entidad_id=c.id AND b.accion='cliente_credito' ORDER BY b.id DESC LIMIT 1)`
+    : `NULL`;
+  const list = (await client.query(`
     SELECT COALESCE(json_agg(json_build_object(
       'id', c.id, 'version', c.version, 'nombre', c.nombre, 'rnc', c.rnc, 'tel', c.tel,
       'correo', c.correo, 'direccion', c.direccion,
       'limiteCredito', CASE WHEN c.limite_credito IS NULL THEN NULL ELSE c.limite_credito::double precision END,
       'esContado', c.es_contado,
+      'creditoDetalle', ${creditSubquery},
       'deuda', (c.saldo_apertura
         + COALESCE((SELECT sum(v.total) FROM public.ventas v WHERE v.cliente_id=c.id AND v.condicion='Credito' AND v.estado='activa'), 0)
         - COALESCE((SELECT sum(a.monto) FROM public.abonos_cuentas a JOIN public.ventas v ON v.id=a.venta_id WHERE v.cliente_id=c.id AND v.condicion='Credito' AND v.estado='activa'), 0)
@@ -617,6 +651,7 @@ async function fetchCustomersSlice(client, ids) {
     ) ORDER BY c.id), '[]'::json) AS rows
     FROM public.clientes c WHERE c.id = ANY($1::bigint[]) AND c.activo
   `, [ids])).rows[0].rows;
+  return list.map(c => presentCustomerRow(c, customerCreditPolicy));
 }
 
 async function fetchSuppliersSlice(client, ids) {
@@ -806,14 +841,14 @@ async function fetchHeldPurchasesSlice(client, ids) {
   return list.map(h => presentHeldPurchase(h, h.items));
 }
 
-async function buildDelta(client, method, path, body, result, databaseLabel, baseRevision, priorMovementId = null, auditRow = null) {
+async function buildDelta(client, method, path, body, result, databaseLabel, baseRevision, priorMovementId = null, auditRow = null, customerCreditPolicy = null) {
   const version = await snapshotVersion(client, databaseLabel);
   const changes = {};
   if (method === 'POST' && path === '/api/ventas') {
     const productIds = [...new Set(body.items.map(i => Number(i.productoId)))];
     changes.caja = await fetchCashSlice(client);
     changes.productosUpsert = await fetchProductsSlice(client, productIds);
-    changes.clientesUpsert = await fetchCustomersSlice(client, [Number(body.clienteId)]);
+    changes.clientesUpsert = await fetchCustomersSlice(client, [Number(body.clienteId)], customerCreditPolicy);
     changes.facturasUpsert = await fetchSalesSlice(client, [result.id]);
     changes.secuenciasNcf = presentNcf((await client.query('SELECT id,tipo,prefijo,inicio,fin,actual,vencimiento::text AS vencimiento,activa,version FROM public.secuencias_ncf ORDER BY id')).rows);
     if (result.closedHoldId) changes.ventasEsperaDelete = [result.closedHoldId];
@@ -828,7 +863,7 @@ async function buildDelta(client, method, path, body, result, databaseLabel, bas
     changes.caja = await fetchCashSlice(client);
     changes.productosUpsert = await fetchProductsSlice(client, productIds);
     if (saleRow) {
-      changes.clientesUpsert = await fetchCustomersSlice(client, [saleRow.clienteId]);
+      changes.clientesUpsert = await fetchCustomersSlice(client, [saleRow.clienteId], customerCreditPolicy);
       changes.facturasUpsert = [saleRow];
     }
     if (priorMovementId !== null) changes.movimientosUpsert = await fetchMovementsSince(client, priorMovementId);
@@ -838,7 +873,7 @@ async function buildDelta(client, method, path, body, result, databaseLabel, bas
     if (body.metodoReembolso === 'efectivo') changes.caja = await fetchCashSlice(client);
     changes.productosUpsert = await fetchProductsSlice(client, productIds);
     if (saleRow) {
-      changes.clientesUpsert = await fetchCustomersSlice(client, [saleRow.clienteId]);
+      changes.clientesUpsert = await fetchCustomersSlice(client, [saleRow.clienteId], customerCreditPolicy);
       changes.facturasUpsert = [saleRow];
     }
     if (priorMovementId !== null) changes.movimientosUpsert = await fetchMovementsSince(client, priorMovementId);
@@ -854,7 +889,7 @@ async function buildDelta(client, method, path, body, result, databaseLabel, bas
     if (saleRows.length) {
       changes.facturasUpsert = saleRows;
       const customerIds = [...new Set(saleRows.map(r => Number(r.clienteId)))];
-      changes.clientesUpsert = await fetchCustomersSlice(client, customerIds);
+      changes.clientesUpsert = await fetchCustomersSlice(client, customerIds, customerCreditPolicy);
     }
     const abonoIds = Array.isArray(result.ids) && result.ids.length ? result.ids : [result.id];
     const abonoSelectCols = withV18
@@ -915,7 +950,7 @@ async function buildDelta(client, method, path, body, result, databaseLabel, bas
     if (priorMovementId !== null && method !== 'DELETE') changes.movimientosUpsert = await fetchMovementsSince(client, priorMovementId);
   } else if (/^\/api\/clientes(?:\/\d+(?:\/restaurar)?)?$/.test(path)) {
     if (method === 'DELETE') changes.clientesDelete = [result.id];
-    else changes.clientesUpsert = await fetchCustomersSlice(client, [result.id]);
+    else changes.clientesUpsert = await fetchCustomersSlice(client, [result.id], customerCreditPolicy);
   } else if (/^\/api\/suplidores(?:\/\d+(?:\/restaurar)?)?$/.test(path)) {
     if (method === 'DELETE') changes.suplidoresDelete = [result.id];
     else changes.suplidoresUpsert = await fetchSuppliersSlice(client, [result.id]);
@@ -970,7 +1005,7 @@ async function buildDelta(client, method, path, body, result, databaseLabel, bas
         const [saleRow] = await fetchSalesSlice(client, [result.ventaId]);
         if (saleRow) {
           changes.facturasUpsert = [saleRow];
-          changes.clientesUpsert = await fetchCustomersSlice(client, [saleRow.clienteId]);
+          changes.clientesUpsert = await fetchCustomersSlice(client, [saleRow.clienteId], customerCreditPolicy);
         }
       }
       changes.secuenciasNcf = presentNcf((await client.query('SELECT id,tipo,prefijo,inicio,fin,actual,vencimiento::text AS vencimiento,activa,version FROM public.secuencias_ncf ORDER BY id')).rows);
@@ -1405,7 +1440,7 @@ export async function readCashClosureDetail(pool, closureId, { role = 'dueno' } 
     client.release();
   }
 }
-async function sale(client, body, occurredAt, allowNcf = true, actor = null) {
+async function sale(client, body, occurredAt, allowNcf = true, actor = null, customerCreditPolicy = null) {
   const turn = await lockCash(client, body.cajaId, undefined, occurredAt);
   if (body.condicion === 'Credito' ? body.metodoPago !== 'credito' : !['efectivo','tarjeta','transferencia','cheque'].includes(body.metodoPago)) fail('Selecciona un método de pago válido para la venta.');
   const paymentReference = text(body.referenciaPago ?? '', 'la referencia de pago', false).slice(0, 200);
@@ -1508,6 +1543,9 @@ async function sale(client, body, occurredAt, allowNcf = true, actor = null) {
   }
   if (body.condicion === 'Credito') {
     if (customer.es_contado) fail('Selecciona un cliente registrado para vender a crédito.');
+    if (!(await readCustomerAllowsCredit(client, customer.id, customerCreditPolicy))) {
+      fail('Este cliente no tiene crédito autorizado (solo ventas al contado).', 409);
+    }
     if (initialPaymentCents > 0n && initialPaymentCents >= totals.total) {
       fail('El abono inicial debe ser menor que el total de la factura. Si se paga completa, regístrala al contado.');
     }
@@ -1934,7 +1972,7 @@ async function execute(client, method, path, body, actor, occurredAt, context) {
     if (workshopMatch[2] === 'despachar') return dispatchWorkshopItems(client, accountId, body, actor, occurredAt, context);
     if (workshopMatch[2] === 'devolver') return returnWorkshopItem(client, accountId, body, actor, occurredAt, context);
     if (workshopMatch[2] === 'cancelar') return cancelWorkshopAccount(client, accountId, body, actor, occurredAt, context);
-    return billWorkshopAccount(client, accountId, body, actor, occurredAt, context.allowNcf !== false);
+    return billWorkshopAccount(client, accountId, body, actor, occurredAt, context.allowNcf !== false, context.customerCreditPolicy ?? null);
   }
   if (method === 'POST' && path === '/api/cuentas/cobros') return accountPayment(client, 'cobro', body, actor, occurredAt);
   if (method === 'POST' && path === '/api/cuentas/pagos') return accountPayment(client, 'pago', body, actor, occurredAt);
@@ -1947,7 +1985,7 @@ async function execute(client, method, path, body, actor, occurredAt, context) {
   if ((path === '/api/productos' && method === 'POST') || (productMatch && ['PUT', 'DELETE'].includes(method))) return productOperation(client, method, productMatch ? id(Number(productMatch[1])) : null, body, occurredAt, actor, context);
   const contactMatch = path.match(/^\/api\/(clientes|suplidores|formulas)(?:\/(\d+))?$/);
   if (contactMatch && (contactMatch[2] ? ['PUT', 'DELETE'].includes(method) : method === 'POST'))
-    return contactOperation(client, contactMatch[1], method, contactMatch[2] ? id(Number(contactMatch[2])) : null, body, actor);
+    return contactOperation(client, contactMatch[1], method, contactMatch[2] ? id(Number(contactMatch[2])) : null, body, actor, context);
   const reminderMatch = path.match(/^\/api\/recordatorios(?:\/(\d+))?$/);
   if (reminderMatch && (reminderMatch[1] ? ['PUT', 'DELETE'].includes(method) : method === 'POST'))
     return reminderOperation(client, method, reminderMatch[1] ? id(Number(reminderMatch[1])) : null, body, actor, occurredAt);
@@ -1958,7 +1996,7 @@ async function execute(client, method, path, body, actor, occurredAt, context) {
   if (heldPurchaseMatch && (heldPurchaseMatch[1] ? ['PUT', 'DELETE'].includes(method) : method === 'POST'))
     return heldPurchaseOperation(client, method, heldPurchaseMatch[1] ? id(Number(heldPurchaseMatch[1])) : null, body, actor, occurredAt);
   if (method === 'PUT' && path === '/api/configuracion') return settingsOperation(client, body, actor);
-  if (method === 'POST' && path === '/api/ventas') return sale(client, body, occurredAt, context.allowNcf !== false, actor);
+  if (method === 'POST' && path === '/api/ventas') return sale(client, body, occurredAt, context.allowNcf !== false, actor, context.customerCreditPolicy ?? null);
   if (method === 'POST' && path === '/api/compras') return purchase(client, body, occurredAt);
   if (method === 'POST' && path === '/api/restore') return restore(client, body, context);
   fail('Ruta de operación no encontrada.', 404);
@@ -2026,16 +2064,16 @@ export async function writeOperation(pool, method, path, body, key, databaseLabe
       let deltaPayload = null;
       await client.query('SAVEPOINT felix_delta');
       try {
-        deltaPayload = await buildDelta(client, method, path, body, result, databaseLabel, context.deltaBaseRevision, priorMovementId, auditRow);
+        deltaPayload = await buildDelta(client, method, path, body, result, databaseLabel, context.deltaBaseRevision, priorMovementId, auditRow, context.customerCreditPolicy ?? null);
         await client.query('RELEASE SAVEPOINT felix_delta');
       } catch {
         await client.query('ROLLBACK TO SAVEPOINT felix_delta');
         await client.query('RELEASE SAVEPOINT felix_delta');
         deltaPayload = null;
       }
-      payload = deltaPayload ?? await snapshot(client, databaseLabel, { compact: Boolean(context.compact) });
+      payload = deltaPayload ?? await snapshot(client, databaseLabel, { compact: Boolean(context.compact), customerCreditPolicy: context.customerCreditPolicy ?? null });
     } else {
-      payload = await snapshot(client, databaseLabel, { compact: Boolean(context.compact) });
+      payload = await snapshot(client, databaseLabel, { compact: Boolean(context.compact), customerCreditPolicy: context.customerCreditPolicy ?? null });
     }
     let response = { ...payload, result };
     if (context.represent) response = await context.represent(client, response, metadata, Boolean(previous));

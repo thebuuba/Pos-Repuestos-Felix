@@ -1,7 +1,7 @@
 import { normalizeFormula } from '../domain/pricing.js';
 import { OperationError, cents, fail, id, integer, money, text } from './operation-fields.js';
 import { isOwner } from './roles.js';
-import { hasPinColumn, hashEditPin, verifyEditPin } from './audit-pin.js';
+import { hasAuditTable, hasPinColumn, hashEditPin, verifyEditPin } from './audit-pin.js';
 import { normalizeOptionalOpeningBills } from './cash-operations.js';
 import { hasPurchaseReturnsTables } from './account-operations.js';
 
@@ -68,6 +68,45 @@ export function parseThemeColorFromDetalle(detalle) {
   const match = /^color:\s*(#[0-9a-f]{6})$/i.exec(trimmed);
   if (!match) return null;
   return match[1] === '#c3131f' ? '' : match[1];
+}
+
+export function normalizeAllowCredit(value) {
+  if (typeof value !== 'boolean') fail('El permiso de crédito debe ser booleano.');
+  return value;
+}
+
+export function formatCustomerCreditDetalle(allowsCredit) {
+  return allowsCredit ? 'Crédito: habilitado' : 'Crédito: bloqueado';
+}
+
+export function parseCustomerCreditFromDetalle(detalle) {
+  if (typeof detalle !== 'string' || !detalle.trim()) return null;
+  const normalized = detalle
+    .trim()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  if (normalized === 'credito: habilitado') return true;
+  if (normalized === 'credito: bloqueado') return false;
+  return null;
+}
+
+export async function readCustomerAllowsCredit(client, customerId, fallbackPolicy = null) {
+  if (await hasAuditTable(client)) {
+    const row = (await client.query(
+      `SELECT detalle FROM public.bitacora_actividad
+       WHERE entidad='cliente' AND entidad_id=$1 AND accion='cliente_credito'
+       ORDER BY id DESC LIMIT 1`,
+      [customerId],
+    )).rows[0];
+    const parsed = parseCustomerCreditFromDetalle(row?.detalle);
+    if (typeof parsed === 'boolean') return parsed;
+  }
+  if (fallbackPolicy && typeof fallbackPolicy === 'object') {
+    const fallback = fallbackPolicy[String(customerId)];
+    if (typeof fallback === 'boolean') return fallback;
+  }
+  return true;
 }
 
 export async function settingsOperation(client, body, actor = null) {
@@ -178,11 +217,15 @@ async function refuseUsedRecord(client, table, recordId) {
   }
 }
 
-export async function contactOperation(client, resource, method, recordId, body, actor = null) {
+export async function contactOperation(client, resource, method, recordId, body, actor = null, context = null) {
   const isFormula = resource === 'formulas';
   const table = isFormula ? 'formulas_precios' : resource === 'clientes' ? 'clientes' : 'suplidores';
   const fields = table === 'clientes' ? customer : supplier;
-  const keys = isFormula ? formulaFields : Object.keys(fields);
+  const keys = isFormula
+    ? formulaFields
+    : table === 'clientes'
+      ? [...Object.keys(fields), 'permiteCredito']
+      : Object.keys(fields);
   allowedKeys(body, method === 'DELETE' ? [] : keys, recordId !== null);
 
   // La asignación y la baja adquieren primero el mismo bloqueo de fórmula.
@@ -196,6 +239,24 @@ export async function contactOperation(client, resource, method, recordId, body,
     previous = (await client.query(`SELECT * FROM ${table} WHERE id=$1 FOR UPDATE`, [recordId])).rows[0];
     if (!previous?.activo || Number(previous.version) !== version) fail('El registro cambió. Actualiza antes de guardar.', 409);
     if (previous.es_contado) fail('El cliente de contado está protegido.', 409);
+  }
+  const hasAllowCredit = table === 'clientes' && method !== 'DELETE' && Object.hasOwn(body, 'permiteCredito');
+  let nextAllowCredit = null;
+  let creditPolicyChanged = false;
+  if (hasAllowCredit) {
+    nextAllowCredit = normalizeAllowCredit(body.permiteCredito);
+    const prevAllowCredit = method === 'POST'
+      ? true
+      : await readCustomerAllowsCredit(client, recordId, context?.customerCreditPolicy ?? null);
+    creditPolicyChanged = nextAllowCredit !== prevAllowCredit;
+    if (creditPolicyChanged) {
+      if (!isOwner(actor?.role)) {
+        fail('Solo el dueño puede autorizar o bloquear el crédito de un cliente.', 403);
+      }
+      if (!(await hasAuditTable(client))) {
+        fail('Actualiza el esquema de la base de datos (bitacora_y_pin) antes de configurar el permiso de crédito por cliente.', 409);
+      }
+    }
   }
   if (table === 'clientes' && method !== 'DELETE' && !isOwner(actor?.role) && Object.hasOwn(body, 'limiteCredito')) {
     const nextLimit = body.limiteCredito === null ? null : money(cents(body.limiteCredito, 'el límite de crédito'));
@@ -232,7 +293,10 @@ export async function contactOperation(client, resource, method, recordId, body,
     ? await client.query(`INSERT INTO ${table}(${columns.join(',')}) VALUES(${parameters.join(',')}) RETURNING id`, values)
     : await client.query(`UPDATE ${table} SET ${columns.map((col, i) => col + '=' + parameters[i]).join(',')},version=version+1,actualizado_en=now()
         WHERE id=$${values.length + 1} RETURNING id`, [...values, recordId]);
-  return { id: Number(result.rows[0].id) };
+  return {
+    id: Number(result.rows[0].id),
+    ...(creditPolicyChanged ? { permiteCredito: nextAllowCredit } : {}),
+  };
 }
 
 export async function restoreContactOperation(client, resource, recordId, body, occurredAt = null) {

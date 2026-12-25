@@ -571,6 +571,9 @@ function PaymentReceiptDialogBody({
     ? Math.round(((Number(receipt?.amount) || 0) + centsAdj) * 100) / 100
     : null;
   const [printing, setPrinting] = useState(false);
+  const printBtnRef = useRef(null);
+  const salesLinkRef = useRef(null);
+  const closeBtnRef = useRef(null);
   const [directPrint, setDirectPrint] = useState(() => isWebDirectPrintActive(printFormat));
   const [webPrinterLabel, setWebPrinterLabel] = useState(() => getActiveWebPrinterLabel());
   useEffect(() => {
@@ -622,9 +625,44 @@ function PaymentReceiptDialogBody({
       <DialogContent
         data-print-format={printFormat}
         className="pos-receipt-dialog max-w-md gap-0 rounded-2xl p-0"
+        onOpenAutoFocus={(event) => {
+          if (printBtnRef.current) {
+            event.preventDefault();
+            printBtnRef.current.focus();
+          }
+        }}
         onKeyDown={(event) => {
-          if (event.ctrlKey || event.altKey || event.metaKey || event.repeat) return;
+          if (event.ctrlKey || event.altKey || event.metaKey) return;
           if (isEditableElement(event.target)) return;
+          if (
+            event.key === "ArrowLeft" ||
+            event.key === "ArrowRight" ||
+            event.key === "ArrowUp" ||
+            event.key === "ArrowDown"
+          ) {
+            const isVertical = event.key === "ArrowUp" || event.key === "ArrowDown";
+            const inScrollableDoc = isVertical && event.target instanceof Element && Boolean(event.target.closest(".pos-receipt-document"));
+            if (inScrollableDoc) return;
+            const buttons = [printBtnRef.current, salesLinkRef.current, closeBtnRef.current].filter(
+              (el) => el instanceof HTMLElement && !el.disabled,
+            );
+            if (buttons.length > 0) {
+              event.preventDefault();
+              event.stopPropagation();
+              const currentIdx = buttons.indexOf(document.activeElement);
+              if (currentIdx === -1) {
+                const target = event.key === "ArrowLeft" || event.key === "ArrowUp"
+                  ? buttons[0]
+                  : buttons[buttons.length - 1];
+                target.focus();
+              } else {
+                const delta = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : -1;
+                buttons[(currentIdx + delta + buttons.length) % buttons.length].focus();
+              }
+            }
+            return;
+          }
+          if (event.repeat) return;
           if (event.key.toLowerCase() === "p") {
             event.preventDefault();
             handlePrint(false);
@@ -744,9 +782,10 @@ function PaymentReceiptDialogBody({
         <div className="pos-receipt-no-print space-y-2 p-6">
           <div className="flex flex-wrap items-center gap-2">
             <Button
+              ref={printBtnRef}
               type="button"
               variant="outline"
-              className="h-11 flex-1 rounded-xl bg-card"
+              className="pos-receipt-action-btn h-11 flex-1 rounded-xl bg-card"
               disabled={printing}
               title={directPrint && webPrinterLabel ? `Imprimir directo en ${webPrinterLabel}` : undefined}
               onClick={() => handlePrint(false)}
@@ -759,16 +798,16 @@ function PaymentReceiptDialogBody({
                 asChild
                 type="button"
                 variant="outline"
-                className="h-11 flex-1 rounded-xl bg-card"
+                className="pos-receipt-action-btn h-11 flex-1 rounded-xl bg-card"
                 onClick={() => onOpenChange?.(false)}
               >
-                <Link to="/ventas">
+                <Link ref={salesLinkRef} to="/ventas">
                   <ShoppingCart />
                   {"Ir a Ventas"}
                 </Link>
               </Button>
             )}
-            <Button type="button" className="h-11 flex-1 rounded-xl" onClick={() => onOpenChange?.(false)}>
+            <Button ref={closeBtnRef} type="button" className="pos-receipt-action-btn h-11 flex-1 rounded-xl" onClick={() => onOpenChange?.(false)}>
               {"Cerrar"}
             </Button>
           </div>

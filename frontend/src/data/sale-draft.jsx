@@ -516,6 +516,8 @@ export function SaleDraftProvider({ children }) {
     disabledReason = "Selecciona un cliente con RNC.";
   else if (condition === "credito" && customer.isCashCustomer)
     disabledReason = "Selecciona un cliente con nombre para vender a crédito.";
+  else if (condition === "credito" && customer.allowsCredit === false)
+    disabledReason = "Este cliente no tiene crédito autorizado (solo contado).";
   else if (
     condition === "credito" &&
     customer.creditLimit !== null &&

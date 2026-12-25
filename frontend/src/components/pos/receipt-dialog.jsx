@@ -129,8 +129,37 @@ function ReceiptDialogBody({
           }
         }}
         onKeyDown={(event) => {
-          if (!isOperational || event.ctrlKey || event.altKey || event.metaKey || event.repeat) return;
+          if (event.ctrlKey || event.altKey || event.metaKey) return;
           if (isEditableElement(event.target)) return;
+          if (
+            event.key === "ArrowLeft" ||
+            event.key === "ArrowRight" ||
+            event.key === "ArrowUp" ||
+            event.key === "ArrowDown"
+          ) {
+            const isVertical = event.key === "ArrowUp" || event.key === "ArrowDown";
+            const inScrollableDoc = isVertical && event.target instanceof Element && Boolean(event.target.closest(".pos-receipt-document"));
+            if (inScrollableDoc) return;
+            const buttons = [printBtnRef.current, newSaleBtnRef.current].filter(
+              (el) => el instanceof HTMLElement && !el.disabled,
+            );
+            if (buttons.length > 0) {
+              event.preventDefault();
+              event.stopPropagation();
+              const currentIdx = buttons.indexOf(document.activeElement);
+              if (currentIdx === -1) {
+                const target = event.key === "ArrowLeft" || event.key === "ArrowUp"
+                  ? buttons[0]
+                  : buttons[buttons.length - 1];
+                target.focus();
+              } else {
+                const delta = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : -1;
+                buttons[(currentIdx + delta + buttons.length) % buttons.length].focus();
+              }
+            }
+            return;
+          }
+          if (!isOperational || event.repeat) return;
           const key = event.key.toLowerCase();
           if (key === "p") {
             event.preventDefault();
@@ -355,7 +384,7 @@ function ReceiptDialogBody({
             <Button
               ref={printBtnRef}
               variant="outline"
-              className="h-11 rounded-xl bg-card"
+              className="pos-receipt-action-btn h-11 rounded-xl bg-card"
               disabled={printing}
               title={directPrint && webPrinterLabel ? `Imprimir directo en ${webPrinterLabel}` : undefined}
               onClick={() => handlePrint(false)}
@@ -368,7 +397,7 @@ function ReceiptDialogBody({
                 </kbd>
               )}
             </Button>
-            <Button ref={newSaleBtnRef} className="h-11 rounded-xl" onClick={closeAction}>
+            <Button ref={newSaleBtnRef} className="pos-receipt-action-btn h-11 rounded-xl" onClick={closeAction}>
               {isQuote || isReprint ? "Cerrar" : "Nueva venta"}
               {isOperational && !isQuote && !isReprint && (
                 <kbd aria-hidden="true" className="sale-keyboard-hint ml-1 rounded bg-primary-foreground/20 px-1.5 py-0.5 font-mono text-[10px]">

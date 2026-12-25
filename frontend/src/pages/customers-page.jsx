@@ -55,19 +55,30 @@ var FIELDS = [
     key: "email",
     label: "Correo",
     placeholder: "cliente@correo.com",
-  },
-  {
-    key: "creditLimit",
-    label: "Límite de crédito",
-    type: "number",
-    placeholder: "0",
-    hint: "0 = solo contado",
+    span: 1,
   },
   {
     key: "address",
     label: "Dirección (opcional)",
     placeholder: "Calle, sector o ciudad",
+    span: 1,
+  },
+  {
+    key: "allowsCredit",
+    label: "Autorizar crédito (fiado)",
+    type: "switch",
     fullWidth: true,
+    hint: "Actívalo si le das crédito a este cliente. Si está desactivado, solo podrá comprar al contado.",
+  },
+  {
+    key: "creditLimit",
+    label: "Límite de crédito",
+    type: "number",
+    fullWidth: true,
+    placeholder: "0",
+    disabledPlaceholder: "Solo contado",
+    disabledWhen: (v) => !v.allowsCredit,
+    hint: (v) => (!v.allowsCredit ? "Activa el crédito para asignar un tope." : "0 = solo contado"),
   },
 ];
 function initials(name) {
@@ -130,11 +141,15 @@ function CustomersPage() {
     let owed = 0;
     for (let i = 0; i < customers.length; i++) {
       const c = customers[i];
-      if (c.creditLimit > 0) creditCount++;
+      if (isOperational) {
+        if (!c.isCashCustomer && c.allowsCredit !== false) creditCount++;
+      } else if (c.allowsCredit !== false && c.creditLimit > 0) {
+        creditCount++;
+      }
       owed += c.balance;
     }
     return { withCreditCount: creditCount, totalOwed: owed };
-  }, [customers]);
+  }, [customers, isOperational]);
   const detailCustomer = useMemo(
     () => (detail ? (customers.find((c) => c.id === detail.id) ?? detail) : null),
     [detail, customers],
@@ -273,7 +288,11 @@ function CustomersPage() {
                         </p>
                       </td>
                       <td className="px-3 py-3">
-                        {c.creditLimit ? (
+                        {c.allowsCredit === false ? (
+                          <span className="inline-flex items-center rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
+                            {"Solo contado"}
+                          </span>
+                        ) : c.creditLimit ? (
                           <div className="w-40">
                             <div className="flex justify-between text-xs text-muted-foreground">
                               <span>
@@ -373,8 +392,15 @@ function CustomersPage() {
         title={editing ? "Editar cliente" : "Nuevo cliente"}
         description="Si el cliente pide crédito fiscal (B01), registra su RNC."
         fields={runtime
-          ? FIELDS.filter((f) => runtime.isOwner || f.key !== "creditLimit").map((f) =>
-              f.key === "creditLimit" ? { ...f, hint: "0 o vacío = crédito abierto sin bloqueo" } : f)
+          ? FIELDS.filter((f) => runtime.isOwner || (f.key !== "creditLimit" && f.key !== "allowsCredit")).map((f) =>
+              f.key === "creditLimit"
+                ? {
+                    ...f,
+                    hint: (v) => (!v.allowsCredit
+                      ? "Activa el crédito arriba para asignar un tope."
+                      : "0 o vacío = crédito abierto sin bloqueo"),
+                  }
+                : f)
           : FIELDS}
         initial={{
           name: editing?.name ?? "",
@@ -382,11 +408,15 @@ function CustomersPage() {
           phone: editing?.phone ?? "",
           email: editing?.email ?? "",
           address: editing?.address ?? "",
+          allowsCredit: editing ? (editing.allowsCredit !== false) : true,
           creditLimit: String(editing?.creditLimit ?? 0),
         }}
         submitLabel={editing ? "Guardar cambios" : "Crear cliente"}
         onSave={async (v) => {
           const canEditCredit = !runtime || runtime.isOwner;
+          const allowCredit = Boolean(v.allowsCredit);
+          const prevAllowCredit = editing ? (editing.allowsCredit !== false) : true;
+          const shouldSendAllowCredit = canEditCredit && (editing ? allowCredit !== prevAllowCredit : !allowCredit);
           await saveCustomer({
             ...(runtime ? {databaseId: editing?.databaseId ?? creationDatabaseId, version: editing?.version} : {}),
             id: editing?.id ?? (runtime ? crypto.randomUUID() : newId("c")),
@@ -395,7 +425,12 @@ function CustomersPage() {
             phone: v.phone.trim(),
             email: v.email.trim(),
             address: v.address.trim(),
-            ...(canEditCredit ? { creditLimit: v.creditLimit.trim() === "" ? null : v.creditLimit } : {}),
+            ...(canEditCredit
+              ? {
+                  ...(shouldSendAllowCredit ? { allowsCredit: allowCredit } : {}),
+                  creditLimit: v.creditLimit.trim() === "" ? null : v.creditLimit,
+                }
+              : {}),
             balance: editing?.balance ?? 0,
           });
           ue.success(editing ? "Cliente actualizado" : "Cliente creado", {
@@ -445,12 +480,16 @@ function CustomersPage() {
                     {"Crédito disponible"}
                   </p>
                   <p className="text-lg font-semibold tabular-nums">
-                    {detailCustomer.creditLimit === null ? "Sin crédito aprobado" : formatMoney(
-                      Math.max(
-                        0,
-                        detailCustomer.creditLimit - detailCustomer.balance,
-                      ),
-                    )}
+                    {detailCustomer.allowsCredit === false
+                      ? "Solo contado"
+                      : detailCustomer.creditLimit === null || detailCustomer.creditLimit === 0
+                        ? (runtime ? "Sin tope" : "Sin crédito aprobado")
+                        : formatMoney(
+                            Math.max(
+                              0,
+                              detailCustomer.creditLimit - detailCustomer.balance,
+                            ),
+                          )}
                   </p>
                 </div>
               </div>

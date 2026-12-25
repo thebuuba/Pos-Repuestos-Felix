@@ -54,6 +54,7 @@ const productFields = { codigo: string, referencia: text, nombre: string, marca:
   codigosAlternativos: value => Array.isArray(value) && value.length <= 20 && value.every(name) };
 const contactFields = { nombre: name, rnc: text, tel: text, correo: text };
 const customerFields = { ...contactFields, direccion: text, limiteCredito: nullable(amount) };
+const customerPayloadFields = { ...customerFields, permiteCredito: bool };
 const supplierFields = { ...contactFields, contacto: text, diasCredito: nullable(integerQuantity), formulaId: nullable(id) };
 const formulaValue = value => typeof value === 'string' || Number.isFinite(value);
 const formulaFields = { nombre: name, factorCosto: formulaValue, recargo1: formulaValue, recargo2: formulaValue, recargo3: formulaValue };
@@ -95,7 +96,7 @@ const reminderFields = {
   suplidorId: nullable(id),
   productoId: nullable(id),
 };
-const resourceFields = { productos: productFields, clientes: customerFields, suplidores: supplierFields, formulas: formulaFields,
+const resourceFields = { productos: productFields, clientes: customerPayloadFields, suplidores: supplierFields, formulas: formulaFields,
   recordatorios: reminderFields, configuracion: settingsFields };
 
 function checkTarget(method, path) {
@@ -567,6 +568,7 @@ function validOperationalState(state) {
       ['factorCosto','recargo1','recargo2','recargo3'].every(key => typeof row[key] === 'number'))) return false;
   const formulas = new Set(state.formulas.map(row => row.id));
   return Array.isArray(state.movimientos) && records(state.clientes, row => id(row.version) && complete(row, customerFields) && nullable(money)(row.limiteCredito) &&
+      (!Object.hasOwn(row, 'permiteCredito') || bool(row.permiteCredito)) &&
       typeof row.esContado === 'boolean' && Number.isFinite(row.deuda) && /^-?\d+(?:\.\d{1,2})?$/.test(String(row.deuda))) &&
     state.clientes.filter(row => row.esContado).length <= 1 &&
     records(state.suplidores, row => id(row.version) && complete(row, supplierFields) && (row.formulaId === null || formulas.has(row.formulaId))) &&
@@ -724,6 +726,7 @@ function mergeDelta(current, body) {
   }
   if (Object.hasOwn(c, 'clientesUpsert')) {
     if (!records(c.clientesUpsert, row => id(row.version) && complete(row, customerFields) && nullable(money)(row.limiteCredito) &&
+        (!Object.hasOwn(row, 'permiteCredito') || bool(row.permiteCredito)) &&
         typeof row.esContado === 'boolean' && Number.isFinite(row.deuda) && /^-?\d+(?:\.\d{1,2})?$/.test(String(row.deuda)))) invalid();
     next.clientes = upsertById(next.clientes, c.clientesUpsert);
     if (next.clientes.filter(row => row.esContado).length > 1) invalid();

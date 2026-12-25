@@ -28,10 +28,11 @@ const InvoiceSettingsCard = memo(function InvoiceSettingsCard({
 }) {
   const customer = customers.find((c) => c.id === customerId);
   const needsRnc = comprobante !== "B02" && !customer?.rnc;
+  const creditNotAuthorized = Boolean(customer && !customer.isCashCustomer && customer.allowsCredit === false);
   const creditBlocked = condition === "credito" && (operational
-    ? Boolean(!customer || customer.isCashCustomer)
+    ? Boolean(!customer || customer.isCashCustomer || creditNotAuthorized)
     : !customer?.creditLimit);
-  const available = customer && customer.creditLimit > 0 ? customer.creditLimit - customer.balance : 0;
+  const available = customer && !creditNotAuthorized && customer.creditLimit > 0 ? customer.creditLimit - customer.balance : 0;
   const showCustomerMeta = Boolean(customer && !customer.isCashCustomer && customer.id !== "c-000");
   const hasEmbeddedMeta = showCustomerMeta || needsRnc || creditBlocked || (operational && Boolean(ncfWarning));
   if (embedded) {
@@ -122,7 +123,12 @@ const InvoiceSettingsCard = memo(function InvoiceSettingsCard({
                 <User className="h-3 w-3 shrink-0" />
                 {"RNC:"}{" "}
                 <span className="font-medium text-foreground">{customer.rnc || "—"}</span>
-                {customer.creditLimit > 0 && (
+                {creditNotAuthorized ? (
+                  <Fragment>
+                    <span className="mx-0.5 text-border">{"|"}</span>
+                    <span className="font-medium text-foreground">{"Solo contado"}</span>
+                  </Fragment>
+                ) : customer.creditLimit > 0 && (
                   <Fragment>
                     <span className="mx-0.5 text-border">{"|"}</span>
                     {"Disp.:"}{" "}
@@ -142,7 +148,11 @@ const InvoiceSettingsCard = memo(function InvoiceSettingsCard({
             {creditBlocked && (
               <span className="inline-flex items-center gap-1 rounded-md bg-accent px-2 py-1 font-medium text-accent-foreground">
                 <CircleAlert className="h-3 w-3 shrink-0" />
-                {operational ? "Selecciona un cliente para crédito" : "Sin crédito aprobado"}
+                {creditNotAuthorized
+                  ? "Cliente sin crédito autorizado (solo contado)"
+                  : operational
+                    ? "Selecciona un cliente para crédito"
+                    : "Sin crédito aprobado"}
               </span>
             )}
             {operational && ncfWarning && (
@@ -244,7 +254,9 @@ const InvoiceSettingsCard = memo(function InvoiceSettingsCard({
         {creditBlocked && (
           <span className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-2.5 py-1.5 font-medium text-accent-foreground">
             <CircleAlert className="h-3.5 w-3.5" />
-            {"Selecciona un cliente con crédito aprobado"}
+            {creditNotAuthorized
+              ? "Este cliente no tiene crédito autorizado (solo contado)"
+              : "Selecciona un cliente con crédito aprobado"}
           </span>
         )}
         {operational && ncfWarning && (

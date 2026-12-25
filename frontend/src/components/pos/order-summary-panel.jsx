@@ -92,6 +92,13 @@ function OrderSummaryPanel({
     ? [50, 100, 200, 500, 1000, 2000].filter((a) => a < totals.total)
     : [totals.total, 50, 100, 200, 500, 1000, 2000];
   const blocked = empty || insufficient || Boolean(disabledReason);
+  const isExactCash =
+    isCash &&
+    !empty &&
+    !blocked &&
+    String(received ?? "").trim() !== "" &&
+    Math.round(totals.total * 100) > 0 &&
+    Math.round(change * 100) === 0;
   return (
     <section ref={summaryRef} data-payment-open={paymentOpen} className="sale-summary flex flex-col overflow-hidden rounded-2xl border border-border bg-card">
       {operational && invoiceSlot ? (
@@ -255,10 +262,28 @@ function OrderSummaryPanel({
                   else onDiscountChange?.(val === "" ? 0 : Math.min(100, Math.max(0, Number(val) || 0)));
                 }}
                 onKeyDown={(e) => {
-                  if (operational && (e.key === "Enter" || e.key === "Escape")) {
+                  if (!operational) return;
+                  if (e.key === "Enter") {
                     e.preventDefault();
+                    e.stopPropagation();
+                    if (!isTouchMobile()) {
+                      window.requestAnimationFrame(() => {
+                        if (!focusFirstSelector("[data-sale-received]", { select: true })) {
+                          if (!focusFirstSelector("[data-sale-cheque-ref]", { select: true })) {
+                            focusFirstSelector(".sale-checkout-btn");
+                          }
+                        }
+                      });
+                    }
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    e.stopPropagation();
                     e.currentTarget.blur();
-                    if (!isTouchMobile()) focusFirstSelector("[data-sale-search]");
+                    if (!isTouchMobile()) {
+                      if (!focusFirstSelector("[data-sale-received]", { select: true })) {
+                        focusFirstSelector("[data-sale-search]");
+                      }
+                    }
                   }
                 }}
                 placeholder={discountMode === "target" ? "Total $" : discountMode === "amount" ? "$" : "%"}
@@ -419,6 +444,16 @@ function OrderSummaryPanel({
                       if (!operational) return;
                       const noMods = !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey;
                       const lower = e.key.toLowerCase();
+                      if (noMods && lower === "d" && onDiscountModeChange) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        if (discountMode !== "target") {
+                          onDiscountModeChange("target");
+                          onDiscountValueChange?.("");
+                        }
+                        window.requestAnimationFrame(() => focusFirstSelector("[data-sale-discount]", { select: true }));
+                        return;
+                      }
                       if (noMods && (lower === "e" || lower === "t" || lower === "b" || lower === "h")) {
                         e.preventDefault();
                         if (lower === "e") {
@@ -437,9 +472,11 @@ function OrderSummaryPanel({
                       }
                       if (e.key === "Enter" && !blocked) {
                         e.preventDefault();
+                        e.stopPropagation();
                         if (!e.repeat) onCheckout?.();
                       } else if (e.key === "Escape") {
                         e.preventDefault();
+                        e.stopPropagation();
                         e.currentTarget.blur();
                         if (!isTouchMobile()) focusFirstSelector("[data-sale-search]");
                       }
@@ -580,6 +617,7 @@ function OrderSummaryPanel({
         <Button
           onClick={onCheckout}
           disabled={blocked}
+          data-exact-cash={isExactCash ? "true" : undefined}
           className="sale-checkout-btn h-12 w-full rounded-xl text-[15px] font-semibold shadow-md shadow-primary/20"
         >
           <Printer />

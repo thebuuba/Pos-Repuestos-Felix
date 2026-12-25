@@ -3481,23 +3481,29 @@ tbody > tr[data-arrow-focus="true"]:focus {
     padding: 4px 6px; border: 1px solid hsl(var(--border)); border-radius: 6px;
     background: hsl(var(--popover)); white-space: nowrap;
   }
-  .inv-desktop-table th { padding: 5px 8px; line-height: 1.2; }
-  .inv-desktop-table td { padding: 2px 8px; white-space: nowrap; line-height: 1.2; }
+  .inv-desktop-table th { padding: 4px 5px; white-space: nowrap; line-height: 1.2; }
+  .inv-desktop-table td { padding: 2px 5px; white-space: nowrap; line-height: 1.2; }
   .inv-desktop-table th:first-child,
-  .inv-desktop-table td:first-child { padding-left: 12px; }
+  .inv-desktop-table td:first-child { padding-left: 10px; }
   .inv-desktop-table th:last-child,
-  .inv-desktop-table td:last-child { padding-right: 12px; }
-  .inv-desktop-table .inv-col-code { width: 1%; white-space: nowrap; }
-  .inv-desktop-table .inv-col-ref { width: 1%; max-width: 165px; }
-  .inv-desktop-table .inv-col-product { width: 100%; max-width: 0; }
+  .inv-desktop-table td:last-child { padding-right: 6px; }
+  .inv-desktop-table .inv-col-code { width: 1%; max-width: 102px; white-space: nowrap; }
+  .inv-desktop-table .inv-col-ref { width: 1%; max-width: 82px; }
+  .inv-desktop-table .inv-col-product { width: 100%; max-width: 0; padding-left: 8px; padding-right: 8px; }
   .inv-desktop-table th:not(.inv-col-product),
   .inv-desktop-table td:not(.inv-col-product) { width: 1%; }
+  .inv-desktop-table .inv-col-actions { width: 1%; padding-left: 4px !important; padding-right: 6px !important; }
+  .inv-desktop-table .inv-stock-pill { min-width: 34px; }
   .inv-desktop-table .inv-stock-wrap { gap: 0.45rem; }
   .inv-desktop-table .inv-stock-badge { width: auto; padding: 1px 6px; line-height: 1.15; }
   .inv-desktop-table .inv-stock-meter { width: 4.5rem; }
   .inv-desktop-table .inv-stock-meter > div:last-child { margin-top: 2px; }
-  .inv-desktop-table .mobile-touch-controls { gap: 3px; }
-  .inv-desktop-table .mobile-touch-controls button { width: 25px; height: 25px; }
+  .inv-desktop-table .inv-actions-group,
+  .inv-desktop-table .mobile-touch-controls { gap: 1px !important; flex-wrap: nowrap; }
+  .inv-desktop-table .inv-actions-group button,
+  .inv-desktop-table .mobile-touch-controls button { width: 17px !important; height: 17px !important; min-width: 17px !important; min-height: 17px !important; padding: 0 !important; border-radius: 4px; }
+  .inv-desktop-table .inv-actions-group button svg,
+  .inv-desktop-table .mobile-touch-controls button svg { width: 11px !important; height: 11px !important; }
   .purchase-lines-table th { padding: 4px 6px !important; }
   .purchase-lines-table td { padding: 2px 6px !important; }
   .purchase-lines-table .purchase-col-article p { line-height: 1.15; margin: 0; }
@@ -3508,44 +3514,99 @@ tbody > tr[data-arrow-focus="true"]:focus {
   .purchase-lines-table input { height: 24px !important; }
   .inv-product-inline { width: 100%; height: 24px; min-width: 0; }
   .inv-product-name { flex: 1; min-width: 0; }
-  .inv-product-code { white-space: nowrap; flex-shrink: 0; }
-  .inv-product-reference { max-width: 155px; }
+  .inv-product-code { max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 0; }
+  .inv-product-reference { max-width: 76px; }
   .inv-product-brand { max-width: 72px; }
 }
 @media (min-width: 1024px) and (max-width: 1279px) {
+  .pos-sale .sale-payment-tabs .sale-keyboard-hint { display: none; }
   .inv-desktop-table { font-size: 12px; }
   .inv-desktop-table th,
-  .inv-desktop-table td { padding: 4px 4px; }
-  .inv-desktop-table .inv-col-code { width: 1%; white-space: nowrap; }
-  .inv-desktop-table .inv-col-ref { max-width: 96px; }
-  .inv-product-reference { max-width: 92px; }
-  .inv-product-code { white-space: nowrap; }
-  .inv-desktop-table .mobile-touch-controls { gap: 2px; }
-  .inv-desktop-table .mobile-touch-controls button { width: 24px; height: 24px; }
+  .inv-desktop-table td { padding: 4px 3px; }
+  .inv-desktop-table .inv-col-code { width: 1%; max-width: 84px; white-space: nowrap; }
+  .inv-desktop-table .inv-col-ref { max-width: 68px; }
+  .inv-desktop-table .inv-col-product { padding-left: 6px; padding-right: 6px; }
+  .inv-product-reference { max-width: 64px; }
+  .inv-product-code { max-width: 78px; white-space: nowrap; }
+  .inv-desktop-table .inv-actions-group,
+  .inv-desktop-table .mobile-touch-controls { gap: 1px !important; }
+  .inv-desktop-table .inv-actions-group button,
+  .inv-desktop-table .mobile-touch-controls button { width: 16px !important; height: 16px !important; min-width: 16px !important; min-height: 16px !important; }
+  .inv-desktop-table .inv-actions-group button svg,
+  .inv-desktop-table .mobile-touch-controls button svg { width: 11px !important; height: 11px !important; }
 }
 @media (min-width: 1440px) {
-  .inv-desktop-table th { padding: 6px 10px; }
-  .inv-desktop-table td { padding: 2px 10px; }
+  .inv-desktop-table th { padding: 5px 6px; }
+  .inv-desktop-table td { padding: 2px 6px; }
   .inv-desktop-table th:first-child,
-  .inv-desktop-table td:first-child { padding-left: 14px; }
+  .inv-desktop-table td:first-child { padding-left: 12px; }
   .inv-desktop-table th:last-child,
-  .inv-desktop-table td:last-child { padding-right: 14px; }
-  .inv-desktop-table .inv-col-code { min-width: 118px; }
-  .inv-desktop-table .inv-col-ref { min-width: 130px; max-width: 185px; }
-  .inv-product-reference { max-width: 175px; }
-  .inv-desktop-table td.tabular-nums,
-  .inv-desktop-table th.text-right { min-width: 94px; }
-  .inv-desktop-table .mobile-touch-controls { gap: 4px; }
+  .inv-desktop-table td:last-child { padding-right: 8px; }
+  .inv-desktop-table .inv-col-code { max-width: 108px; }
+  .inv-desktop-table .inv-col-ref { max-width: 90px; }
+  .inv-desktop-table .inv-col-product { padding-left: 10px; padding-right: 10px; }
+  .inv-product-code { max-width: 102px; }
+  .inv-product-reference { max-width: 84px; }
+  .inv-desktop-table .inv-actions-group,
+  .inv-desktop-table .mobile-touch-controls { gap: 1px !important; }
+  .inv-desktop-table .inv-actions-group button,
+  .inv-desktop-table .mobile-touch-controls button { width: 18px !important; height: 18px !important; min-width: 18px !important; min-height: 18px !important; }
+  .inv-desktop-table .inv-actions-group button svg,
+  .inv-desktop-table .mobile-touch-controls button svg { width: 12px !important; height: 12px !important; }
 }
 @media (min-width: 1680px) {
-  .inv-desktop-table th { padding: 6px 16px; }
-  .inv-desktop-table td { padding: 2px 16px; }
-  .inv-desktop-table .inv-col-code { min-width: 136px; }
-  .inv-desktop-table .inv-col-ref { min-width: 170px; max-width: 230px; }
-  .inv-product-reference { max-width: 215px; }
-  .inv-desktop-table td.tabular-nums,
-  .inv-desktop-table th.text-right { min-width: 118px; }
-  .inv-desktop-table .mobile-touch-controls { gap: 6px; }
+  .inv-desktop-table th { padding: 5px 8px; }
+  .inv-desktop-table td { padding: 2px 8px; }
+  .inv-desktop-table .inv-col-code { max-width: 128px; }
+  .inv-desktop-table .inv-col-ref { max-width: 116px; }
+  .inv-product-code { max-width: 120px; }
+  .inv-product-reference { max-width: 110px; }
+  .inv-desktop-table .inv-actions-group,
+  .inv-desktop-table .mobile-touch-controls { gap: 2px !important; }
+}
+
+/* Exact cash payment turns Register Sale button green */
+.sale-checkout-btn[data-exact-cash="true"]:not(:disabled) {
+  background-color: #059669 !important;
+  border-color: #059669 !important;
+  color: #ffffff !important;
+  box-shadow: 0 4px 12px -2px rgba(5, 150, 105, 0.35);
+}
+.sale-checkout-btn[data-exact-cash="true"]:not(:disabled):hover {
+  background-color: #047857 !important;
+  border-color: #047857 !important;
+}
+.sale-checkout-btn[data-exact-cash="true"]:not(:disabled):focus-visible {
+  outline: 2px solid #10b981;
+  outline-offset: 2px;
+}
+.dark .sale-checkout-btn[data-exact-cash="true"]:not(:disabled) {
+  background-color: #059669 !important;
+  border-color: #10b981 !important;
+  color: #ffffff !important;
+  box-shadow: 0 4px 14px -2px rgba(16, 185, 129, 0.35);
+}
+.dark .sale-checkout-btn[data-exact-cash="true"]:not(:disabled):hover {
+  background-color: #047857 !important;
+  border-color: #10b981 !important;
+}
+
+/* Clear focus ring when navigating receipt dialog buttons with arrow keys */
+.pos-receipt-dialog .pos-receipt-action-btn:focus,
+.pos-receipt-dialog .pos-receipt-action-btn:focus-visible {
+  outline: 2px solid hsl(var(--primary));
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px hsl(var(--primary) / 0.18);
+}
+
+/* Held sales numeric shortcut badge */
+.held-sales-dialog:focus {
+  outline: none;
+}
+.held-sale-number-badge {
+  min-width: 1.5rem;
+  height: 1.5rem;
+  padding-inline: 0.375rem;
 }
 @media (max-width: 1023px) {
   .pos-sale .sale-cart .sale-cart-col-code { display: none; }

@@ -300,6 +300,10 @@ export class DesktopLedger {
           if (!result[column]) throw new Error('La descarga tiene una referencia incompleta.');
         }
       }
+      if (table === 'bitacora_actividad' && row.entidad === 'cliente' && row.entidad_id !== null && row.entidad_id !== undefined) {
+        const mappedCustomer = localIds.get('clientes:' + row.entidad_id);
+        if (mappedCustomer) result.entidad_id = mappedCustomer;
+      }
       return result;
     });
     return { translated, bindings, resetIdentityTables, resetAll: Boolean(resetAll) };

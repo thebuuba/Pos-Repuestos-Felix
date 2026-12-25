@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, CirclePause, Clock, Pencil, Play, Search, Trash2, X } from "lucide-react";
+import { cn } from "../../lib/utils.js";
 import { formatMoney } from "../../lib/format.js";
 import { formatDateTime, formatTime } from "../../lib/accounts.js";
 import { businessDay } from "../../lib/sales-analytics.js";
@@ -44,18 +45,37 @@ export function HeldSalesDialog({
   const [editingId, setEditingId] = useState(null);
   const [draftName, setDraftName] = useState("");
   const [pendingDelete, setPendingDelete] = useState(null);
+  const [pendingNumber, setPendingNumber] = useState("");
   const inputRef = useRef(null);
   const searchRef = useRef(null);
+  const dialogRef = useRef(null);
   const listRef = useRef(null);
   const skipReturnFocusRef = useRef(false);
+  const numberBufferRef = useRef("");
+  const numberTimerRef = useRef(null);
+  const filteredRef = useRef([]);
+  const resumeRef = useRef(null);
+  const openRef = useRef(open);
+  openRef.current = open;
+
+  const clearNumberSelection = useCallback(() => {
+    if (numberTimerRef.current) {
+      window.clearTimeout(numberTimerRef.current);
+      numberTimerRef.current = null;
+    }
+    numberBufferRef.current = "";
+    setPendingNumber("");
+  }, []);
 
   useEffect(() => {
     if (!open) {
+      clearNumberSelection();
       setEditingId(null);
       setDraftName("");
       setSearchQuery("");
       return;
     }
+    clearNumberSelection();
     skipReturnFocusRef.current = false;
     setHoldName(activeHoldLabel || "");
     setSearchQuery("");
@@ -66,10 +86,17 @@ export function HeldSalesDialog({
       });
     } else if (heldSales.length > 0) {
       requestAnimationFrame(() => {
-        searchRef.current?.focus();
+        dialogRef.current?.focus();
       });
     }
-  }, [open, activeHoldLabel, hasCurrentItems]);
+  }, [open, activeHoldLabel, hasCurrentItems, clearNumberSelection]);
+
+  useEffect(() => () => {
+    if (numberTimerRef.current) {
+      window.clearTimeout(numberTimerRef.current);
+      numberTimerRef.current = null;
+    }
+  }, []);
 
   const filteredHeldSales = useMemo(() => {
     const clean = normalizeSearchText(searchQuery);
@@ -110,19 +137,129 @@ export function HeldSalesDialog({
     }
     setEditingId(null);
     setDraftName("");
+    requestAnimationFrame(() => dialogRef.current?.focus());
   }
 
   async function handleResume(id) {
     if (busy) return;
+    clearNumberSelection();
     skipReturnFocusRef.current = true;
     const ok = await onResume(id);
     if (ok) onOpenChange(false);
+  }
+
+  filteredRef.current = filteredHeldSales;
+  resumeRef.current = handleResume;
+  const pendingNumberIndex = pendingNumber ? Number(pendingNumber) - 1 : -1;
+  const listSignature = filteredHeldSales.map((entry) => entry.id).join(",");
+
+  useEffect(() => {
+    clearNumberSelection();
+  }, [listSignature, searchQuery, editingId, pendingDelete, busy, clearNumberSelection]);
+
+  function handleDialogKeyDown(e) {
+    if (busy || editingId !== null || pendingDelete || filteredHeldSales.length === 0) return;
+    if (e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return;
+    const target = e.target;
+    const inEditable =
+      target instanceof HTMLElement &&
+      (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
+    if (inEditable) return;
+
+    if (e.key === "ArrowDown" && target === dialogRef.current) {
+      const firstAction = listRef.current?.querySelector("[data-row-primary-action]");
+      if (firstAction instanceof HTMLElement) {
+        e.preventDefault();
+        firstAction.focus();
+      }
+      return;
+    }
+    if (e.key === "/") {
+      e.preventDefault();
+      clearNumberSelection();
+      searchRef.current?.focus();
+      return;
+    }
+    if (e.key === "Escape" && numberBufferRef.current) {
+      e.preventDefault();
+      e.stopPropagation();
+      clearNumberSelection();
+      return;
+    }
+    if (e.key === "Enter" && numberBufferRef.current) {
+      const idx = Number(numberBufferRef.current) - 1;
+      if (idx >= 0 && idx < filteredHeldSales.length) {
+        e.preventDefault();
+        e.stopPropagation();
+        const targetId = filteredHeldSales[idx].id;
+        clearNumberSelection();
+        handleResume(targetId);
+        return;
+      }
+    }
+    if (/^[0-9]$/.test(e.key)) {
+      if (e.repeat) {
+        e.preventDefault();
+        return;
+      }
+      const digit = e.key;
+      const len = filteredHeldSales.length;
+      const trySequence = (seq) => {
+        const num = Number(seq);
+        if (num < 1 || num > len) return false;
+        e.preventDefault();
+        e.stopPropagation();
+        const targetId = filteredHeldSales[num - 1].id;
+        if (numberTimerRef.current) {
+          window.clearTimeout(numberTimerRef.current);
+          numberTimerRef.current = null;
+        }
+        if (num * 10 > len) {
+          clearNumberSelection();
+          handleResume(targetId);
+        } else {
+          numberBufferRef.current = seq;
+          setPendingNumber(seq);
+          numberTimerRef.current = window.setTimeout(() => {
+            clearNumberSelection();
+            if (!openRef.current) return;
+            if (filteredRef.current.some((entry) => entry.id === targetId)) {
+              resumeRef.current?.(targetId);
+            }
+          }, 420);
+        }
+        return true;
+      };
+      const combined = numberBufferRef.current + digit;
+      if (trySequence(combined)) return;
+      if (numberBufferRef.current) {
+        clearNumberSelection();
+        if (trySequence(digit)) return;
+      }
+      return;
+    }
+    // Typing a letter directly from the dialog opens search seamlessly without losing the keystroke
+    if (e.key.length === 1 && /\p{L}/u.test(e.key) && searchRef.current) {
+      e.preventDefault();
+      clearNumberSelection();
+      setSearchQuery((prev) => prev + e.key);
+      searchRef.current.focus();
+    }
   }
 
   return (
     <>
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        ref={dialogRef}
+        tabIndex={-1}
+        onOpenAutoFocus={(event) => {
+          if (!hasCurrentItems && heldSales.length > 0 && dialogRef.current) {
+            event.preventDefault();
+            dialogRef.current.focus();
+          }
+        }}
+        onKeyDown={handleDialogKeyDown}
         onCloseAutoFocus={(event) => {
           if (skipReturnFocusRef.current) {
             event.preventDefault();
@@ -166,6 +303,7 @@ export function HeldSalesDialog({
                   ref={inputRef}
                   disabled={busy}
                   value={holdName}
+                  onFocus={clearNumberSelection}
                   onChange={(e) => setHoldName(e.target.value)}
                   placeholder={
                     customer && !customer.isCashCustomer
@@ -187,7 +325,20 @@ export function HeldSalesDialog({
           {heldSales.length > 0 && (
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-                <span>En pausa</span>
+                <div className="flex items-center gap-2 min-w-0">
+                  <span>En pausa</span>
+                  {pendingNumber ? (
+                    <span className="rounded bg-accent px-1.5 py-0.5 font-mono text-[11px] font-semibold text-primary">
+                      {`Retomando #${pendingNumber}…`}
+                    </span>
+                  ) : filteredHeldSales.length > 0 && (
+                    <span className="sale-keyboard-hint text-[11px] text-muted-foreground/80">
+                      {filteredHeldSales.length === 1
+                        ? "Pulsa 1 para retomar"
+                        : `Pulsa 1–${filteredHeldSales.length} para retomar`}
+                    </span>
+                  )}
+                </div>
                 <span className="shrink-0 tabular-nums">
                   {searchQuery.trim()
                     ? `${filteredHeldSales.length} de ${heldSales.length} ${heldSales.length === 1 ? "venta" : "ventas"}`
@@ -204,6 +355,7 @@ export function HeldSalesDialog({
                   type="text"
                   disabled={busy}
                   value={searchQuery}
+                  onFocus={clearNumberSelection}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Escape" && searchQuery) {
@@ -252,7 +404,9 @@ export function HeldSalesDialog({
             </p>
           ) : (
             <ul ref={listRef} className="held-sales-list space-y-1.5 overflow-y-auto pr-0.5" data-arrow-list>
-              {filteredHeldSales.map((entry) => {
+              {filteredHeldSales.map((entry, index) => {
+                const rowNumber = index + 1;
+                const isPendingNumber = pendingNumberIndex === index;
                 const displayName = entry.label || entry.customerName || "Cliente Contado";
                 const showCustomerSub =
                   entry.label &&
@@ -270,7 +424,11 @@ export function HeldSalesDialog({
                   <li
                     key={entry.id}
                     data-arrow-row
-                    className="held-sale-row min-w-0 rounded-lg border border-border bg-card px-2.5 py-2 text-sm"
+                    data-hold-index={rowNumber}
+                    className={cn(
+                      "held-sale-row min-w-0 rounded-lg border bg-card px-2.5 py-2 text-sm transition-colors",
+                      isPendingNumber ? "border-primary bg-accent" : "border-border",
+                    )}
                   >
                     {isEditing ? (
                       <form
@@ -287,8 +445,10 @@ export function HeldSalesDialog({
                           onChange={(e) => setDraftName(e.target.value)}
                           onKeyDown={(e) => {
                             if (e.key === "Escape") {
+                              e.stopPropagation();
                               setEditingId(null);
                               setDraftName("");
+                              requestAnimationFrame(() => dialogRef.current?.focus());
                             }
                           }}
                           aria-label="Nuevo nombre de venta en espera"
@@ -314,6 +474,7 @@ export function HeldSalesDialog({
                           onClick={() => {
                             setEditingId(null);
                             setDraftName("");
+                            requestAnimationFrame(() => dialogRef.current?.focus());
                           }}
                         >
                           <X className="h-4 w-4" />
@@ -321,7 +482,20 @@ export function HeldSalesDialog({
                       </form>
                     ) : (
                       <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-2.5">
-                        <div className="min-w-0 flex-1 leading-tight">
+                        <div className="flex min-w-0 flex-1 items-start gap-2 leading-tight">
+                          <span
+                            data-hold-number={rowNumber}
+                            aria-label={`Número ${rowNumber}`}
+                            className={cn(
+                              "held-sale-number-badge mt-0.5 flex shrink-0 items-center justify-center rounded-md font-mono text-xs font-bold tabular-nums transition-colors",
+                              isPendingNumber
+                                ? "bg-primary text-primary-foreground"
+                                : "bg-muted text-foreground",
+                            )}
+                          >
+                            {rowNumber}
+                          </span>
+                          <div className="min-w-0 flex-1">
                           <div className="flex min-w-0 items-center gap-1.5">
                             <p className="truncate text-[13px] font-medium text-foreground">{displayName}</p>
                             {isActiveInCart && (
@@ -346,6 +520,7 @@ export function HeldSalesDialog({
                             )}
                             {showCustomerSub && <span className="truncate">{entry.customerName}</span>}
                             {entry.createdBy && <span className="truncate">{entry.createdBy}</span>}
+                          </div>
                           </div>
                         </div>
                         <div className="held-sale-actions flex shrink-0 items-center justify-end gap-1">

@@ -26,6 +26,7 @@ const billingFields = { itbisRate: 'itbisPorcentaje', rounding: 'redondeo', defa
   printer: 'formatoImpresion', ticketFooter: 'pieTicket', allowNegativeStock: 'permitirStockNegativo', dailyGoal: 'metaDiaria' };
 const contactFields = { name: 'nombre', rnc: 'rnc', phone: 'tel', email: 'correo' };
 const customerFields = { ...contactFields, address: 'direccion', creditLimit: 'limiteCredito' };
+const customerWriteFields = { ...customerFields, allowsCredit: 'permiteCredito' };
 const supplierFields = { ...contactFields, contact: 'contacto', creditDays: 'diasCredito', formulaId: 'formulaId' };
 const localId = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -443,7 +444,7 @@ function actions(client) {
         window.clearTimeout(timer);
       }
     },
-    saveCustomer: record('clientes', c => writeFields(c, customerFields)), deleteCustomer: record('clientes'),
+    saveCustomer: record('clientes', c => writeFields(c, customerWriteFields)), deleteCustomer: record('clientes'),
     saveSupplier: record('suplidores', s => writeFields(s, supplierFields)), deleteSupplier: record('suplidores'),
     saveFormula: record('formulas', f => ({ nombre: f.name, factorCosto: f.costFactor,
       recargo1: f.margins.p1, recargo2: f.margins.p2, recargo3: f.margins.p3 })), deleteFormula: record('formulas'),
@@ -587,7 +588,9 @@ export function OperationalStoreProvider({ client, children }) {
   const categories = useMemo(() => catalogCategories(rawState), [rawState?.catalogo, rawState?.productos]);
   const customers = useMemo(
     () => rawState?.clientes.map(c => ({ ...recordIdentity(c, databaseId), ...readFields(c, customerFields),
-      isCashCustomer: c.esContado, balance: c.deuda })) ?? [],
+      isCashCustomer: c.esContado,
+      allowsCredit: c.esContado ? false : (c.permiteCredito !== false),
+      balance: c.deuda })) ?? [],
     [rawState?.clientes, databaseId],
   );
   const suppliers = useMemo(

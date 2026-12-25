@@ -6,6 +6,7 @@ import { CURRENT_BACKUP_VERSION, tables, rows as exportRows } from '../pos/relat
 import {
   cashHeadFromBackup,
   extractCashBreakdownsFromBackup,
+  extractCustomerCreditPolicyFromBackup,
   extractOpeningOptionalBillsFromBackup,
   extractThemeColorFromBackup,
   isCashSyncOperation,
@@ -140,6 +141,19 @@ export class DesktopEngine {
     ) {
       snap.state.configuracion.colorTema = cachedThemeColor;
     }
+    const cachedCreditPolicy = this.ledger.get('customerCreditPolicy');
+    if (Array.isArray(snap?.state?.clientes) && cachedCreditPolicy && typeof cachedCreditPolicy === 'object') {
+      const checkLocalAudit = this.ledger.database.prepare(
+        "SELECT 1 FROM local_bitacora_actividad WHERE entidad='cliente' AND entidad_id=? AND accion='cliente_credito' LIMIT 1",
+      );
+      for (const customer of snap.state.clientes) {
+        if (customer.esContado) continue;
+        const cached = cachedCreditPolicy[String(customer.id)];
+        if (typeof cached === 'boolean' && !checkLocalAudit.get(String(customer.id))) {
+          customer.permiteCredito = cached;
+        }
+      }
+    }
     return { ...snap, desktop: this.status() };
   }
   async productMovements(productId, role = 'dueno') {
@@ -233,6 +247,17 @@ export class DesktopEngine {
       ? download.cashBreakdowns
       : extractCashBreakdownsFromBackup(download.backup);
     this.ledger.set('cashBreakdowns', cashBreakdowns);
+    const rawCreditPolicy = download.customerCreditPolicy && typeof download.customerCreditPolicy === 'object'
+      ? download.customerCreditPolicy
+      : extractCustomerCreditPolicyFromBackup(download.backup);
+    const translatedCreditPolicy = {};
+    for (const [remoteId, allows] of Object.entries(rawCreditPolicy)) {
+      if (typeof allows !== 'boolean') continue;
+      const localRow = this.ledger.database.prepare('SELECT local_id FROM identities WHERE table_name=? AND remote_id=?').get('clientes', Number(remoteId));
+      const key = localRow ? String(localRow.local_id) : String(remoteId);
+      translatedCreditPolicy[key] = allows;
+    }
+    this.ledger.set('customerCreditPolicy', translatedCreditPolicy);
     this.ledger.set('lastSync', new Date().toISOString());
   }
   async write(method, path, body, operationId, actor, options = {}) {
@@ -264,6 +289,7 @@ export class DesktopEngine {
       const writeContext = {
         occurredAt,
         allowNcf: false,
+        customerCreditPolicy: this.ledger.get('customerCreditPolicy') || null,
         ...(Number.isSafeInteger(options.deltaBaseRevision) ? { deltaBaseRevision: options.deltaBaseRevision } : {}),
         ...(options.compact ? { compact: true } : {}),
       };
@@ -295,6 +321,12 @@ export class DesktopEngine {
           }
           if (method === 'PUT' && path === '/api/configuracion' && typeof response.result?.colorTema === 'string') {
             this.ledger.set('themeColor', response.result.colorTema);
+          }
+          if ((method === 'POST' || method === 'PUT') && /^\/api\/clientes(?:\/\d+)?$/.test(path) && typeof response.result?.permiteCredito === 'boolean') {
+            const currentPolicy = this.ledger.get('customerCreditPolicy');
+            const nextPolicy = currentPolicy && typeof currentPolicy === 'object' ? { ...currentPolicy } : {};
+            nextPolicy[String(response.result.id)] = response.result.permiteCredito;
+            this.ledger.set('customerCreditPolicy', nextPolicy);
           }
         });
       } catch (error) {

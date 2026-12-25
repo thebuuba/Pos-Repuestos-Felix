@@ -979,10 +979,13 @@ export function OperationalPointOfSalePage() {
                   customers={customers}
                   customerId={customerId}
                   onCustomerChange={(id) => {
+                    const picked = customers.find((c) => c.id === id);
                     setCustomerId(id);
                     if (id === cashCustomer?.id) {
                       setCondition("contado");
                       setComprobante("B02");
+                    } else if (picked && picked.allowsCredit === false) {
+                      setCondition("contado");
                     } else {
                       setCondition("credito");
                       if (!isTouchMobile()) {

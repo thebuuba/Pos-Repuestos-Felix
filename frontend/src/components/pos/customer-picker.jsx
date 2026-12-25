@@ -47,6 +47,7 @@ export function CustomerPicker({
   const [newPhone, setNewPhone] = useState("");
   const [newRnc, setNewRnc] = useState("");
   const [newAddress, setNewAddress] = useState("");
+  const [newAllowsCredit, setNewAllowsCredit] = useState(true);
   const [newLimit, setNewLimit] = useState("");
   const [switchToCredit, setSwitchToCredit] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -116,6 +117,7 @@ export function CustomerPicker({
     setNewPhone("");
     setNewRnc("");
     setNewAddress("");
+    setNewAllowsCredit(true);
     setNewLimit("");
     setSwitchToCredit(true);
     setCreateError(null);
@@ -139,6 +141,7 @@ export function CustomerPicker({
     setSaving(true);
     setCreateError(null);
     try {
+      const effectiveSwitchToCredit = (!isOwner || newAllowsCredit) && switchToCredit;
       const dto = {
         id: crypto.randomUUID(),
         databaseId: runtime.databaseId,
@@ -147,18 +150,23 @@ export function CustomerPicker({
         phone: newPhone.trim(),
         email: "",
         address: newAddress.trim(),
-        ...(isOwner ? { creditLimit: cleanLimit === "" ? null : cleanLimit } : {}),
+        ...(isOwner
+          ? {
+              ...(!newAllowsCredit ? { allowsCredit: false } : {}),
+              creditLimit: cleanLimit === "" ? null : cleanLimit,
+            }
+          : {}),
       };
       const response = await saveCustomer(dto);
       const createdId = Number(response?.result?.id);
       if (Number.isSafeInteger(createdId) && createdId > 0) {
         onCustomerChange?.(createdId);
       }
-      onConditionChange?.(switchToCredit ? "credito" : "contado");
+      onConditionChange?.(effectiveSwitchToCredit ? "credito" : "contado");
       setCreateOpen(false);
       setQuery("");
-      ue.success(switchToCredit ? "Cliente agregado · venta a crédito" : "Cliente agregado", {
-        description: switchToCredit
+      ue.success(effectiveSwitchToCredit ? "Cliente agregado · venta a crédito" : "Cliente agregado", {
+        description: effectiveSwitchToCredit
           ? `${cleanName} · Al registrar la venta pasará directo a Cuentas x cobrar.`
           : cleanName,
       });
@@ -277,6 +285,7 @@ export function CustomerPicker({
                 const sub = [
                   c.rnc && `RNC ${c.rnc}`,
                   c.phone,
+                  !c.isCashCustomer && c.allowsCredit === false && "Solo contado",
                   !c.isCashCustomer && c.balance > 0 && `Debe ${formatMoney(c.balance)}`,
                 ]
                   .filter(Boolean)
@@ -370,23 +379,42 @@ export function CustomerPicker({
               />
             </Field>
             {isOwner && (
-              <Field
-                label="Límite de crédito (opcional)"
-                htmlFor="quick-customer-limit"
-                hint="Déjalo vacío o en 0 para crédito abierto sin bloqueo."
-              >
-                <Input
-                  id="quick-customer-limit"
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  disabled={saving}
-                  value={newLimit}
-                  onChange={(e) => setNewLimit(e.target.value)}
-                  placeholder="Sin límite"
-                  className={inputClass}
-                />
-              </Field>
+              <>
+                <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-border bg-muted/40 px-3.5 py-3">
+                  <div>
+                    <p className="text-sm font-medium">Autorizar crédito (fiado)</p>
+                    <p className="text-xs text-muted-foreground">
+                      Desactívalo si este cliente solo puede comprar al contado.
+                    </p>
+                  </div>
+                  <Switch
+                    disabled={saving}
+                    checked={newAllowsCredit}
+                    onCheckedChange={(checked) => {
+                      const next = Boolean(checked);
+                      setNewAllowsCredit(next);
+                      if (!next) setSwitchToCredit(false);
+                    }}
+                  />
+                </label>
+                <Field
+                  label="Límite de crédito (opcional)"
+                  htmlFor="quick-customer-limit"
+                  hint={!newAllowsCredit ? "Activa el crédito arriba para asignar un tope." : "Déjalo vacío o en 0 para crédito abierto sin bloqueo."}
+                >
+                  <Input
+                    id="quick-customer-limit"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    disabled={saving || !newAllowsCredit}
+                    value={newLimit}
+                    onChange={(e) => setNewLimit(e.target.value)}
+                    placeholder={!newAllowsCredit ? "Solo contado" : "Sin límite"}
+                    className={inputClass}
+                  />
+                </Field>
+              </>
             )}
             <label className="flex items-center justify-between gap-3 rounded-xl border border-border bg-muted/40 px-3.5 py-3">
               <div>
@@ -395,7 +423,11 @@ export function CustomerPicker({
                   Al registrar la venta pasará directo a Cuentas x cobrar.
                 </p>
               </div>
-              <Switch disabled={saving} checked={switchToCredit} onCheckedChange={setSwitchToCredit} />
+              <Switch
+                disabled={saving || (isOwner && !newAllowsCredit)}
+                checked={(!isOwner || newAllowsCredit) && switchToCredit}
+                onCheckedChange={setSwitchToCredit}
+              />
             </label>
             {createError && (
               <p role="alert" className="text-xs font-medium text-destructive">

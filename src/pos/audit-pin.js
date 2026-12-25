@@ -2,7 +2,7 @@ import { pbkdf2Sync, randomBytes, timingSafeEqual } from 'node:crypto';
 import { OperationError, fail } from './operation-fields.js';
 import { normalizeRole } from './roles.js';
 import { formatCashBreakdown, formatOptionalOpeningBillsDetalle, normalizeCashBreakdown } from './cash-operations.js';
-import { formatThemeColorDetalle } from './contact-operations.js';
+import { formatCustomerCreditDetalle, formatThemeColorDetalle } from './contact-operations.js';
 
 const PIN_PATTERN = /^\d{4,8}$/;
 const PBKDF2_ITERATIONS = 60000;
@@ -542,6 +542,18 @@ export async function buildAuditForOperation(client, method, path, body, result,
     const labels = { clientes: 'cliente', suplidores: 'suplidor', formulas: 'fórmula' };
     const label = labels[resName];
     const verb = restored ? 'Restauró' : method === 'DELETE' ? 'Eliminó' : method === 'PUT' ? 'Editó' : 'Creó';
+    if (resName === 'clientes' && !restored && method !== 'DELETE' && typeof result?.permiteCredito === 'boolean') {
+      return {
+        ...base,
+        modulo: 'clientes',
+        accion: 'cliente_credito',
+        severidad: result.permiteCredito ? 'info' : 'aviso',
+        entidad: 'cliente',
+        entidadId: result?.id ?? null,
+        resumen: `${verb} cliente${body.nombre ? ` «${body.nombre}»` : ` #${result?.id}`} (${result.permiteCredito ? 'crédito habilitado' : 'solo contado'})`,
+        detalle: formatCustomerCreditDetalle(result.permiteCredito),
+      };
+    }
     return {
       ...base,
       modulo: resName === 'formulas' ? 'configuracion' : resName,

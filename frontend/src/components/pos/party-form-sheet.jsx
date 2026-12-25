@@ -15,6 +15,7 @@ import { SelectValue } from "../ui/select.jsx";
 import { SelectContent } from "../ui/select.jsx";
 import { SelectItem } from "../ui/select.jsx";
 import { Input } from "../ui/input.jsx";
+import { Switch } from "../ui/switch.jsx";
 import { Button } from "../ui/button.jsx";
 import { useEffect } from "react";
 import { useState, useRef } from "react";
@@ -42,7 +43,11 @@ function PartyFormSheet({
       retry.current = null;
     }
   }, [open]);
-  const missing = fields.filter((f) => f.required && !values[f.key]?.trim());
+  const missing = fields.filter((f) => {
+    if (!f.required) return false;
+    const val = values[f.key];
+    return typeof val === "string" ? !val.trim() : !val;
+  });
   return (
     <Dialog open={open} onOpenChange={value => { if (!busy.current) onOpenChange(value); }}>
       <DialogContent
@@ -55,57 +60,92 @@ function PartyFormSheet({
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
         <fieldset disabled={sending || !!retry.current} className="grid min-w-0 gap-3 sm:grid-cols-2">
-          {fields.map((f, i) => (
-            <Field
-              htmlFor={"party-" + f.key}
-              label={f.label}
-              hint={f.hint}
-              className={f.fullWidth || f.key === "name" || f.key === "address" || f.span === 2
-                ? "min-w-0 sm:col-span-2"
-                : "min-w-0"}
-              error={tried && missing.includes(f) ? "Requerido" : undefined}
-              key={f.key}
-            >
-              {f.type === "select" ? (
-                <Select
-                  disabled={sending || !!retry.current}
-                  value={values[f.key]}
-                  onValueChange={(v) =>
-                    setValues((s) => ({
-                      ...s,
-                      [f.key]: v,
-                    }))
-                  }
+          {fields.map((f, i) => {
+            const fieldDisabled = sending || !!retry.current || Boolean(f.disabledWhen?.(values));
+            if (f.type === "switch") {
+              return (
+                <label
+                  htmlFor={"party-" + f.key}
+                  className={f.fullWidth || f.span === 2
+                    ? "flex min-w-0 cursor-pointer items-center justify-between gap-3 rounded-xl border border-border bg-muted/40 px-3.5 py-3 sm:col-span-2"
+                    : "flex min-w-0 cursor-pointer items-center justify-between gap-3 rounded-xl border border-border bg-muted/40 px-3.5 py-3"}
+                  key={f.key}
                 >
-                  <SelectTrigger id={"party-" + f.key} className={inputClass}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {f.options?.map((o) => (
-                      <SelectItem value={o.value} key={o.value}>
-                        {o.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              ) : (
-                <Input
-                  id={"party-" + f.key}
-                  type={f.type === "number" ? "number" : "text"}
-                  value={values[f.key] ?? ""}
-                  onChange={(e) =>
-                    setValues((s) => ({
-                      ...s,
-                      [f.key]: e.target.value,
-                    }))
-                  }
-                  placeholder={f.placeholder}
-                  className={inputClass}
-                  autoFocus={i === 0}
-                />
-              )}
-            </Field>
-          ))}
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-foreground">{f.label}</p>
+                    {f.hint && (
+                      <p className="text-xs text-muted-foreground">{f.hint}</p>
+                    )}
+                  </div>
+                  <Switch
+                    id={"party-" + f.key}
+                    aria-label={f.label}
+                    disabled={fieldDisabled}
+                    checked={Boolean(values[f.key])}
+                    onCheckedChange={(checked) =>
+                      setValues((s) => ({
+                        ...s,
+                        [f.key]: Boolean(checked),
+                      }))
+                    }
+                  />
+                </label>
+              );
+            }
+            const fieldHint = typeof f.hint === "function" ? f.hint(values) : f.hint;
+            return (
+              <Field
+                htmlFor={"party-" + f.key}
+                label={f.label}
+                hint={fieldHint}
+                className={f.fullWidth || f.key === "name" || f.span === 2 || (f.key === "address" && f.span !== 1)
+                  ? "min-w-0 sm:col-span-2"
+                  : "min-w-0"}
+                error={tried && missing.includes(f) ? "Requerido" : undefined}
+                key={f.key}
+              >
+                {f.type === "select" ? (
+                  <Select
+                    disabled={fieldDisabled}
+                    value={values[f.key]}
+                    onValueChange={(v) =>
+                      setValues((s) => ({
+                        ...s,
+                        [f.key]: v,
+                      }))
+                    }
+                  >
+                    <SelectTrigger id={"party-" + f.key} className={inputClass}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {f.options?.map((o) => (
+                        <SelectItem value={o.value} key={o.value}>
+                          {o.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                ) : (
+                  <Input
+                    id={"party-" + f.key}
+                    type={f.type === "number" ? "number" : "text"}
+                    disabled={fieldDisabled}
+                    value={values[f.key] ?? ""}
+                    onChange={(e) =>
+                      setValues((s) => ({
+                        ...s,
+                        [f.key]: e.target.value,
+                      }))
+                    }
+                    placeholder={fieldDisabled && f.disabledPlaceholder ? f.disabledPlaceholder : f.placeholder}
+                    className={inputClass}
+                    autoFocus={i === 0}
+                  />
+                )}
+              </Field>
+            );
+          })}
         </fieldset>
         {error && <p role="alert" className="break-words text-sm text-primary">{error}</p>}
         <DialogFooter className="gap-2 border-t border-border pt-4 sm:space-x-0">
