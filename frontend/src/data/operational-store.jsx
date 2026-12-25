@@ -200,7 +200,7 @@ function presentCashState(caja, abonos, sales, purchases) {
       : (purchaseLabels.get(a.compraId) ?? `Compra #${a.compraId}`);
     const adj = Number(a.ajusteCentavos ?? 0) || 0;
     const cashAmount = Math.round(((Number(a.monto) || 0) + adj) * 100) / 100;
-    const adjNote = adj !== 0 ? `ajuste ${adj > 0 ? '+' : '−'}RD$ ${Math.abs(adj).toFixed(2)}` : '';
+    const adjNote = adj !== 0 ? `ajuste ${adj > 0 ? '+' : '−'}${Math.abs(adj).toFixed(2)}` : '';
     const detail = [a.referencia, a.nota, adjNote].filter(Boolean).join(' · ');
     return {
       id: 'abono-' + a.id,

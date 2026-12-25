@@ -258,7 +258,7 @@ function PaymentDialog({
         )}
 
         <Field
-          label={isMulti ? "Monto total a aplicar RD$" : "Monto a abonar RD$"}
+          label={isMulti ? "Monto total a aplicar" : "Monto a abonar"}
           error={
             tooHigh
               ? "No puede ser mayor que el balance"
@@ -358,7 +358,7 @@ function PaymentDialog({
                 <div className="flex items-center justify-between gap-2">
                   <p className="truncate font-semibold text-amber-800 tabular-nums dark:text-amber-300">
                     {usingCentAdjustment
-                      ? `Caja: ${formatCashMoney(cashAmount)} · Balance final: RD$ 0.00`
+                      ? `Caja: ${formatCashMoney(cashAmount)} · Balance final: 0.00`
                       : "Ajuste de centavos en efectivo (caja sin centavos)"}
                   </p>
                   {usingCentAdjustment && (

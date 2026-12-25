@@ -80,7 +80,7 @@ async function newProduct(code, description) {
   const sheet = page.getByRole('dialog');
   await sheet.getByLabel('Código', { exact: true }).fill(code);
   await sheet.getByLabel('Nombre', { exact: true }).fill(description);
-  await sheet.getByLabel('Costo base RD$', { exact: true }).fill('95.50');
+  await sheet.getByLabel('Costo base', { exact: true }).fill('95.50');
   await sheet.getByLabel('Existencia', { exact: true }).fill('10');
   await sheet.getByLabel('Mínimo', { exact: true }).fill('3');
   await sheet.getByLabel('Precio 1 · Detalle', { exact: true }).fill('118.99');
@@ -129,7 +129,7 @@ test('rendered product form saves case-sensitive codes and reopens the exact cos
   assert.equal(upper.status, 200, await upper.clone().text());
   await openInventory();
   const sheet = await newProduct('ui-precision ', 'Código en minúsculas');
-  await sheet.getByLabel('Costo base RD$', { exact: true }).fill('12.3456');
+  await sheet.getByLabel('Costo base', { exact: true }).fill('12.3456');
   await sheet.getByLabel('Existencia', { exact: true }).fill('1.25');
   await sheet.getByLabel('Mínimo', { exact: true }).fill('0.50');
   await sheet.getByLabel('Precio 1 · Detalle', { exact: true }).fill('23.45');
@@ -144,15 +144,15 @@ test('rendered product form saves case-sensitive codes and reopens the exact cos
   await sheet.getByRole('button', { name: 'Cancelar', exact: true }).click();
   const row = page.getByRole('row').filter({ hasText: 'Código en mayúsculas' });
   await row.getByRole('button', { name: 'Editar', exact: true }).click();
-  await sheet.getByLabel('Costo base RD$', { exact: true }).waitFor();
-  assert.equal(await sheet.getByLabel('Costo base RD$', { exact: true }).inputValue(), '999999999999.9898');
+  await sheet.getByLabel('Costo base', { exact: true }).waitFor();
+  assert.equal(await sheet.getByLabel('Costo base', { exact: true }).inputValue(), '999999999999.9898');
   assert.equal(await sheet.getByLabel('Precio 2 · Por mayor', { exact: true }).inputValue(), '10.0030');
   await sheet.getByLabel('Nombre', { exact: true }).fill('Código editado');
   await sheet.getByRole('button', { name: 'Guardar cambios', exact: true }).click();
   await sheet.waitFor({ state: 'hidden', timeout: 5000 });
   await page.reload();
   await page.getByRole('row').filter({ hasText: 'Código editado' }).getByRole('button', { name: 'Editar', exact: true }).click();
-  assert.equal(await sheet.getByLabel('Costo base RD$', { exact: true }).inputValue(), '999999999999.9898');
+  assert.equal(await sheet.getByLabel('Costo base', { exact: true }).inputValue(), '999999999999.9898');
   assert.equal(await sheet.getByLabel('Precio 2 · Por mayor', { exact: true }).inputValue(), '10.0030');
   assert.equal((await confirmedProduct('UI-PRECISION')).notificarMinimo, false);
   await sheet.getByRole('button', { name: 'Cancelar', exact: true }).click();
@@ -180,7 +180,7 @@ for (const cost of [10, 0]) test('metadata-only edit preserves empty attributes 
 test('creating with blank optional attributes and zero amounts renders an empty ratio and progress', async () => {
   await openInventory();
   const sheet = await newProduct('UI-CEROS', 'Sin mínimo ni precios');
-  for (const label of ['Costo base RD$', 'Precio 1 · Detalle', 'Existencia', 'Mínimo']) {
+  for (const label of ['Costo base', 'Precio 1 · Detalle', 'Existencia', 'Mínimo']) {
     await sheet.getByLabel(label, { exact: true }).fill('0');
   }
   await sheet.getByRole('button', { name: 'Guardar artículo' }).click();

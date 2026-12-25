@@ -200,9 +200,9 @@ test('E2E v1.2.75: verificación integral de los 16 puntos de actualización en 
   await dropBtn.waitFor();
   const dropText = await dropBtn.innerText();
   const iDisp = dropText.indexOf('disp.');
-  const iCost = dropText.indexOf('C RD$');
-  const iMay = dropText.indexOf('May RD$');
-  const iDet = dropText.lastIndexOf('RD$');
+  const iCost = dropText.indexOf('C ');
+  const iMay = dropText.indexOf('May ');
+  const iDet = dropText.lastIndexOf('.');
   assert.ok(iDisp >= 0 && iCost > iDisp && iMay > iCost && iDet > iMay, `#4 búsqueda Ventas orden incorrecto: ${dropText}`);
   await dropBtn.click();
 
@@ -321,7 +321,7 @@ test('E2E v1.2.75: verificación integral de los 16 puntos de actualización en 
   await sheet.getByLabel(/Precio de lista/i).fill('53*2'); // también valida #8 (53*2=106) y luego Costo -> P/Mayor -> Detalle -> Guardar
   await page.keyboard.press('Enter');
   await assertFocusedLabel(/Costo base/i);
-  await sheet.getByLabel('Costo base RD$', { exact: true }).fill('106');
+  await sheet.getByLabel('Costo base', { exact: true }).fill('106');
   await page.keyboard.press('Enter');
   await assertFocusedLabel(/Por mayor/i);
   await sheet.getByLabel(/Por mayor/i).fill('140');

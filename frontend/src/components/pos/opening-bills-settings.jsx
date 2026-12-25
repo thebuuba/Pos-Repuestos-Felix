@@ -5,9 +5,9 @@ import { SectionCard } from "./section-card.jsx";
 import { Switch } from "../ui/switch.jsx";
 
 const OPTIONAL_BILLS = [
-  { value: 200, label: "Billete de RD$ 200", hint: "Opcional · inicia en 0 al abrir caja" },
-  { value: 1000, label: "Billete de RD$ 1,000", hint: "Opcional · inicia en 0 al abrir caja" },
-  { value: 2000, label: "Billete de RD$ 2,000", hint: "Opcional · inicia en 0 al abrir caja" },
+  { value: 200, label: "Billete de 200", hint: "Opcional · inicia en 0 al abrir caja" },
+  { value: 1000, label: "Billete de 1,000", hint: "Opcional · inicia en 0 al abrir caja" },
+  { value: 2000, label: "Billete de 2,000", hint: "Opcional · inicia en 0 al abrir caja" },
 ];
 
 export function OpeningBillsSettings({ settings, runtime, onUpdateSettings, className = "" }) {
@@ -34,8 +34,8 @@ export function OpeningBillsSettings({ settings, runtime, onUpdateSettings, clas
       });
       ue.success("Billetes de apertura actualizados", {
         description: next.length
-          ? `Activos en Abrir caja: ${next.map((v) => `RD$ ${v.toLocaleString("en-US")}`).join(", ")}.`
-          : "Solo se mostrarán las 6 denominaciones base (RD$ 10,600).",
+          ? `Activos en Abrir caja: ${next.map((v) => v.toLocaleString("en-US")).join(", ")}.`
+          : "Solo se mostrarán las 6 denominaciones base (10,600).",
       });
     } catch (cause) {
       setError(cause?.message || "No se pudo guardar la configuración de billetes.");
@@ -47,7 +47,7 @@ export function OpeningBillsSettings({ settings, runtime, onUpdateSettings, clas
   return (
     <SectionCard
       title="Billetes al abrir caja"
-      description="Base fija: RD$ 5, 10, 25, 50, 100 y 500 (RD$ 10,600). Activa papeletas adicionales solo si las usas al iniciar el turno."
+      description="Base fija: 5, 10, 25, 50, 100 y 500 (10,600). Activa papeletas adicionales solo si las usas al iniciar el turno."
       icon={Banknote}
       className={className}
       actions={

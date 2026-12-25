@@ -20,7 +20,7 @@ import {
   writeBarcodeLabelSettings,
 } from "../../data/barcode-labels.js";
 import { renderCode128Svg, sanitizeBarcodeText } from "../../lib/barcode-code128.js";
-import { formatUnitMoney } from "../../lib/format.js";
+import { formatNumber, formatUnitMoney } from "../../lib/format.js";
 import { searchTopProducts } from "../../data/product-search.js";
 import { ConfirmDialog } from "./confirm-dialog.jsx";
 
@@ -289,6 +289,9 @@ export function BarcodeLabelsDialog({
                         >
                           <span className="min-w-0 flex-1 truncate font-medium text-foreground">
                             {p.name}
+                          </span>
+                          <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
+                            {`Exist. ${formatNumber(p.stock)} · Mín. ${formatNumber(p.minStock ?? 0)}`}
                           </span>
                           <span className="shrink-0 font-mono text-muted-foreground">{p.code}</span>
                         </button>

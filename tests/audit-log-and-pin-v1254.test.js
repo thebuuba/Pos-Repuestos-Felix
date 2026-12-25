@@ -381,7 +381,7 @@ test('E2E navegador: Bitácora en Panel, activar PIN en Configuración, validaci
   await page.getByRole('switch', { name: /Recordar autorización/i }).click();
   await page.getByRole('button', { name: 'Confirmar PIN' }).click();
   await pinInput.waitFor({ state: 'hidden' });
-  await page.getByRole('table').getByText('RD$ 950.00').first().waitFor();
+  await page.getByRole('table').getByText('950.00').first().waitFor();
 
   // Badge "PIN libre ..." debe aparecer
   const lockBadge = page.getByRole('button', { name: /PIN libre .* Bloquear/i });

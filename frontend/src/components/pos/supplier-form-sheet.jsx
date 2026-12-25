@@ -438,7 +438,7 @@ function SupplierFormSheet({
               </div>
               {preview && !preview.error ? (
                 <div className="rounded-lg bg-card px-2.5 py-2 text-[11px] leading-relaxed text-muted-foreground tabular-nums">
-                  <span className="font-medium text-foreground">{"Ejemplo P/Lista RD$ 100:"}</span>
+                  <span className="font-medium text-foreground">{"Ejemplo P/Lista 100:"}</span>
                   {" Costo "}
                   <strong className="text-foreground">{formatMoney(preview.cost)}</strong>
                   {` · P/Mayor (${factorFromPercent(calcDraft.p2) || "×1"}) `}

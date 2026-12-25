@@ -86,7 +86,7 @@ test('real reports export a confirmed sale and versioned settings and formulas s
   await page.goto(origin + '/reportes');
   await page.getByRole('button', { name: 'Hoy', exact: true }).click();
   // Venta neta RD$ 100.00 - costo histórico congelado RD$ 40.00 = Ganancia bruta RD$ 60.00 (Margen 60.0%)
-  await page.getByText('RD$ 60.00').first().waitFor();
+  await page.getByText('60.00').first().waitFor();
   await page.getByText('Margen 60.0% sobre venta neta').waitFor();
   const search = page.getByLabel('Buscar facturas');
   await search.fill('inexistente');

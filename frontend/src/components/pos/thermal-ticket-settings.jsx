@@ -261,15 +261,15 @@ function ThermalTicketSettings({ printFormat = "Térmica 80 mm", business, foote
                 <div className="my-1 border-t border-dashed border-border" />
                 <div className="flex justify-between gap-2 font-bold">
                   <span>{"TOTAL"}</span>
-                  <span>{"RD$ 240.00"}</span>
+                  <span>{"$240.00"}</span>
                 </div>
                 <div className="flex justify-between gap-2">
                   <span>{"Recibido"}</span>
-                  <span>{"RD$ 315.00"}</span>
+                  <span>{"$315.00"}</span>
                 </div>
                 <div className="flex justify-between gap-2">
                   <span>{"Devuelta"}</span>
-                  <span>{"RD$ 75.00"}</span>
+                  <span>{"$75.00"}</span>
                 </div>
               </div>
             </div>

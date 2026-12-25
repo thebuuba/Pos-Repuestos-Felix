@@ -4,6 +4,7 @@ const cache = new WeakMap();
 const DIACRITICS_RE = /[\u0300-\u036f]/g;
 const SEPARATOR_RE = /[-\s/_]+/g;
 const WHITESPACE_RE = /\s+/;
+const PURE_ALPHA_RE = /^[a-z]+$/;
 const naturalCollator = new Intl.Collator('es', { numeric: true, sensitivity: 'base' });
 
 export function normalizeSearchText(value) {
@@ -13,6 +14,24 @@ export function normalizeSearchText(value) {
 
 export function compactSearchText(value) {
   return normalizeSearchText(value).replace(SEPARATOR_RE, '');
+}
+
+function isPureAlpha(token) {
+  return PURE_ALPHA_RE.test(token);
+}
+
+function isAsciiLetter(ch) {
+  return ch >= 'a' && ch <= 'z';
+}
+
+function containsAtWordStart(haystack, needle) {
+  if (!haystack || !needle) return false;
+  let pos = haystack.indexOf(needle);
+  while (pos !== -1) {
+    if (pos === 0 || !isAsciiLetter(haystack[pos - 1])) return true;
+    pos = haystack.indexOf(needle, pos + 1);
+  }
+  return false;
 }
 
 function isWordBoundaryChar(ch) {
@@ -88,6 +107,9 @@ export function indexedProducts(products) {
 }
 
 function tokenMatchesAll(entry, token, tokenCompact) {
+  if (isPureAlpha(token)) {
+    return containsAtWordStart(entry.allHaystack, token);
+  }
   if (entry.allHaystack.includes(token)) return true;
   if (tokenCompact) {
     if (
@@ -108,6 +130,15 @@ function tokenMatchesAll(entry, token, tokenCompact) {
 }
 
 function tokenMatchesCode(entry, token, tokenCompact) {
+  if (isPureAlpha(token)) {
+    if (containsAtWordStart(entry.codeLower, token)) return true;
+    if (entry.altLowers) {
+      for (let i = 0; i < entry.altLowers.length; i++) {
+        if (containsAtWordStart(entry.altLowers[i], token)) return true;
+      }
+    }
+    return false;
+  }
   if (entry.codeLower.includes(token) || (tokenCompact && entry.codeCompact.includes(tokenCompact))) return true;
   if (entry.altLowers) {
     for (let i = 0; i < entry.altLowers.length; i++) {
@@ -123,6 +154,12 @@ function tokenMatchesCode(entry, token, tokenCompact) {
 }
 
 function tokenMatchesName(entry, token, tokenCompact) {
+  if (isPureAlpha(token)) {
+    return (
+      containsAtWordStart(entry.nameLower, token) ||
+      Boolean(entry.brandLower && containsAtWordStart(entry.brandLower, token))
+    );
+  }
   return (
     entry.nameLower.includes(token) ||
     Boolean(entry.brandLower && entry.brandLower.includes(token)) ||
@@ -132,6 +169,9 @@ function tokenMatchesName(entry, token, tokenCompact) {
 
 function tokenMatchesReference(entry, token, tokenCompact) {
   if (!entry.refLower) return false;
+  if (isPureAlpha(token)) {
+    return containsAtWordStart(entry.refLower, token);
+  }
   return entry.refLower.includes(token) || Boolean(tokenCompact && entry.refCompact.includes(tokenCompact));
 }
 
@@ -188,37 +228,42 @@ function relevanceBucket(entry, parsed, scope = 'all') {
   if (!q) return 6;
   const p = entry.p;
   if (!matchTokensInScope(entry, tokens, tokenCompacts, scope)) return -1;
+  const allowQueryCompact = Boolean(qCompact) && !isPureAlpha(q);
 
   if (scope === 'all' || scope === 'code') {
     if (entry.code === raw || (p.altCodes && p.altCodes.includes(raw))) return 0;
     if (
       entry.codeLower === q ||
       (entry.altLowers && entry.altLowers.includes(q)) ||
-      (qCompact && (entry.codeCompact === qCompact || (entry.altCompacts && entry.altCompacts.includes(qCompact))))
+      (allowQueryCompact && (entry.codeCompact === qCompact || (entry.altCompacts && entry.altCompacts.includes(qCompact))))
     ) {
       return 1;
     }
   }
   if (scope === 'all' || scope === 'reference') {
-    if (entry.refLower && (entry.refLower === q || (qCompact && entry.refCompact === qCompact))) return 1;
+    if (entry.refLower && (entry.refLower === q || (allowQueryCompact && entry.refCompact === qCompact))) return 1;
   }
   if (scope === 'all' || scope === 'code') {
-    if (entry.codeLower.startsWith(q) || (qCompact && entry.codeCompact.startsWith(qCompact))) return 2;
+    if (entry.codeLower.startsWith(q) || (allowQueryCompact && entry.codeCompact.startsWith(qCompact))) return 2;
   }
   if (scope === 'all' || scope === 'reference') {
-    if (entry.refLower && (entry.refLower.startsWith(q) || (qCompact && entry.refCompact.startsWith(qCompact)))) return 2;
+    if (entry.refLower && (entry.refLower.startsWith(q) || (allowQueryCompact && entry.refCompact.startsWith(qCompact)))) return 2;
   }
   if (scope === 'all' || scope === 'name') {
     if (tokens.length === 1) {
       if (startsWithWord(entry.nameLower, q)) return 3;
-      if (entry.nameLower.startsWith(q) || (qCompact && entry.nameCompact.startsWith(qCompact))) return 4;
+      if (entry.nameLower.startsWith(q) || (allowQueryCompact && entry.nameCompact.startsWith(qCompact))) return 4;
       if (containsWholeWord(entry.nameLower, q)) return 5;
       return 6;
     }
     const first = tokens[0];
     let allInName = true;
     for (let i = 0; i < tokens.length; i++) {
-      if (!entry.nameLower.includes(tokens[i]) && !(tokenCompacts[i] && entry.nameCompact.includes(tokenCompacts[i]))) {
+      const tok = tokens[i];
+      const matched = isPureAlpha(tok)
+        ? containsAtWordStart(entry.nameLower, tok)
+        : (entry.nameLower.includes(tok) || Boolean(tokenCompacts[i] && entry.nameCompact.includes(tokenCompacts[i])));
+      if (!matched) {
         allInName = false;
         break;
       }
@@ -315,6 +360,10 @@ export function compareProducts(a, b, sortBy = 'name', sortDir = 'asc', customVa
   switch (sortBy) {
     case 'stock':
       cmp = (Number(a.stock) || 0) - (Number(b.stock) || 0);
+      if (cmp === 0) cmp = naturalCollator.compare(cleanText(a.name), cleanText(b.name));
+      return cmp * factor;
+    case 'minStock':
+      cmp = (Number(a.minStock) || 0) - (Number(b.minStock) || 0);
       if (cmp === 0) cmp = naturalCollator.compare(cleanText(a.name), cleanText(b.name));
       return cmp * factor;
     case 'reference': {

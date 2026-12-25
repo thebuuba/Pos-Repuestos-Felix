@@ -780,10 +780,10 @@ function SettingsPage() {
                             </SelectTrigger>
                             <SelectContent>
                               <SelectItem value="0">{"Sin redondeo"}</SelectItem>
-                              <SelectItem value="1">{"RD$ 1"}</SelectItem>
-                              <SelectItem value="5">{"RD$ 5"}</SelectItem>
-                              <SelectItem value="10">{"RD$ 10"}</SelectItem>
-                              <SelectItem value="25">{"RD$ 25"}</SelectItem>
+                              <SelectItem value="1">{"1"}</SelectItem>
+                              <SelectItem value="5">{"5"}</SelectItem>
+                              <SelectItem value="10">{"10"}</SelectItem>
+                              <SelectItem value="25">{"25"}</SelectItem>
                             </SelectContent>
                           </Select>
                         </Field>

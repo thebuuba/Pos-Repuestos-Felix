@@ -1,6 +1,6 @@
 // Codificador puro ESC/POS para impresoras térmicas de 80 mm / 58 mm y gaveta RJ11.
 // Sin dependencias del DOM: reutilizable en navegador (WebUSB / Web Serial) y pruebas unitarias.
-import { formatMoney, formatUnitMoney } from './format.js';
+import { formatInvoiceMoney, formatInvoiceUnitMoney, formatMoney } from './format.js';
 import { APP_BRAND } from './brand.js';
 
 const ESC = 0x1b;
@@ -293,7 +293,7 @@ export function buildSaleReceiptEscPos({
   const useExact = Boolean(sale?.dateOnly || sale?.useExactUnitMoney);
   for (const line of sale?.lines || []) {
     b.wrapped(line?.product?.name || line?.name || 'Artículo', 'left');
-    const unit = useExact ? formatUnitMoney(line.unitPrice) : formatMoney(line.unitPrice, false);
+    const unit = useExact ? formatInvoiceUnitMoney(line.unitPrice) : formatMoney(line.unitPrice, false);
     const leftDetail = `${line.quantity} x ${unit}`;
     const rightSub = formatMoney(line.subtotal, false);
     b.pair(leftDetail, rightSub);
@@ -302,20 +302,20 @@ export function buildSaleReceiptEscPos({
   b.rule();
   const totals = sale?.totals || {};
   if (totals.discount > 0 && totals.grossTotal > 0) {
-    b.pair('Subtotal bruto', formatMoney(totals.grossTotal));
-    b.pair('Descuento', `- ${formatMoney(totals.discount)}`);
-    b.pair('Base imponible', formatMoney(totals.subtotal));
+    b.pair('Subtotal bruto', formatInvoiceMoney(totals.grossTotal));
+    b.pair('Descuento', `- ${formatInvoiceMoney(totals.discount)}`);
+    b.pair('Base imponible', formatInvoiceMoney(totals.subtotal));
   } else {
-    b.pair('Subtotal', formatMoney(totals.subtotal ?? 0));
-    if (totals.discount > 0) b.pair('Descuento', `- ${formatMoney(totals.discount)}`);
+    b.pair('Subtotal', formatInvoiceMoney(totals.subtotal ?? 0));
+    if (totals.discount > 0) b.pair('Descuento', `- ${formatInvoiceMoney(totals.discount)}`);
   }
   const itbisLabel = totals.itbis !== undefined && sale?.itbisRate !== null
     ? `ITBIS ${sale?.itbisRate ?? 18}%`
     : 'ITBIS';
-  b.pair(itbisLabel, formatMoney(totals.itbis ?? 0));
+  b.pair(itbisLabel, formatInvoiceMoney(totals.itbis ?? 0));
 
   b.raw(CMD_BOLD_ON).raw(CMD_SIZE_TALL);
-  b.pair('TOTAL', formatMoney(totals.total ?? 0));
+  b.pair('TOTAL', formatInvoiceMoney(totals.total ?? 0));
   b.raw(CMD_SIZE_NORMAL).raw(CMD_BOLD_OFF);
 
   if (sale?.paymentLabel && !isQuote) {
@@ -329,13 +329,13 @@ export function buildSaleReceiptEscPos({
   }
   if (!isQuote && !isReprint && sale?.received !== undefined) {
     const change = Math.max(0, Math.round((sale.received - (totals.total ?? 0)) * 100) / 100);
-    b.pair('Recibido', formatMoney(sale.received));
-    b.raw(CMD_BOLD_ON).pair('Devuelta', formatMoney(change)).raw(CMD_BOLD_OFF);
+    b.pair('Recibido', formatInvoiceMoney(sale.received));
+    b.raw(CMD_BOLD_ON).pair('Devuelta', formatInvoiceMoney(change)).raw(CMD_BOLD_OFF);
   }
   if (!isQuote && sale?.initialPayment) {
     const methodSuffix = sale.initialPayment.methodLabel ? ` (${sale.initialPayment.methodLabel})` : '';
-    b.pair(`Abono inicial${methodSuffix}`, formatMoney(sale.initialPayment.amount));
-    b.raw(CMD_BOLD_ON).pair('Saldo pendiente', formatMoney(sale.initialPayment.remaining)).raw(CMD_BOLD_OFF);
+    b.pair(`Abono inicial${methodSuffix}`, formatInvoiceMoney(sale.initialPayment.amount));
+    b.raw(CMD_BOLD_ON).pair('Saldo pendiente', formatInvoiceMoney(sale.initialPayment.remaining)).raw(CMD_BOLD_OFF);
   }
 
   if (footer) {
@@ -383,26 +383,26 @@ export function buildPaymentReceiptEscPos({
   if (isBatch) {
     b.rule();
     for (const item of receipt.items) {
-      b.pair(item.document || '-', formatMoney(item.amount ?? 0));
+      b.pair(item.document || '-', formatInvoiceMoney(item.amount ?? 0));
     }
   }
 
   b.rule();
   if (!isBatch) {
-    b.pair('Total factura', formatMoney(receipt?.docAmount ?? 0));
+    b.pair('Total factura', formatInvoiceMoney(receipt?.docAmount ?? 0));
   }
-  b.pair('Balance anterior', formatMoney(receipt?.previousBalance ?? 0));
+  b.pair('Balance anterior', formatInvoiceMoney(receipt?.previousBalance ?? 0));
   b.raw(CMD_BOLD_ON).raw(CMD_SIZE_TALL);
-  b.pair(isBatch ? 'TOTAL APLICADO' : 'MONTO ABONADO', formatMoney(receipt?.amount ?? 0));
+  b.pair(isBatch ? 'TOTAL APLICADO' : 'MONTO ABONADO', formatInvoiceMoney(receipt?.amount ?? 0));
   b.raw(CMD_SIZE_NORMAL);
   const centsAdj = Number(receipt?.centsAdjustment ?? 0) || 0;
   if (receipt?.method === 'efectivo' && centsAdj !== 0) {
     const cashPaid = Math.round(((Number(receipt?.amount) || 0) + centsAdj) * 100) / 100;
     b.raw(CMD_BOLD_OFF);
-    b.pair('Ajuste centavos', `${centsAdj > 0 ? '+' : '-'}${formatMoney(Math.abs(centsAdj))}`);
-    b.raw(CMD_BOLD_ON).pair(isReceivable ? 'Efectivo recibido' : 'Efectivo pagado', formatMoney(cashPaid));
+    b.pair('Ajuste centavos', `${centsAdj > 0 ? '+' : '-'}${formatInvoiceMoney(Math.abs(centsAdj))}`);
+    b.raw(CMD_BOLD_ON).pair(isReceivable ? 'Efectivo recibido' : 'Efectivo pagado', formatInvoiceMoney(cashPaid));
   }
-  b.pair('Balance pendiente', formatMoney(receipt?.remainingAfter ?? 0));
+  b.pair('Balance pendiente', formatInvoiceMoney(receipt?.remainingAfter ?? 0));
   b.raw(CMD_BOLD_OFF);
 
   if (footer) {
@@ -432,7 +432,7 @@ export function buildTestTicketEscPos({
   b.wrapped('BASE FAROL DIRC TRAS MASOTTI', 'left');
   b.pair('2 x 120.00', '240.00');
   b.rule();
-  b.raw(CMD_BOLD_ON).raw(CMD_SIZE_TALL).pair('TOTAL', 'RD$ 240.00').raw(CMD_SIZE_NORMAL).raw(CMD_BOLD_OFF);
+  b.raw(CMD_BOLD_ON).raw(CMD_SIZE_TALL).pair('TOTAL', '$240.00').raw(CMD_SIZE_NORMAL).raw(CMD_BOLD_OFF);
   if (footer) {
     b.line('');
     b.wrapped(footer, 'center');

@@ -371,7 +371,7 @@ export function CustomerPicker({
             </Field>
             {isOwner && (
               <Field
-                label="Límite de crédito RD$ (opcional)"
+                label="Límite de crédito (opcional)"
                 htmlFor="quick-customer-limit"
                 hint="Déjalo vacío o en 0 para crédito abierto sin bloqueo."
               >

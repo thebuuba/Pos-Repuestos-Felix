@@ -130,7 +130,7 @@ test('el POS abre caja, recupera una venta confirmada, registra movimientos y co
     for (const [type, amount, concept] of [['Entrada', '100', 'Fondo confirmado'], ['Salida', '25', 'Retiro confirmado']]) {
       await page.getByRole('button', { name: 'Entrada / salida' }).click();
       await dialog.getByRole('button', { name: type, exact: true }).click();
-      await dialog.getByLabel('Monto RD$').fill(amount);
+      await dialog.getByLabel('Monto').fill(amount);
       await dialog.getByLabel('Concepto').fill(concept);
       await dialog.getByRole('button', { name: 'Registrar ' + type.toLowerCase() }).click();
       await dialog.waitFor({ state: 'hidden' });

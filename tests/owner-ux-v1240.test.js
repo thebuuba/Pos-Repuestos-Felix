@@ -71,18 +71,18 @@ test('E2E v1.2.40: Abrir caja con 6 denominaciones precargadas (RD$ 10,600), Tab
   await openingInput.waitFor();
   assert.equal(await openingInput.inputValue(), '10600');
   assert.equal(await page.locator('.cash-open-denom-input').count(), 6);
-  assert.equal(await page.getByLabel('Cantidad de RD$ 5', { exact: true }).inputValue(), '40');
-  assert.equal(await page.getByLabel('Cantidad de RD$ 10', { exact: true }).inputValue(), '40');
-  assert.equal(await page.getByLabel('Cantidad de RD$ 25', { exact: true }).inputValue(), '40');
-  assert.equal(await page.getByLabel('Cantidad de RD$ 50', { exact: true }).inputValue(), '40');
-  assert.equal(await page.getByLabel('Cantidad de RD$ 100', { exact: true }).inputValue(), '40');
-  assert.equal(await page.getByLabel('Cantidad de RD$ 500', { exact: true }).inputValue(), '6');
-  assert.equal(await page.getByLabel('Cantidad de RD$ 200').count(), 0);
-  assert.equal(await page.getByLabel('Cantidad de RD$ 1,000').count(), 0);
-  assert.equal(await page.getByLabel('Cantidad de RD$ 2,000').count(), 0);
+  assert.equal(await page.getByLabel('Cantidad de 5', { exact: true }).inputValue(), '40');
+  assert.equal(await page.getByLabel('Cantidad de 10', { exact: true }).inputValue(), '40');
+  assert.equal(await page.getByLabel('Cantidad de 25', { exact: true }).inputValue(), '40');
+  assert.equal(await page.getByLabel('Cantidad de 50', { exact: true }).inputValue(), '40');
+  assert.equal(await page.getByLabel('Cantidad de 100', { exact: true }).inputValue(), '40');
+  assert.equal(await page.getByLabel('Cantidad de 500', { exact: true }).inputValue(), '6');
+  assert.equal(await page.getByLabel('Cantidad de 200').count(), 0);
+  assert.equal(await page.getByLabel('Cantidad de 1,000').count(), 0);
+  assert.equal(await page.getByLabel('Cantidad de 2,000').count(), 0);
 
   // Editar 500 de 6 -> 4 reduce 1,000 (10,600 -> 9,600)
-  await page.getByLabel('Cantidad de RD$ 500', { exact: true }).fill('4');
+  await page.getByLabel('Cantidad de 500', { exact: true }).fill('4');
   assert.equal(await openingInput.inputValue(), '9600');
 
   // En 0 -> Base (10,600) -> editar 5 de 40 a 30 (10,550) y abrir con Enter
@@ -90,7 +90,7 @@ test('E2E v1.2.40: Abrir caja con 6 denominaciones precargadas (RD$ 10,600), Tab
   assert.equal(await openingInput.inputValue(), '0');
   await page.getByRole('button', { name: 'Base (10,600)', exact: true }).click();
   assert.equal(await openingInput.inputValue(), '10600');
-  const denom5 = page.getByLabel('Cantidad de RD$ 5', { exact: true });
+  const denom5 = page.getByLabel('Cantidad de 5', { exact: true });
   await denom5.fill('30');
   assert.equal(await openingInput.inputValue(), '10550');
   await denom5.press('Enter');
@@ -136,7 +136,7 @@ test('E2E v1.2.40: Abrir caja con 6 denominaciones precargadas (RD$ 10,600), Tab
       value: input?.value || '',
     };
   });
-  assert.equal(priceClipped.value, 'RD$ 300.00');
+  assert.equal(priceClipped.value, '300.00');
   assert.equal(priceClipped.inputClipped, false, 'El monto editado RD$ 300.00 no debe recortarse dentro del input');
   assert.equal(priceClipped.cellClipped, false, 'La celda de precio no debe recortarse en 1366px');
 

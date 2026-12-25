@@ -1,6 +1,7 @@
 // Recovered from the approved Polymet reference; see docs/design/polymet-reference.json.
 var ITBIS_RATE = 0.18;
-var CURRENCY = "RD$";
+var CURRENCY = "";
+var INVOICE_CURRENCY = "$";
 var moneyFormatter = new Intl.NumberFormat("es-DO", {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
@@ -10,15 +11,15 @@ const unitMoneyFormatter = new Intl.NumberFormat("es-DO", {
   maximumFractionDigits: 4,
 });
 var intFormatter = new Intl.NumberFormat("es-DO");
-function formatMoney(value, withSymbol = true) {
+function formatMoney(value, withSymbol = false) {
   const formatted = moneyFormatter.format(value);
-  return withSymbol ? `${CURRENCY} ${formatted}` : formatted;
+  return withSymbol ? `${INVOICE_CURRENCY}${formatted}` : formatted;
 }
-function formatWholeMoney(value, withSymbol = true) {
+function formatWholeMoney(value, withSymbol = false) {
   const formatted = intFormatter.format(Math.round(Number(value) || 0));
-  return withSymbol ? `${CURRENCY} ${formatted}` : formatted;
+  return withSymbol ? `${INVOICE_CURRENCY}${formatted}` : formatted;
 }
-function formatCashMoney(value, withSymbol = true) {
+function formatCashMoney(value, withSymbol = false) {
   const num = Number(value) || 0;
   const hasCents = Math.abs(Math.round(num * 100)) % 100 !== 0;
   return hasCents ? formatMoney(num, withSymbol) : formatWholeMoney(num, withSymbol);
@@ -26,8 +27,18 @@ function formatCashMoney(value, withSymbol = true) {
 function formatNumber(value) {
   return intFormatter.format(value);
 }
-function formatUnitMoney(value) {
-  return `${CURRENCY} ${unitMoneyFormatter.format(value)}`;
+function formatUnitMoney(value, withSymbol = false) {
+  const formatted = unitMoneyFormatter.format(value);
+  return withSymbol ? `${INVOICE_CURRENCY}${formatted}` : formatted;
+}
+function formatInvoiceMoney(value) {
+  return formatMoney(value, true);
+}
+function formatInvoiceCashMoney(value) {
+  return formatCashMoney(value, true);
+}
+function formatInvoiceUnitMoney(value) {
+  return formatUnitMoney(value, true);
 }
 function splitMoney(value) {
   const [whole, cents] = moneyFormatter.format(value).split(".");
@@ -52,4 +63,20 @@ function formatWholeCashInput(raw) {
   const normalized = digits.replace(/^0+(?=\d)/, "");
   return normalized.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }
-export { ITBIS_RATE, round2, formatMoney, formatWholeMoney, formatCashMoney, formatUnitMoney, splitMoney, CURRENCY, formatNumber, parseWholeCashInput, formatWholeCashInput };
+export {
+  ITBIS_RATE,
+  round2,
+  formatMoney,
+  formatWholeMoney,
+  formatCashMoney,
+  formatUnitMoney,
+  formatInvoiceMoney,
+  formatInvoiceCashMoney,
+  formatInvoiceUnitMoney,
+  splitMoney,
+  CURRENCY,
+  INVOICE_CURRENCY,
+  formatNumber,
+  parseWholeCashInput,
+  formatWholeCashInput,
+};

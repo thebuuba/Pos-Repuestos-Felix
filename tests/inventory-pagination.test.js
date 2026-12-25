@@ -67,18 +67,18 @@ test('inventario conectado muestra todo el catálogo continuo, filtra existencia
     const upper = rows.filter({ hasText: /CASO-ULTIMO/ });
     assert.match(await lower.innerText(), /Pieza sintética 123/);
     assert.match(await upper.innerText(), /Pieza sintética 122/);
-    assert.equal(await lower.getByRole('cell', { name: 'RD$ 999,999,999,999.9898', exact: true }).count(), 1);
-    assert.equal(await lower.getByRole('cell', { name: 'RD$ 10.003', exact: true }).count(), 1);
+    assert.equal(await lower.getByRole('cell', { name: '999,999,999,999.9898', exact: true }).count(), 1);
+    assert.equal(await lower.getByRole('cell', { name: '10.003', exact: true }).count(), 1);
     await lower.getByRole('button', { name: 'Editar', exact: true }).click();
     const sheet = page.getByRole('dialog');
-    const cost = sheet.getByRole('spinbutton', { name: 'Costo base RD$', exact: true });
+    const cost = sheet.getByRole('spinbutton', { name: 'Costo base', exact: true });
     assert.equal(await cost.inputValue(), '999999999999.9898');
     const price = sheet.getByRole('spinbutton', { name: 'Precio 1 · Detalle', exact: true });
     await price.fill('24.5678');
     await sheet.getByRole('button', { name: 'Guardar cambios', exact: true }).click();
     await sheet.waitFor({ state: 'hidden' });
-    await lower.getByRole('cell', { name: 'RD$ 24.5678', exact: true }).waitFor();
-    assert.equal(await upper.getByRole('cell', { name: 'RD$ 12.3456', exact: true }).count(), 1);
+    await lower.getByRole('cell', { name: '24.5678', exact: true }).waitFor();
+    assert.equal(await upper.getByRole('cell', { name: '12.3456', exact: true }).count(), 1);
     await page.reload();
     await search.fill('CASO-ULTIMO');
     await result('Mostrando 2 de 123 productos');
@@ -147,7 +147,7 @@ test('inventario conectado muestra todo el catálogo continuo, filtra existencia
     await result('Mostrando 123 productos');
 
     const valuation = page.getByRole('link', { name: 'Ver Valor del inventario' }).locator('xpath=../..');
-    const money = valuation.getByText('RD$', { exact: true }).locator('xpath=../..');
+    const money = valuation.locator('.tabular-nums').first();
     const evidence = process.env.INVENTORY_EVIDENCE_DIR;
     if (evidence) await mkdir(evidence, { recursive: true });
     for (const [width, height] of [[320, 844], [390, 844], [768, 1024], [1440, 1000]]) {

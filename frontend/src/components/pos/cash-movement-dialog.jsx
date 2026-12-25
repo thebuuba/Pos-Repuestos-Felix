@@ -94,7 +94,7 @@ function CashMovementDialog({
             </button>
           ))}
         </div>
-        <Field label="Monto RD$" htmlFor="cash-movement-amount" error={amountError}>
+        <Field label="Monto" htmlFor="cash-movement-amount" error={amountError}>
           <Input
             id="cash-movement-amount"
             disabled={disabled}

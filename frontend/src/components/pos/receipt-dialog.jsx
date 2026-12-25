@@ -5,7 +5,7 @@ import { DialogHeader } from "../ui/dialog.jsx";
 import { Ban, CircleCheck, ReceiptText } from "lucide-react";
 import { DialogTitle } from "../ui/dialog.jsx";
 import { DialogDescription } from "../ui/dialog.jsx";
-import { formatMoney, formatUnitMoney } from "../../lib/format.js";
+import { formatInvoiceMoney, formatInvoiceUnitMoney, formatMoney } from "../../lib/format.js";
 import { Button } from "../ui/button.jsx";
 import { Printer } from "lucide-react";
 import { Fragment, useEffect, useRef, useState } from "react";
@@ -162,11 +162,11 @@ function ReceiptDialogBody({
                 {"Devuelta al cliente"}
               </p>
               <p className="truncate text-xs opacity-85 tabular-nums">
-                {`Recibido ${formatMoney(sale.received)} · Total ${formatMoney(sale.totals.total)}`}
+                {`Recibido ${formatInvoiceMoney(sale.received)} · Total ${formatInvoiceMoney(sale.totals.total)}`}
               </p>
             </div>
             <p className="shrink-0 text-xl font-bold tracking-tight tabular-nums">
-              {formatMoney(Math.max(0, Math.round((sale.received - sale.totals.total) * 100) / 100))}
+              {formatInvoiceMoney(Math.max(0, Math.round((sale.received - sale.totals.total) * 100) / 100))}
             </p>
           </div>
         )}
@@ -246,7 +246,7 @@ function ReceiptDialogBody({
                     <span>
                       {l.quantity}
                       {" x "}
-                      {(sale.dateOnly || sale.useExactUnitMoney) ? formatUnitMoney(l.unitPrice) : formatMoney(l.unitPrice, false)}
+                      {(sale.dateOnly || sale.useExactUnitMoney) ? formatInvoiceUnitMoney(l.unitPrice) : formatMoney(l.unitPrice, false)}
                     </span>
                     <span className="text-foreground">
                       {formatMoney(l.subtotal, false)}
@@ -261,32 +261,32 @@ function ReceiptDialogBody({
                 <Fragment>
                   <div className="flex justify-between">
                     <span>{"Subtotal bruto"}</span>
-                    <span>{formatMoney(sale.totals.grossTotal)}</span>
+                    <span>{formatInvoiceMoney(sale.totals.grossTotal)}</span>
                   </div>
                   <div className="flex justify-between">
                     <span>{"Descuento"}</span>
                     <span>
                       {"− "}
-                      {formatMoney(sale.totals.discount)}
+                      {formatInvoiceMoney(sale.totals.discount)}
                     </span>
                   </div>
                   <div className="flex justify-between">
                     <span>{"Base imponible"}</span>
-                    <span>{formatMoney(sale.totals.subtotal)}</span>
+                    <span>{formatInvoiceMoney(sale.totals.subtotal)}</span>
                   </div>
                 </Fragment>
               ) : (
                 <Fragment>
                   <div className="flex justify-between">
                     <span>{"Subtotal"}</span>
-                    <span>{formatMoney(sale.totals.subtotal)}</span>
+                    <span>{formatInvoiceMoney(sale.totals.subtotal)}</span>
                   </div>
                   {sale.totals.discount > 0 && (
                     <div className="flex justify-between">
                       <span>{"Descuento"}</span>
                       <span>
                         {"− "}
-                        {formatMoney(sale.totals.discount)}
+                        {formatInvoiceMoney(sale.totals.discount)}
                       </span>
                     </div>
                   )}
@@ -296,11 +296,11 @@ function ReceiptDialogBody({
                 <span>
                   {"ITBIS"}{sale.itbisRate !== null && " " + (sale.itbisRate ?? 18) + "%"}
                 </span>
-                <span>{formatMoney(sale.totals.itbis)}</span>
+                <span>{formatInvoiceMoney(sale.totals.itbis)}</span>
               </div>
               <div className="flex justify-between pt-1 text-sm font-bold">
                 <span>{"TOTAL"}</span>
-                <span>{formatMoney(sale.totals.total)}</span>
+                <span>{formatInvoiceMoney(sale.totals.total)}</span>
               </div>
               {isQuote && sale.paymentLabel && (
                 <p className="pt-1 text-center text-muted-foreground">{sale.paymentLabel}</p>
@@ -321,12 +321,12 @@ function ReceiptDialogBody({
                 <Fragment>
                   <div className="flex justify-between pt-1">
                     <span>{"Recibido"}</span>
-                    <span>{formatMoney(sale.received)}</span>
+                    <span>{formatInvoiceMoney(sale.received)}</span>
                   </div>
                   <div className="flex justify-between font-bold">
                     <span>{isOperational ? "Devuelta" : "Cambio"}</span>
                     <span>
-                      {formatMoney(Math.max(0, Math.round((sale.received - sale.totals.total) * 100) / 100))}
+                      {formatInvoiceMoney(Math.max(0, Math.round((sale.received - sale.totals.total) * 100) / 100))}
                     </span>
                   </div>
                 </Fragment>
@@ -338,11 +338,11 @@ function ReceiptDialogBody({
                       {"Abono inicial"}
                       {sale.initialPayment.methodLabel ? ` (${sale.initialPayment.methodLabel})` : ""}
                     </span>
-                    <span>{formatMoney(sale.initialPayment.amount)}</span>
+                    <span>{formatInvoiceMoney(sale.initialPayment.amount)}</span>
                   </div>
                   <div className="flex justify-between font-bold">
                     <span>{"Saldo pendiente"}</span>
-                    <span>{formatMoney(sale.initialPayment.remaining)}</span>
+                    <span>{formatInvoiceMoney(sale.initialPayment.remaining)}</span>
                   </div>
                 </Fragment>
               )}

@@ -110,7 +110,7 @@ test('E2E operación completa por teclado: navegación, Ctrl+K, Inventario, Caja
     await productSheet.getByLabel('Código', { exact: true }).fill('KB-NEW');
     await productSheet.getByLabel('Nombre', { exact: true }).fill('Cadena Teclado 428');
     await productSheet.getByLabel('Existencia', { exact: true }).fill('5');
-    await productSheet.getByLabel('Costo base RD$', { exact: true }).fill('250');
+    await productSheet.getByLabel('Costo base', { exact: true }).fill('250');
     await productSheet.getByLabel('Precio 1 · Detalle', { exact: true }).fill('450');
     await page.keyboard.press('Control+Enter');
     await productSheet.waitFor({ state: 'hidden' });

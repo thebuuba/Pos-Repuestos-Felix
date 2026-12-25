@@ -135,7 +135,7 @@ function InventoryPage() {
             compact={Boolean(runtime)}
             footer={`A precio de venta: ${runtime
               ? formatMoney(retailValue)
-              : `RD$ ${wholeMoney.format(retailValue)}`}`}
+              : wholeMoney.format(retailValue)}`}
             to="/reportes"
             highlight={true}
           />

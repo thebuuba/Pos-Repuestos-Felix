@@ -197,15 +197,15 @@ test('E2E navegador: 15 días, abono inicial + gaveta en Ventas/CxC, y flechas �
 
   // 1. Abrir Caja probando flechas ↑↓ entre las 6 denominaciones precargadas
   await page.goto(origin + '/caja');
-  const denom5 = page.getByLabel('Cantidad de RD$ 5', { exact: true });
+  const denom5 = page.getByLabel('Cantidad de 5', { exact: true });
   await denom5.waitFor({ state: 'visible' });
   await denom5.focus();
   await page.keyboard.press('ArrowDown');
   const activeAfterDown = await page.evaluate(() => document.activeElement?.getAttribute('aria-label'));
-  assert.equal(activeAfterDown, 'Cantidad de RD$ 10', '↓ debe bajar a la siguiente denominación');
+  assert.equal(activeAfterDown, 'Cantidad de 10', '↓ debe bajar a la siguiente denominación');
   await page.keyboard.press('ArrowUp');
   const activeAfterUp = await page.evaluate(() => document.activeElement?.getAttribute('aria-label'));
-  assert.equal(activeAfterUp, 'Cantidad de RD$ 5', '↑ debe volver a RD$ 5');
+  assert.equal(activeAfterUp, 'Cantidad de 5', '↑ debe volver a 5');
   await page.getByRole('button', { name: 'Abrir caja' }).click();
   await page.getByText('Caja abierta').first().waitFor({ state: 'visible' });
 
@@ -244,13 +244,13 @@ test('E2E navegador: 15 días, abono inicial + gaveta en Ventas/CxC, y flechas �
   await page.getByRole('option', { name: /Carlos Mecánica/i }).click();
   await receivedInput.fill('200');
   await page.getByText('Pendiente en CxC (15 días)').waitFor({ state: 'visible' });
-  await page.getByText('RD$ 800.00').first().waitFor({ state: 'visible' });
+  await page.getByText('$800.00').first().waitFor({ state: 'visible' });
   const drawerBeforeCreditAbono = drawerOpens;
   await page.locator('.sale-checkout-btn').click();
   const receiptDlg = page.getByRole('dialog');
   await receiptDlg.getByText('Abono inicial (Efectivo)').waitFor({ state: 'visible' });
-  await receiptDlg.getByText('RD$ 200.00').first().waitFor({ state: 'visible' });
-  await receiptDlg.getByText('RD$ 800.00').first().waitFor({ state: 'visible' });
+  await receiptDlg.getByText('$200.00').first().waitFor({ state: 'visible' });
+  await receiptDlg.getByText('$800.00').first().waitFor({ state: 'visible' });
   await page.waitForTimeout(150);
   assert.equal(drawerOpens, drawerBeforeCreditAbono + 1, 'Venta a crédito con abono inicial SÍ debe abrir la gaveta');
   await page.getByRole('button', { name: 'Nueva venta' }).click();

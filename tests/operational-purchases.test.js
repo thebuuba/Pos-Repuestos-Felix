@@ -82,7 +82,7 @@ test('la compra conserva códigos literales, precios exactos, totales por línea
   assert.equal(await main.getByLabel('Detalle', { exact: true }).last().isDisabled(), true);
   await retry.click();
   const history = main.getByRole('row').filter({ hasText: 'REC-004' });
-  await history.getByText('RD$ 0.02', { exact: true }).waitFor();
+  await history.getByText('0.02', { exact: true }).waitFor();
   await main.getByText('Sin artículos en esta compra', { exact: true }).waitFor();
   assert.deepEqual(packets, [packets[0], packets[0]]);
   assert.equal(await main.getByLabel('No. factura del suplidor').inputValue(), '');
@@ -135,7 +135,7 @@ test('una compra sin fórmula exige los tres precios y mantiene el borrador al r
   assert.equal(await main.getByLabel('No. factura del suplidor').inputValue(), 'MAN-1');
   await main.getByLabel('No. factura del suplidor').fill('MAN-2');
   await submit.click();
-  await main.getByRole('button', { name: /Ver factura de C-/i }).filter({ hasText: 'MAN-2' }).getByText('RD$ 9.00', { exact: true }).waitFor();
+  await main.getByRole('button', { name: /Ver factura de C-/i }).filter({ hasText: 'MAN-2' }).getByText('9.00', { exact: true }).waitFor();
   const state = (await (await fetch(origin + '/api/state')).json()).state;
   assert.deepEqual(state.compras.filter(p => p.suplidorId === supplier.result.id).map(p => p.numero).sort(), ['MAN-1','MAN-2']);
   assert.equal(state.productos.find(p => p.codigo === 'nuevo-manual').preciosExactos.p3, '10.0088');
@@ -201,7 +201,7 @@ test('dos sesiones que crean o editan un código obligan a revisar la compra ant
   assert.equal(await main.getByLabel('Detalle', { exact: true }).first().inputValue(), '4.0001');
   assert.equal(await main.getByLabel('Detalle', { exact: true }).last().inputValue(), '12.3456');
   await submit.click();
-  await main.getByRole('row').filter({ hasText: 'CONCURRENTE' }).getByText('RD$ 5.80', { exact: true }).waitFor();
+  await main.getByRole('row').filter({ hasText: 'CONCURRENTE' }).getByText('5.80', { exact: true }).waitFor();
   const saved = (await (await fetch(origin + '/api/state')).json()).state;
   const doc = saved.compras.find(c => c.suplidorId === supplier.result.id);
   assert.deepEqual(doc.items.map(l => [l.nombre, l.costoExacto, l.preciosExactos.p1]),

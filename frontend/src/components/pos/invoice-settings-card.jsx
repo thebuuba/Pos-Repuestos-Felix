@@ -9,7 +9,7 @@ import { SelectItem } from "../ui/select.jsx";
 import { COMPROBANTES } from "../../data/sales-options.js";
 import { CONDITIONS } from "../../data/sales-options.js";
 import { User } from "lucide-react";
-import { formatMoney } from "../../lib/format.js";
+import { formatInvoiceMoney } from "../../lib/format.js";
 import { CircleAlert } from "lucide-react";
 import { CustomerPicker } from "./customer-picker.jsx";
 import { Fragment, memo } from "react";
@@ -127,7 +127,7 @@ const InvoiceSettingsCard = memo(function InvoiceSettingsCard({
                     <span className="mx-0.5 text-border">{"|"}</span>
                     {"Disp.:"}{" "}
                     <span className="font-medium text-foreground">
-                      {formatMoney(available)}
+                      {formatInvoiceMoney(available)}
                     </span>
                   </Fragment>
                 )}
@@ -229,7 +229,7 @@ const InvoiceSettingsCard = memo(function InvoiceSettingsCard({
                 <span className="mx-1 text-border">{"|"}</span>
                 {"Crédito disponible:"}{" "}
                 <span className="font-medium text-foreground">
-                  {formatMoney(available)}
+                  {formatInvoiceMoney(available)}
                 </span>
               </Fragment>
             )}

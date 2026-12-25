@@ -95,7 +95,7 @@ export function ReminderFormSheet({
       return list.map((p) => ({
         id: p.id,
         label: p.name,
-        sub: [p.code, p.reference && `Ref. ${p.reference}`, `Stock ${p.stock}`].filter(Boolean).join(' · '),
+        sub: [p.code, p.reference && `Ref. ${p.reference}`, `Exist. ${p.stock}`, `Mín. ${p.minStock ?? 0}`].filter(Boolean).join(' · '),
       }));
     }
     return [];

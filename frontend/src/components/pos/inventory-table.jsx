@@ -601,7 +601,7 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
   const latestRecentOutIso = recentOutItems[0]?.lastSoldIso ?? null;
   const showShortageCopy = rows.length > 0 && (stock === "out" || stock === "low" || restock);
   const hasActiveFilter = Boolean(deferredQuery.trim() || stock !== "all" || scope !== "all");
-  const colCount = 6 + (showCosts ? 3 : 0) + (showActions ? 1 : 0);
+  const colCount = 7 + (showCosts ? 3 : 0) + (showActions ? 1 : 0);
   return (
     <section className="overflow-hidden rounded-2xl border border-border bg-card">
       <div className="inv-toolbar">
@@ -977,6 +977,14 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                     </button>
                   ) : "Exist."}
                 </th>
+                <th className="px-2 py-2 text-center font-medium">
+                  {connected ? (
+                    <button type="button" onClick={() => toggleSort("minStock")} className={cn("inv-sort-btn mx-auto", sortBy === "minStock" && "inv-sort-btn-active")}>
+                      <span>{"Mín."}</span>
+                      {renderSortIcon("minStock")}
+                    </button>
+                  ) : "Mín."}
+                </th>
                 {showCosts && (
                   <th className="px-3 py-2 text-right font-medium">
                     {connected ? (
@@ -1099,6 +1107,9 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                       >
                         {formatNumber(p.stock)}
                       </span>
+                    </td>
+                    <td className="px-2 py-1 text-center text-xs text-muted-foreground tabular-nums" title={`Mínimo: ${formatNumber(p.minStock ?? 0)}`}>
+                      {formatNumber(p.minStock ?? 0)}
                     </td>
                     {showCosts && (
                       <td className="px-3 py-1.5 text-right tabular-nums text-muted-foreground">

@@ -453,7 +453,7 @@ test('E2E Compras e Inventario v1.2.35: escritura directa, división /, scroll >
   const currentTotalNum = Number(totalMatch[1].replace(/,/g, '') + totalMatch[2]);
   const targetPaperStr = (currentTotalNum + 0.37).toFixed(2);
 
-  const paperInput = main.getByLabel('Total factura en papel (RD$)');
+  const paperInput = main.getByLabel('Total factura en papel');
   await paperInput.fill(targetPaperStr);
   await main.getByText(/Faltan RD\$\s*0\.37 respecto al papel/).waitFor();
   await main.getByRole('button', { name: /Ajustar diferencia/ }).click();

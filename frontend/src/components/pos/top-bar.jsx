@@ -120,7 +120,7 @@ function TopBar({ onBrandClick } = {}) {
     if (!q) return [];
     const items = [];
     for (const p of searchTopProducts(products, raw, 5)) {
-      const sub = [p.code, p.reference && `Ref. ${p.reference}`, `Stock ${p.stock}`, formatMoney(p.prices.p1)].filter(Boolean).join(" · ");
+      const sub = [p.code, p.reference && `Ref. ${p.reference}`, `Exist. ${formatNumber(p.stock)}`, `Mín. ${formatNumber(p.minStock ?? 0)}`, formatMoney(p.prices.p1)].filter(Boolean).join(" · ");
       items.push({ kind: "Producto", icon: Box, title: p.name, subtitle: sub, to: `/inventario?buscar=${encodeURIComponent(p.code)}` });
     }
     let count = 0;

@@ -211,7 +211,7 @@ export function SaleDraftProvider({ children }) {
           oldPrice,
           newPrice,
           label: priceChanged
-            ? `Precio cambió: RD$ ${oldPrice.toFixed(2)} → RD$ ${newPrice.toFixed(2)}`
+            ? `Precio cambió: ${oldPrice.toFixed(2)} → ${newPrice.toFixed(2)}`
             : "ITBIS actualizado",
         };
       }

@@ -42,7 +42,7 @@ test('product previews reject invalid and overflowing suggestions and allow vali
   const page = await open(t, '/inventario');
   await page.getByRole('button', { name: 'Nuevo artículo', exact: true }).click();
   const sheet = page.getByRole('dialog');
-  const cost = sheet.getByLabel('Costo base RD$', { exact: true });
+  const cost = sheet.getByLabel('Costo base', { exact: true });
   const firstPrice = sheet.getByLabel('Precio 1 · Detalle', { exact: true });
   const calculate = sheet.getByRole('button', { name: 'Calcular', exact: true });
 
@@ -140,7 +140,7 @@ test('a purchase row accepts explicit zero and rejects a blank cost', async (t) 
   assert.equal(await upload.isEnabled(), true);
   await upload.click();
   const history = main.getByRole('row').filter({ hasText: 'CERO-PRUEBA' });
-  await history.getByText('RD$ 0.00', { exact: true }).waitFor();
+  await history.getByText('0.00', { exact: true }).waitFor();
 });
 
 test('the formula editor reports invalid or overflowing previews and recovers on correction', async (t) => {
@@ -150,7 +150,7 @@ test('the formula editor reports invalid or overflowing previews and recovers on
   const standard = panel.locator('div.rounded-2xl').filter({ has: page.locator('input[value="Estándar"]') });
   const factor = standard.getByLabel('Ajuste costo', { exact: true });
   const firstMargin = standard.getByLabel('P1 ganancia %', { exact: true });
-  const originalPrice = standard.getByText('RD$ 170.00', { exact: true });
+  const originalPrice = standard.getByText('170.00', { exact: true });
   await originalPrice.waitFor();
 
   await factor.fill('1.0000001');

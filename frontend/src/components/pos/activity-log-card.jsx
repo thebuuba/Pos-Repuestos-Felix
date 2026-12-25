@@ -339,7 +339,7 @@ export function ActivityLogCard({
                   <div className="flex items-center justify-between text-xs">
                     <span className="text-muted-foreground">{b.label}</span>
                     <span className="font-semibold tabular-nums">
-                      {`RD$ ${(Number(b.value) || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                      {(Number(b.value) || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </span>
                   </div>
                   <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">

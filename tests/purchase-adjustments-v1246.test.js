@@ -169,7 +169,7 @@ test('E2E Compras: ajuste Black Friday sin límite, prorrateo en costos, Enter=T
   await page.getByRole('cell', { name: /Bujía Iridium Racing.*BF-P2-NEW/ }).waitFor();
 
   // 2. Descuento grande de Black Friday en factura física: papel dice RD$ 1,850.00 (diferencia -650.00)
-  const paperInput = page.getByLabel('Total factura en papel (RD$)');
+  const paperInput = page.getByLabel('Total factura en papel');
   await paperInput.fill('1850.00');
   await page.getByText(/Sobran RD\$\s*650\.00 respecto al papel/).waitFor();
   await page.getByRole('button', { name: /Ajustar diferencia \(-650\.00\)/ }).click();
@@ -225,7 +225,7 @@ test('E2E Compras: ajuste Black Friday sin límite, prorrateo en costos, Enter=T
   await page.keyboard.press('Enter');
   await page.keyboard.press('Enter');
   await page.keyboard.press('Enter');
-  await page.getByLabel('Total factura en papel (RD$)').fill('750.00');
+  await page.getByLabel('Total factura en papel').fill('750.00');
   await page.getByRole('button', { name: 'Repartir diferencia en los costos' }).click();
   await page.getByText('Cuadrada exacta con la factura en papel').waitFor();
   await page.getByRole('button', { name: 'Subir factura al inventario' }).click();

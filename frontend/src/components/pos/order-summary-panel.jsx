@@ -2,7 +2,7 @@
 import { Banknote } from "lucide-react";
 import { CreditCard } from "lucide-react";
 import { ArrowLeftRight, ScrollText } from "lucide-react";
-import { formatCashMoney, formatMoney } from "../../lib/format.js";
+import { formatInvoiceCashMoney, formatInvoiceMoney } from "../../lib/format.js";
 import { cn } from "../../lib/utils.js";
 import { MoneyDisplay } from "./money-display.jsx";
 import { Label } from "../ui/label.jsx";
@@ -128,7 +128,7 @@ function OrderSummaryPanel({
             {" uds.)"}
           </span>
           <span className="font-medium tabular-nums">
-            {formatMoney(operational && totals.discount > 0 && totals.grossTotal > 0 ? totals.grossTotal : totals.subtotal)}
+            {formatInvoiceMoney(operational && totals.discount > 0 && totals.grossTotal > 0 ? totals.grossTotal : totals.subtotal)}
           </span>
         </div>
         <div className={cn("sale-summary-discounts", operational ? "sale-discount-compact" : "space-y-2")}>
@@ -197,7 +197,7 @@ function OrderSummaryPanel({
                     type="button"
                     aria-label="Descuento en pesos"
                     aria-pressed={discountMode === "amount"}
-                    title="Rebaja fija en pesos (RD$)"
+                    title="Rebaja fija en pesos ($)"
                     onClick={(e) => {
                       e.stopPropagation();
                       if (discountMode !== "amount") onDiscountModeChange("amount");
@@ -210,7 +210,7 @@ function OrderSummaryPanel({
                         : "text-muted-foreground hover:text-foreground",
                     )}
                   >
-                    {"RD$"}
+                    {"$"}
                   </button>
                   <button
                     type="button"
@@ -261,7 +261,7 @@ function OrderSummaryPanel({
                     if (!isTouchMobile()) focusFirstSelector("[data-sale-search]");
                   }
                 }}
-                placeholder={discountMode === "target" ? "Total RD$" : discountMode === "amount" ? "RD$" : "%"}
+                placeholder={discountMode === "target" ? "Total $" : discountMode === "amount" ? "$" : "%"}
                 className="sale-discount-input h-8 flex-1 rounded-lg bg-card px-2.5 text-right text-xs font-medium tabular-nums"
               />
             </div>
@@ -280,7 +280,7 @@ function OrderSummaryPanel({
             </span>
             <span className="font-medium tabular-nums">
               {"− "}
-              {formatMoney(totals.discount)}
+              {formatInvoiceMoney(totals.discount)}
             </span>
           </div>
         )}
@@ -288,7 +288,7 @@ function OrderSummaryPanel({
           <div className="flex justify-between">
             <span className="text-muted-foreground">{"Base imponible"}</span>
             <span className="font-medium tabular-nums">
-              {formatMoney(totals.subtotal)}
+              {formatInvoiceMoney(totals.subtotal)}
             </span>
           </div>
         )}
@@ -299,14 +299,14 @@ function OrderSummaryPanel({
             {"%)"}
           </span>
           <span className="font-medium tabular-nums">
-            {formatMoney(totals.itbis)}
+            {formatInvoiceMoney(totals.itbis)}
           </span>
         </div>
         {operational && Boolean(totals.roundingAdjustment) && (
           <div className="flex justify-between text-xs text-muted-foreground">
             <span>{"Redondeo a peso"}</span>
             <span className="font-medium tabular-nums">
-              {totals.roundingAdjustment > 0 ? "+" : "−"} {formatMoney(Math.abs(totals.roundingAdjustment))}
+              {totals.roundingAdjustment > 0 ? "+" : "−"} {formatInvoiceMoney(Math.abs(totals.roundingAdjustment))}
             </span>
           </div>
         )}
@@ -317,6 +317,7 @@ function OrderSummaryPanel({
         </p>
         <MoneyDisplay
           value={totals.total}
+          showSymbol
           showCents={!operational}
           className={operational ? "sale-summary-total-amount text-primary" : "text-[34px] leading-tight text-primary"}
           symbolClassName="text-primary/70"
@@ -333,12 +334,12 @@ function OrderSummaryPanel({
               {`Devuelta · ${lastCashChange.invoiceNumber}`}
             </p>
             <p className="truncate text-xs opacity-85 tabular-nums">
-              {`Recibido ${formatMoney(lastCashChange.received)} · Total ${formatMoney(lastCashChange.total)}`}
+              {`Recibido ${formatInvoiceMoney(lastCashChange.received)} · Total ${formatInvoiceMoney(lastCashChange.total)}`}
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
             <span className="text-base font-bold tabular-nums">
-              {formatCashMoney(lastCashChange.change)}
+              {formatInvoiceCashMoney(lastCashChange.change)}
             </span>
             {onDismissLastCashChange && (
               <button
@@ -403,7 +404,7 @@ function OrderSummaryPanel({
                 </Label>
                 <div className="relative">
                   <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">
-                    {"RD$"}
+                    {"$"}
                   </span>
                   <Input
                     aria-label="Monto recibido"
@@ -444,7 +445,7 @@ function OrderSummaryPanel({
                       }
                     }}
                     placeholder="0"
-                    className="sale-received-input h-11 rounded-xl pl-11 text-base font-semibold tabular-nums"
+                    className="sale-received-input h-11 rounded-xl pl-8 text-base font-semibold tabular-nums"
                   />
                 </div>
               </div>
@@ -478,7 +479,7 @@ function OrderSummaryPanel({
                     >
                       {!isCredit && index === 0
                         ? "Exacto"
-                        : formatCashMoney(a)}
+                        : formatInvoiceCashMoney(a)}
                     </button>
                   ))}
                 </div>
@@ -496,7 +497,7 @@ function OrderSummaryPanel({
                     {insufficient ? "Falta" : "Cambio a devolver"}
                   </span>
                   <span className="sale-cash-change-amount text-base font-semibold tabular-nums">
-                    {formatCashMoney(Math.abs(empty ? 0 : change))}
+                    {formatInvoiceCashMoney(Math.abs(empty ? 0 : change))}
                   </span>
                 </div>
               )}
@@ -507,7 +508,7 @@ function OrderSummaryPanel({
                       {"Pendiente en CxC (15 días)"}
                     </span>
                     <span className="sale-cash-change-amount text-sm font-semibold tabular-nums">
-                      {formatMoney(creditRemaining)}
+                      {formatInvoiceMoney(creditRemaining)}
                     </span>
                   </div>
                 ) : (

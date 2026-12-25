@@ -118,7 +118,7 @@ async function newDraft(page) {
   await sheet
     .getByPlaceholder("Ej. Bujía NGK C7HSA")
     .fill("Artículo de prueba");
-  await sheet.getByLabel("Costo base RD$", { exact: true }).fill("10.25");
+  await sheet.getByLabel("Costo base", { exact: true }).fill("10.25");
   await sheet.getByLabel("Precio 1 · Detalle", { exact: true }).fill("20.15");
   return sheet;
 }
@@ -277,9 +277,9 @@ test(
       exact: true,
     });
     for (const [label, value, message] of [
-      ["Costo base RD$", "", /Indica el costo/],
+      ["Costo base", "", /Indica el costo/],
       ["Precio 1 · Detalle", "", /Indica el precio/],
-      ["Costo base RD$", "1e100", /hasta cuatro decimales/],
+      ["Costo base", "1e100", /hasta cuatro decimales/],
       ["Existencia", "1.501", /hasta dos decimales/],
       ["Mínimo", "2147483648", /hasta dos decimales/],
       ["Precio 1 · Detalle", "10.25555", /hasta cuatro decimales/],
@@ -419,7 +419,7 @@ test(
     assert.equal(await code.inputValue(), "PRUEBA");
     assert.equal(await description.inputValue(), product.nombre);
     assert.equal(
-      await sheet.getByLabel("Costo base RD$", { exact: true }).inputValue(),
+      await sheet.getByLabel("Costo base", { exact: true }).inputValue(),
       "10.25",
     );
     assert.equal(await code.isEditable(), true);

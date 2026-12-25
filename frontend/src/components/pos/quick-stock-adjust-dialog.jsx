@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { SlidersHorizontal } from "lucide-react";
 import { toast as ue } from "sonner";
 import {
@@ -36,11 +36,12 @@ export function QuickStockAdjustDialog({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState(null);
   const [retryPayload, setRetryPayload] = useState(null);
+  const qtyInputRef = useRef(null);
 
   useEffect(() => {
     if (!open || !product) return;
     setMode("remove");
-    setValue(product.stock > 0 ? "1" : "0");
+    setValue("");
     setReason("Faltante / sin existencia");
     setError(null);
     setRetryPayload(null);
@@ -139,9 +140,10 @@ export function QuickStockAdjustDialog({
                 aria-pressed={mode === tab.id}
                 onClick={() => {
                   setMode(tab.id);
-                  setValue(tab.id === "remove" ? (currentStock > 0 ? "1" : "0") : "1");
+                  setValue("");
                   if (tab.id === "remove" && !reason.trim()) setReason("Faltante / sin existencia");
                   if (tab.id === "add" && (!reason.trim() || reason === "Faltante / sin existencia")) setReason("Conteo físico");
+                  window.requestAnimationFrame(() => qtyInputRef.current?.focus());
                 }}
                 className={cn(
                   "h-9 rounded-lg text-xs font-medium transition-colors",
@@ -164,11 +166,13 @@ export function QuickStockAdjustDialog({
               <div className="relative">
                 <Input
                   id="quick-stock-qty"
+                  ref={qtyInputRef}
                   type="text"
                   inputMode="decimal"
                   autoComplete="off"
                   autoFocus
                   disabled={sending}
+                  placeholder="0"
                   value={value}
                   onChange={(e) => {
                     const raw = e.target.value.replace(/[^0-9.]/g, "");

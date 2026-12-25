@@ -1,13 +1,13 @@
 // Recovered from the approved Polymet reference; see docs/design/polymet-reference.json.
-import { splitMoney } from "../../lib/format.js";
+import { splitMoney, INVOICE_CURRENCY } from "../../lib/format.js";
 import { cn } from "../../lib/utils.js";
-import { CURRENCY } from "../../lib/format.js";
 function MoneyDisplay({
   value,
   className,
   symbolClassName,
   centsClassName,
-  showSymbol = true,
+  showSymbol = false,
+  symbol = INVOICE_CURRENCY,
   showCents = true,
 }) {
   const { whole, cents } = splitMoney(value);
@@ -19,14 +19,15 @@ function MoneyDisplay({
         className,
       )}
     >
-      {showSymbol && (
+      {showSymbol && symbol && (
         <span
+          style={{ marginRight: "0.1em" }}
           className={cn(
-            "mr-1 text-[0.5em] font-medium text-muted-foreground",
+            "text-[0.55em] font-medium text-muted-foreground",
             symbolClassName,
           )}
         >
-          {CURRENCY}
+          {symbol}
         </span>
       )}
       {whole}

@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { APP_BRAND } from "../../lib/brand.js";
 import { Link } from "react-router-dom";
-import { History, Printer, ReceiptText, ShoppingCart } from "lucide-react";
+import { History, Printer, ReceiptText, Search, ShoppingCart } from "lucide-react";
 import { toast as ue } from "sonner";
 import {
   Dialog,
@@ -11,10 +11,14 @@ import {
   DialogTitle,
 } from "../ui/dialog.jsx";
 import { Button } from "../ui/button.jsx";
+import { Input } from "../ui/input.jsx";
 import { balanceOf, formatDate, formatDateTime } from "../../lib/accounts.js";
-import { formatMoney } from "../../lib/format.js";
+import { formatInvoiceMoney, formatMoney } from "../../lib/format.js";
+import { businessDay } from "../../lib/sales-analytics.js";
+import { isEditableElement } from "../../data/keyboard-shortcuts.js";
 import { getActiveWebPrinterLabel, isWebDirectPrintActive, printPaymentReceipt } from "../../data/cash-drawer.js";
 import { subscribeWebPrinter } from "../../data/web-printer.js";
+import { cn } from "../../lib/utils.js";
 
 const METHOD_LABELS = {
   efectivo: "Efectivo",
@@ -191,6 +195,355 @@ function AccountPaymentsDialogBody({
   );
 }
 
+function normalizeText(value) {
+  return String(value || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
+
+export function buildRecentPaymentReceipts(docs, partyName, partyLabel, verb) {
+  if (!Array.isArray(docs) || docs.length === 0) return [];
+  const batchGroups = new Map();
+  const singles = [];
+
+  for (const doc of docs) {
+    const payments = doc?.payments;
+    if (!Array.isArray(payments) || payments.length === 0) continue;
+    const withBalances = sortedPaymentsWithBalances(doc);
+    const resolvedParty = typeof partyName === "function" ? partyName(doc.partyId) : (doc.partyName || "—");
+    for (const payment of withBalances) {
+      if (payment.batchId) {
+        let group = batchGroups.get(payment.batchId);
+        if (!group) {
+          group = {
+            batchId: payment.batchId,
+            date: payment.date,
+            method: payment.method,
+            reference: payment.reference || "",
+            note: payment.note || "",
+            paymentId: payment.id ?? null,
+            partyNames: new Set(),
+            centsAdjustment: 0,
+            items: [],
+          };
+          batchGroups.set(payment.batchId, group);
+        }
+        if (payment.date > group.date) group.date = payment.date;
+        if (payment.id != null && (group.paymentId == null || payment.id < group.paymentId)) {
+          group.paymentId = payment.id;
+        }
+        if (!group.reference && payment.reference) group.reference = payment.reference;
+        if (!group.note && payment.note) group.note = payment.note;
+        group.centsAdjustment = Math.round((group.centsAdjustment + (Number(payment.centsAdjustment) || 0)) * 100) / 100;
+        group.partyNames.add(resolvedParty);
+        group.items.push({
+          id: doc.id,
+          document: doc.document,
+          docAmount: doc.amount,
+          amount: Number(payment.amount) || 0,
+          previousBalance: payment.previousBalance,
+          remainingAfter: payment.remainingAfter,
+        });
+      } else {
+        singles.push({
+          key: `single-${doc.id}-${payment.id ?? payment.sequence}`,
+          verb,
+          partyLabel,
+          partyName: resolvedParty,
+          document: doc.document,
+          paymentId: payment.id ?? null,
+          date: payment.date,
+          method: payment.method,
+          reference: payment.reference || "",
+          note: payment.note || "",
+          amount: Number(payment.amount) || 0,
+          centsAdjustment: Number(payment.centsAdjustment) || 0,
+          docAmount: doc.amount,
+          previousBalance: payment.previousBalance,
+          remainingAfter: payment.remainingAfter,
+        });
+      }
+    }
+  }
+
+  const out = [...singles];
+  const pluralLabel = partyLabel.toLowerCase() === "suplidor" ? "suplidores" : `${partyLabel.toLowerCase()}s`;
+  for (const group of batchGroups.values()) {
+    const distinctParties = [...group.partyNames];
+    const resolvedParty = distinctParties.length === 1
+      ? distinctParties[0]
+      : `${distinctParties.length} ${pluralLabel}`;
+    const totalAmount = Math.round(group.items.reduce((s, item) => s + item.amount, 0) * 100) / 100;
+    const totalPrev = Math.round(group.items.reduce((s, item) => s + item.previousBalance, 0) * 100) / 100;
+    const totalRem = Math.round(group.items.reduce((s, item) => s + item.remainingAfter, 0) * 100) / 100;
+    const isMulti = group.items.length > 1;
+    out.push({
+      key: `batch-${group.batchId}`,
+      batchId: group.batchId,
+      verb,
+      partyLabel,
+      partyName: resolvedParty,
+      document: isMulti ? `${group.items.length} facturas` : group.items[0].document,
+      paymentId: group.paymentId,
+      date: group.date,
+      method: group.method,
+      reference: group.reference,
+      note: group.note,
+      amount: totalAmount,
+      centsAdjustment: group.centsAdjustment,
+      docAmount: isMulti ? undefined : group.items[0].docAmount,
+      previousBalance: totalPrev,
+      remainingAfter: totalRem,
+      ...(isMulti ? { items: group.items } : {}),
+    });
+  }
+
+  out.sort((a, b) => {
+    if (a.date !== b.date) return a.date > b.date ? -1 : 1;
+    return (b.paymentId ?? 0) - (a.paymentId ?? 0);
+  });
+  return out;
+}
+
+export function RecentPaymentReceiptsDialog(props) {
+  if (!props.open) return null;
+  return <RecentPaymentReceiptsDialogBody {...props} />;
+}
+
+function RecentPaymentReceiptsDialogBody({
+  open,
+  onOpenChange,
+  docs,
+  partyName,
+  partyLabel,
+  verb,
+  onSelectReceipt,
+}) {
+  const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query);
+  const [scope, setScope] = useState("hoy");
+  const [highlight, setHighlight] = useState(0);
+  const searchRef = useRef(null);
+  const isReceivable = verb === "Cobrar";
+  const today = businessDay();
+
+  const allReceipts = useMemo(
+    () => buildRecentPaymentReceipts(docs, partyName, partyLabel, verb),
+    [docs, partyName, partyLabel, verb],
+  );
+
+  const filtered = useMemo(() => {
+    const tokens = normalizeText(deferredQuery).trim().split(/\s+/).filter(Boolean);
+    const out = [];
+    for (const r of allReceipts) {
+      if (scope !== "todos") {
+        const day = businessDay(r.date);
+        if (day !== today) continue;
+      }
+      if (tokens.length > 0) {
+        const receiptCode = r.paymentId != null ? `AB-${String(r.paymentId).padStart(6, "0")}` : "";
+        const itemDocs = Array.isArray(r.items) ? r.items.map((it) => it.document).join(" ") : "";
+        const haystack = normalizeText(
+          `${receiptCode} ${r.document} ${itemDocs} ${r.partyName} ${methodLabel(r.method)} ${r.reference} ${r.note}`,
+        );
+        if (!tokens.every((t) => haystack.includes(t))) continue;
+      }
+      out.push(r);
+      if (out.length >= 60) break;
+    }
+    return out;
+  }, [allReceipts, scope, today, deferredQuery]);
+
+  useEffect(() => {
+    if (!open) return;
+    setHighlight(0);
+    window.requestAnimationFrame(() => searchRef.current?.focus());
+  }, [open]);
+
+  useEffect(() => {
+    setHighlight((h) => Math.max(0, Math.min(h, Math.max(0, filtered.length - 1))));
+  }, [filtered.length]);
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) setQuery("");
+        onOpenChange(next);
+      }}
+    >
+      <DialogContent className="sales-history-dialog max-w-2xl gap-0 overflow-hidden rounded-2xl p-0">
+        <DialogHeader className="px-6 pt-6 pb-4">
+          <div className="flex items-center gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent text-primary">
+              <ReceiptText className="h-5 w-5" />
+            </span>
+            <div className="min-w-0 text-left">
+              <DialogTitle className="text-lg">
+                {isReceivable ? "Recibos recientes" : "Comprobantes recientes"}
+              </DialogTitle>
+              <DialogDescription className="text-xs">
+                {"Busca un recibo registrado (↑ ↓ y Enter para reimprimir)."}
+              </DialogDescription>
+            </div>
+          </div>
+        </DialogHeader>
+
+        <div className="space-y-3 border-y border-border bg-muted/50 px-6 py-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="relative min-w-0 flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                ref={searchRef}
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setHighlight(0);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowDown" && filtered.length > 0) {
+                    e.preventDefault();
+                    setHighlight((h) => Math.min(h + 1, filtered.length - 1));
+                  } else if (e.key === "ArrowUp" && filtered.length > 0) {
+                    e.preventDefault();
+                    setHighlight((h) => Math.max(h - 1, 0));
+                  } else if (e.key === "Enter" && filtered.length > 0) {
+                    e.preventDefault();
+                    const picked = filtered[highlight] ?? filtered[0];
+                    if (picked) onSelectReceipt?.(picked);
+                  }
+                }}
+                aria-label="Buscar recibo para reimprimir"
+                placeholder={`Recibo, factura, ${partyLabel.toLowerCase()}, referencia o concepto…`}
+                className="h-10 rounded-xl bg-card pl-9"
+              />
+            </div>
+            <div className="flex rounded-full bg-card p-1 shadow-sm ring-1 ring-border">
+              {[
+                { value: "hoy", label: "Hoy" },
+                { value: "todos", label: "Todos" },
+              ].map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  aria-pressed={scope === option.value}
+                  onClick={() => setScope(option.value)}
+                  className={cn(
+                    "h-8 rounded-full px-3.5 text-xs font-medium transition-colors",
+                    scope === option.value
+                      ? "bg-foreground text-background"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="sales-history-list overflow-y-auto px-6 py-4">
+          {filtered.length === 0 ? (
+            <div className="py-12 text-center">
+              <p className="text-sm font-medium text-foreground">
+                {scope === "hoy" && !query.trim()
+                  ? (isReceivable ? "No hay recibos de cobro registrados hoy" : "No hay comprobantes de pago registrados hoy")
+                  : "No se encontraron recibos"}
+              </p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {scope === "hoy" && !query.trim()
+                  ? "Cambia a «Todos» para buscar recibos de días anteriores."
+                  : `Prueba con otro número de factura, ${partyLabel.toLowerCase()}, referencia o concepto.`}
+              </p>
+              {scope === "hoy" && !query.trim() && allReceipts.length > 0 && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="mt-3 rounded-xl"
+                  onClick={() => setScope("todos")}
+                >
+                  {"Ver todos los recibos"}
+                </Button>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {filtered.map((receipt, index) => {
+                const isBatch = Array.isArray(receipt.items) && receipt.items.length > 1;
+                const receiptCode = receipt.paymentId != null
+                  ? `AB-${String(receipt.paymentId).padStart(6, "0")}`
+                  : null;
+                return (
+                  <div
+                    key={receipt.key}
+                    onMouseEnter={() => setHighlight(index)}
+                    className={cn(
+                      "flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4 transition-colors hover:bg-muted/50",
+                      highlight === index ? "border-primary/50 bg-accent/60" : "border-border",
+                    )}
+                  >
+                    <button
+                      type="button"
+                      className="min-w-0 flex-1 text-left"
+                      onClick={() => onSelectReceipt?.(receipt)}
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-semibold text-foreground">
+                          {receiptCode ? `${receiptCode} · ${receipt.document}` : receipt.document}
+                        </span>
+                        <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                          {methodLabel(receipt.method)}
+                        </span>
+                        {isBatch && (
+                          <span className="rounded-full border border-border px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                            {"Pago múltiple"}
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1 truncate text-sm text-foreground">
+                        {receipt.partyName}
+                      </p>
+                      <p className="text-xs text-muted-foreground tabular-nums">
+                        {formatDateTime(receipt.date)}
+                        {" · Saldo luego: "}
+                        <span className="font-medium text-foreground">
+                          {formatMoney(receipt.remainingAfter)}
+                        </span>
+                        {receipt.reference
+                          ? ` · ${receipt.method === "cheque" ? `Cheque ${receipt.reference}` : receipt.reference}`
+                          : ""}
+                        {receipt.note ? ` · ${receipt.note}` : ""}
+                      </p>
+                    </button>
+                    <div className="flex shrink-0 items-center gap-2.5">
+                      <span className="text-sm font-semibold text-emerald-700 tabular-nums dark:text-emerald-400">
+                        {formatMoney(receipt.amount)}
+                      </span>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-9 rounded-xl px-3 text-xs"
+                        aria-label={`Reimprimir ${receiptCode || receipt.document}`}
+                        onClick={() => onSelectReceipt?.(receipt)}
+                      >
+                        <Printer className="h-3.5 w-3.5" />
+                        <span>{"Reimprimir"}</span>
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function PaymentReceiptDialog(props) {
   if (!props.open) return null;
   return <PaymentReceiptDialogBody {...props} />;
@@ -203,6 +556,7 @@ function PaymentReceiptDialogBody({
   footer = "¡Gracias por su pago!",
   open,
   onOpenChange,
+  onPrinted = null,
 }) {
   const isReceivable = receipt?.verb === "Cobrar";
   const isBatch = Array.isArray(receipt?.items) && receipt.items.length > 1;
@@ -240,6 +594,7 @@ function PaymentReceiptDialogBody({
       });
       if (res.mode === "direct") {
         if (res.ok) {
+          onPrinted?.(receipt);
           ue.success("Recibo enviado a la impresora térmica", {
             description: res.printer || undefined,
           });
@@ -248,11 +603,14 @@ function PaymentReceiptDialogBody({
             action: {
               label: "Imprimir navegador",
               onClick: () => {
+                onPrinted?.(receipt);
                 printPaymentReceipt({ receipt, business, footer, printFormat, forceBrowser: true });
               },
             },
           });
         }
+      } else {
+        onPrinted?.(receipt);
       }
     } finally {
       setPrinting(false);
@@ -264,6 +622,14 @@ function PaymentReceiptDialogBody({
       <DialogContent
         data-print-format={printFormat}
         className="pos-receipt-dialog max-w-md gap-0 rounded-2xl p-0"
+        onKeyDown={(event) => {
+          if (event.ctrlKey || event.altKey || event.metaKey || event.repeat) return;
+          if (isEditableElement(event.target)) return;
+          if (event.key.toLowerCase() === "p") {
+            event.preventDefault();
+            handlePrint(false);
+          }
+        }}
       >
         <DialogHeader className="pos-receipt-no-print items-center space-y-2 px-6 pb-4 pt-6 text-center">
           <div className="flex h-12 w-12 items-center justify-center rounded-full bg-accent text-primary">
@@ -332,7 +698,7 @@ function PaymentReceiptDialogBody({
                   {receipt.items.map((item, idx) => (
                     <div key={item.id ?? idx} className="flex justify-between gap-2 tabular-nums">
                       <span className="truncate">{item.document}</span>
-                      <span className="shrink-0 font-medium">{formatMoney(item.amount)}</span>
+                      <span className="shrink-0 font-medium">{formatInvoiceMoney(item.amount)}</span>
                     </div>
                   ))}
                 </div>
@@ -343,32 +709,32 @@ function PaymentReceiptDialogBody({
               {!isBatch && (
                 <div className="flex justify-between">
                   <span>{"Total factura"}</span>
-                  <span>{formatMoney(receipt.docAmount)}</span>
+                  <span>{formatInvoiceMoney(receipt.docAmount)}</span>
                 </div>
               )}
               <div className="flex justify-between">
                 <span>{"Balance anterior"}</span>
-                <span>{formatMoney(receipt.previousBalance)}</span>
+                <span>{formatInvoiceMoney(receipt.previousBalance)}</span>
               </div>
               <div className="flex justify-between pt-1 text-sm font-bold">
                 <span>{isBatch ? "TOTAL APLICADO" : "MONTO ABONADO"}</span>
-                <span>{formatMoney(receipt.amount)}</span>
+                <span>{formatInvoiceMoney(receipt.amount)}</span>
               </div>
               {cashPaidAmount !== null && (
                 <>
                   <div className="flex justify-between text-[11px] text-muted-foreground">
                     <span>{"Ajuste de centavos"}</span>
-                    <span>{`${centsAdj > 0 ? "+" : "−"}${formatMoney(Math.abs(centsAdj))}`}</span>
+                    <span>{`${centsAdj > 0 ? "+" : "−"}${formatInvoiceMoney(Math.abs(centsAdj))}`}</span>
                   </div>
                   <div className="flex justify-between font-semibold">
                     <span>{isReceivable ? "Efectivo recibido" : "Efectivo pagado"}</span>
-                    <span>{formatMoney(cashPaidAmount)}</span>
+                    <span>{formatInvoiceMoney(cashPaidAmount)}</span>
                   </div>
                 </>
               )}
               <div className="flex justify-between pt-1 font-semibold">
                 <span>{"Balance pendiente"}</span>
-                <span>{formatMoney(receipt.remainingAfter)}</span>
+                <span>{formatInvoiceMoney(receipt.remainingAfter)}</span>
               </div>
             </div>
             <p className="mt-4 text-center text-muted-foreground">{footer}</p>

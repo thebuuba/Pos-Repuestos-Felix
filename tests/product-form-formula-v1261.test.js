@@ -122,7 +122,7 @@ test('E2E 13 pulgadas: Nuevo artículo con P/Lista->Costo->P/Mayor->Detalle, fó
 
   // 2. Verificar orden visual de las 4 casillas de precio: P/Lista -> Costo -> P/Mayor -> Detalle
   const listInput = sheet.getByLabel('Precio de lista (P/Lista)', { exact: true });
-  const costInput = sheet.getByLabel('Costo base RD$', { exact: true });
+  const costInput = sheet.getByLabel('Costo base', { exact: true });
   const p2Input = sheet.getByLabel('Precio 2 · Por mayor', { exact: true });
   const p1Input = sheet.getByLabel('Precio 1 · Detalle', { exact: true });
 
@@ -174,7 +174,7 @@ test('E2E 13 pulgadas: Nuevo artículo con P/Lista->Costo->P/Mayor->Detalle, fó
   assert.equal(await p1Input.inputValue(), '144.12');
 
   await listInput.fill('1440/144');
-  await sheet.getByText('= RD$ 10.00').waitFor();
+  await sheet.getByText('= 10.00').waitFor();
   assert.equal(await costInput.inputValue(), '11.09');
 
   // Restaurar 100, llenar datos del artículo y guardar

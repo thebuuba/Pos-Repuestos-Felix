@@ -701,6 +701,9 @@ function ProductSearchBar({
                       >
                         {p.stock === 0 ? "Agotado" : `${p.stock} disp.`}
                       </span>
+                      <span className="hidden shrink-0 whitespace-nowrap text-xs text-muted-foreground tabular-nums sm:inline-flex">
+                        {`Mín. ${formatNumber(p.minStock ?? 0)}`}
+                      </span>
                       {showCosts && (
                         <span className="hidden shrink-0 whitespace-nowrap text-right text-xs text-muted-foreground tabular-nums sm:inline-flex">
                           {`C ${formatUnitMoney(p.costExact ?? p.cost)}`}
@@ -742,6 +745,7 @@ function ProductSearchBar({
                 <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
                   {results[highlight].code}
                   {results[highlight].reference ? ` · Ref. ${results[highlight].reference}` : ""}
+                  {` · Mín. ${formatNumber(results[highlight].minStock ?? 0)}`}
                   {results[highlight].brand ? ` · ${results[highlight].brand}` : ""}
                 </p>
               </div>
@@ -867,6 +871,9 @@ function ProductSearchBar({
                         )}
                       >
                         {p.stock === 0 ? "Agotado" : `${p.stock} disp.`}
+                      </span>
+                      <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground tabular-nums">
+                        {`Mín. ${formatNumber(p.minStock ?? 0)}`}
                       </span>
                       <span className="w-24 shrink-0 text-right font-semibold tabular-nums">
                         {formatUnitMoney((p.pricesExact ?? p.prices)[priceLevel])}

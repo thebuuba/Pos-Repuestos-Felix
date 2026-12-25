@@ -4,14 +4,14 @@ import { businessTodayIso } from "../../lib/dates.js";
 import { MoneyDisplay } from "./money-display.jsx";
 import { formatCashMoney, formatMoney } from "../../lib/format.js";
 import { cn } from "../../lib/utils.js";
-import { Check, CircleCheck, Eye, History, Layers, Minus, RotateCcw, Search, X } from "lucide-react";
+import { Check, CircleCheck, Eye, History, Layers, Minus, Printer, RotateCcw, Search, X } from "lucide-react";
 import { Input } from "../ui/input.jsx";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.jsx";
 import { Switch } from "../ui/switch.jsx";
 import { EmptyState } from "./section-card.jsx";
 import { Button } from "../ui/button.jsx";
 import { PaymentDialog } from "./payment-dialog.jsx";
-import { AccountPaymentsDialog, PaymentReceiptDialog } from "./account-payments-dialog.jsx";
+import { AccountPaymentsDialog, PaymentReceiptDialog, RecentPaymentReceiptsDialog } from "./account-payments-dialog.jsx";
 import { maybeAutoOpenDrawer } from "../../data/cash-drawer.js";
 import { toast as ue } from "sonner";
 import { useEffect, useMemo, useState } from "react";
@@ -77,8 +77,11 @@ function AccountsView({
   const [payingDocIds, setPayingDocIds] = useState([]);
   const [selectedIds, setSelectedIds] = useState(() => new Set());
   const [historyDocId, setHistoryDocId] = useState(null);
+  const [recentReceiptsOpen, setRecentReceiptsOpen] = useState(false);
   const [paymentReceipt, setPaymentReceipt] = useState(null);
   const [page, setPage] = useState(1);
+
+  const hasAnyPayments = useMemo(() => docs.some((d) => (d.payments?.length ?? 0) > 0), [docs]);
 
   const partyNames = useMemo(() => new Map(parties.map((p) => [p.id, p.name])), [parties]);
   const partyName = (id) => partyNames.get(id) ?? "—";
@@ -331,6 +334,19 @@ function AccountsView({
             <Switch checked={showPaid} onCheckedChange={setShowPaid} />
             {"Ver saldadas"}
           </label>
+          {!readOnly && !unavailable && (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!hasAnyPayments}
+              onClick={() => setRecentReceiptsOpen(true)}
+              title={verb === "Cobrar" ? "Ver y reimprimir recibos de cobro recientes" : "Ver y reimprimir comprobantes de pago recientes"}
+              className="h-10 shrink-0 rounded-xl bg-card px-3.5 text-xs font-medium"
+            >
+              <Printer className="h-4 w-4" />
+              <span>{verb === "Cobrar" ? "Recibos recientes" : "Comprobantes recientes"}</span>
+            </Button>
+          )}
         </div>
 
         {canMultiSelect && selectedDocs.length > 0 && (
@@ -753,15 +769,24 @@ function AccountsView({
                 ? ` · Cheque ${reference}`
                 : "";
 
+          const toastId = `account-payment-toast-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+          const receiptWithToast = { ...receiptData, _toastId: toastId };
+
           ue.success(
             isMulti
               ? (verb === "Cobrar" ? `Cobro múltiple registrado (${allocations.length} facturas)` : `Pago múltiple registrado (${allocations.length} facturas)`)
               : (verb === "Cobrar" ? "Cobro registrado" : "Pago registrado"),
             {
+              id: toastId,
+              duration: Infinity,
+              closeButton: true,
               description: `${isMulti ? `${allocations.length} facturas` : allocations[0].doc.document} · ${formatMoney(amount)}${cashSummary}`,
               action: {
-                label: "Ver recibo",
-                onClick: () => setPaymentReceipt(receiptData),
+                label: "Imprimir recibo",
+                onClick: (event) => {
+                  event?.preventDefault?.();
+                  setPaymentReceipt(receiptWithToast);
+                },
               },
             },
           );
@@ -798,6 +823,18 @@ function AccountsView({
           });
         }}
       />
+      <RecentPaymentReceiptsDialog
+        open={recentReceiptsOpen}
+        onOpenChange={setRecentReceiptsOpen}
+        docs={docs}
+        partyName={partyName}
+        partyLabel={partyLabel}
+        verb={verb}
+        onSelectReceipt={(selected) => {
+          setRecentReceiptsOpen(false);
+          setPaymentReceipt(selected);
+        }}
+      />
       <PaymentReceiptDialog
         receipt={paymentReceipt}
         business={business}
@@ -805,6 +842,11 @@ function AccountsView({
         footer={ticketFooter}
         open={Boolean(paymentReceipt)}
         onOpenChange={(open) => { if (!open) setPaymentReceipt(null); }}
+        onPrinted={(printedReceipt) => {
+          if (printedReceipt?._toastId) {
+            ue.dismiss(printedReceipt._toastId);
+          }
+        }}
       />
     </div>
   );

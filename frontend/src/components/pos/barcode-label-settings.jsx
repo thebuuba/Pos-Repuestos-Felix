@@ -217,7 +217,7 @@ export function BarcodeLabelSettings({ businessName = APP_BRAND.name, className 
                 <Switch checked={config.showName} onCheckedChange={(v) => update({ showName: v })} />
               </label>
               <label className="flex items-center justify-between gap-3 rounded-xl bg-card px-3 py-2 text-sm">
-                <span>{"Precio 1 (RD$)"}</span>
+                <span>{"Precio 1"}</span>
                 <Switch checked={config.showPrice} onCheckedChange={(v) => update({ showPrice: v })} />
               </label>
               <label className="flex items-center justify-between gap-3 rounded-xl bg-card px-3 py-2 text-sm">

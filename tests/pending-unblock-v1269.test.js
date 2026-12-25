@@ -234,7 +234,7 @@ test('stuck unproven 403 on same database can be reviewed and archived from UI t
   const sheet = page.getByRole('dialog');
   await sheet.getByLabel('Código', { exact: true }).fill('STUCK-403');
   await sheet.getByLabel('Nombre', { exact: true }).fill('Artículo trabado 403');
-  await sheet.getByLabel('Costo base RD$', { exact: true }).fill('15');
+  await sheet.getByLabel('Costo base', { exact: true }).fill('15');
   await sheet.getByLabel('Precio 1 · Detalle', { exact: true }).fill('25');
   await sheet.getByLabel('Existencia', { exact: true }).fill('3');
   await sheet.getByRole('button', { name: 'Guardar artículo' }).click();
@@ -259,7 +259,7 @@ test('stuck unproven 403 on same database can be reviewed and archived from UI t
   const blockedSheet = page.getByRole('dialog');
   await blockedSheet.getByLabel('Código', { exact: true }).fill('BLOQUEADO-TEMP');
   await blockedSheet.getByLabel('Nombre', { exact: true }).fill('Bloqueado mientras hay pendiente');
-  await blockedSheet.getByLabel('Costo base RD$', { exact: true }).fill('10');
+  await blockedSheet.getByLabel('Costo base', { exact: true }).fill('10');
   await blockedSheet.getByLabel('Precio 1 · Detalle', { exact: true }).fill('20');
   await blockedSheet.getByLabel('Existencia', { exact: true }).fill('1');
   await blockedSheet.getByRole('button', { name: 'Guardar artículo' }).click();
@@ -298,7 +298,7 @@ test('stuck unproven 403 on same database can be reviewed and archived from UI t
   const freshSheet = page.getByRole('dialog');
   await freshSheet.getByLabel('Código', { exact: true }).fill('DESBLOQUEADO-OK');
   await freshSheet.getByLabel('Nombre', { exact: true }).fill('Artículo después de desbloquear');
-  await freshSheet.getByLabel('Costo base RD$', { exact: true }).fill('20');
+  await freshSheet.getByLabel('Costo base', { exact: true }).fill('20');
   await freshSheet.getByLabel('Precio 1 · Detalle', { exact: true }).fill('35');
   await freshSheet.getByLabel('Existencia', { exact: true }).fill('5');
   await freshSheet.getByRole('button', { name: 'Guardar artículo' }).click();

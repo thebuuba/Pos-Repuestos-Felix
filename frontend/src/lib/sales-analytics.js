@@ -284,7 +284,7 @@ export function salesCsv(sales) {
     if (/^\s*[=+@-]|^[\t\r\n]/.test(text)) text = "'" + text;
     return '"' + text.replaceAll('"', '""') + '"';
   };
-  const header = ["Registro", "Fecha", "Cliente", "Tipo", "NCF", "Pago", "Base (RD$)", "ITBIS (RD$)", "Total (RD$)", "Estado"];
+  const header = ["Registro", "Fecha", "Cliente", "Tipo", "NCF", "Pago", "Base", "ITBIS", "Total", "Estado"];
   const rows = sales.map(s => {
     const { base, itbis, amount } = netSaleBreakdown(s);
     return [s.number, businessDay(s.date), s.customerName, s.comprobante, s.ncf, paymentLabel(s),

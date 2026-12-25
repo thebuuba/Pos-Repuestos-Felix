@@ -58,7 +58,7 @@ var FIELDS = [
   },
   {
     key: "creditLimit",
-    label: "Límite de crédito RD$",
+    label: "Límite de crédito",
     type: "number",
     placeholder: "0",
     hint: "0 = solo contado",

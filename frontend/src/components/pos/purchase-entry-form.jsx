@@ -924,7 +924,7 @@ function PurchaseEntryForm({
     if (!adjErr && base.total !== null && adjCents !== 0n) {
       const sumCents = pricedLinesCents(evaluated) + adjCents;
       if (sumCents < 0n) {
-        adjErr = "El ajuste no puede dejar el total de la compra por debajo de RD$ 0.00.";
+        adjErr = "El ajuste no puede dejar el total de la compra por debajo de 0.00.";
         netTotal = null;
       } else {
         try {
@@ -2312,7 +2312,7 @@ function PurchaseEntryForm({
                             onMouseEnter={() => setProductHighlight(idx)}
                             onClick={() => pickProduct(p)}
                             className={cn(
-                              "flex w-full items-start justify-between gap-3 px-3 py-2.5 text-left text-sm transition-colors",
+                              "flex w-full items-center justify-between gap-4 px-3 py-2 text-left text-sm transition-colors",
                               idx === productHighlight && "bg-accent",
                             )}
                           >
@@ -2328,14 +2328,27 @@ function PurchaseEntryForm({
                                     {p.reference}
                                   </span>
                                 )}
-                                <span className="tabular-nums">
-                                  {"Stock "}
-                                  {p.stock}
-                                </span>
                               </span>
                             </span>
-                            <span className="shrink-0 whitespace-nowrap pt-0.5 text-right text-xs font-semibold text-foreground tabular-nums">
-                              {formatUnitMoney(p.costExact ?? p.cost)}
+                            <span className="flex shrink-0 items-center gap-3 text-right text-xs tabular-nums">
+                              <span
+                                className={cn(
+                                  "whitespace-nowrap rounded-full px-2 py-0.5 font-semibold",
+                                  p.stock <= 0
+                                    ? "bg-primary/10 text-primary"
+                                    : p.notifyMinStock !== false && p.stock <= p.minStock
+                                      ? "bg-amber-500/15 text-amber-700 dark:text-amber-400"
+                                      : "bg-muted text-foreground",
+                                )}
+                              >
+                                {`Exist. ${formatNumber(p.stock)}`}
+                              </span>
+                              <span className="whitespace-nowrap text-muted-foreground">
+                                {`Mín. ${formatNumber(p.minStock ?? 0)}`}
+                              </span>
+                              <span style={{ minWidth: 64 }} className="whitespace-nowrap font-semibold text-foreground">
+                                {formatUnitMoney(p.costExact ?? p.cost)}
+                              </span>
                             </span>
                           </button>
                         </li>
@@ -3497,7 +3510,7 @@ function PurchaseEntryForm({
               <div className="flex items-center justify-between gap-2">
                 <label htmlFor="purchase-paper-total" className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
                   <Scale className="h-3.5 w-3.5 text-muted-foreground" />
-                  <span>{"Total factura en papel (RD$)"}</span>
+                  <span>{"Total factura en papel"}</span>
                 </label>
                 {paperTotal && (
                   <button

@@ -275,7 +275,7 @@ for (const width of [320, 390, 768, 1440]) for (const dark of [false, true]) tes
   await page.getByRole('button', { name: 'Revisar solicitud', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByText('Artículo por revisar', { exact: true }).waitFor();
-  await dialog.getByText('Costo: RD$ 1.00', { exact: true }).waitFor();
+  await dialog.getByText('Costo: 1.00', { exact: true }).waitFor();
   assert.doesNotMatch(await dialog.innerText(), /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|PostgreSQL/i);
   const confirm = dialog.getByRole('button', { name: 'Archivar y continuar', exact: true });
   assert.equal(await confirm.isDisabled(), true);

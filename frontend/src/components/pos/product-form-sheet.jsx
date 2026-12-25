@@ -1068,7 +1068,7 @@ function ProductFormSheet({
                 />
               </Field>
               <Field
-                label="Costo base RD$"
+                label="Costo base"
                 htmlFor={fieldId("cost")}
                 hint={
                   suggested?.cost !== undefined && form.cost === ""

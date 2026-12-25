@@ -178,16 +178,16 @@ test('E2E navegador 13" y móvil: abrir caja, movimientos, cerrar contando bille
 
   // 1. Por defecto en Abrir caja: solo las 6 denominaciones base (sin 200, 1,000 ni 2,000)
   await page.goto(origin + '/caja');
-  await page.getByLabel('Cantidad de RD$ 500', { exact: true }).waitFor();
+  await page.getByLabel('Cantidad de 500', { exact: true }).waitFor();
   assert.equal(await page.locator('.cash-open-denom-input').count(), 6);
-  assert.equal(await page.getByLabel('Cantidad de RD$ 1,000').count(), 0);
-  assert.equal(await page.getByLabel('Cantidad de RD$ 2,000').count(), 0);
+  assert.equal(await page.getByLabel('Cantidad de 1,000').count(), 0);
+  assert.equal(await page.getByLabel('Cantidad de 2,000').count(), 0);
 
   // 2. Activar RD$ 1,000 y RD$ 2,000 en Configuración -> Facturación -> Billetes al abrir caja
   await page.goto(origin + '/configuracion?tab=facturacion');
   await page.getByText('Billetes al abrir caja', { exact: true }).waitFor();
-  const sw1000 = page.getByRole('switch', { name: 'Billete de RD$ 1,000' });
-  const sw2000 = page.getByRole('switch', { name: 'Billete de RD$ 2,000' });
+  const sw1000 = page.getByRole('switch', { name: 'Billete de 1,000' });
+  const sw2000 = page.getByRole('switch', { name: 'Billete de 2,000' });
   await sw1000.scrollIntoViewIfNeeded();
   await sw1000.click();
   await page.getByText('+1 activo', { exact: true }).waitFor();
@@ -198,8 +198,8 @@ test('E2E navegador 13" y móvil: abrir caja, movimientos, cerrar contando bille
 
   // 3. Volver a Caja: ahora aparecen RD$ 1,000 y RD$ 2,000 en 0 (base intacta en 10,600)
   await page.goto(origin + '/caja');
-  await page.getByLabel('Cantidad de RD$ 1,000', { exact: true }).waitFor();
-  await page.getByLabel('Cantidad de RD$ 2,000', { exact: true }).waitFor();
+  await page.getByLabel('Cantidad de 1,000', { exact: true }).waitFor();
+  await page.getByLabel('Cantidad de 2,000', { exact: true }).waitFor();
   assert.equal(await page.locator('.cash-open-denom-input').count(), 8);
   assert.equal(await page.getByLabel('Fondo inicial', { exact: true }).inputValue(), '10600');
   await page.screenshot({ path: path.join(verifyDir, 'abrir-caja-opcionales-1366.png'), animations: 'disabled' });
@@ -210,8 +210,8 @@ test('E2E navegador 13" y móvil: abrir caja, movimientos, cerrar contando bille
   await page.waitForTimeout(100);
 
   // Abrir caja agregando 1 papeleta de 1,000 y 1 de 2,000 (10,600 + 3,000 = 13,600)
-  await page.getByLabel('Cantidad de RD$ 1,000', { exact: true }).fill('1');
-  await page.getByLabel('Cantidad de RD$ 2,000', { exact: true }).fill('1');
+  await page.getByLabel('Cantidad de 1,000', { exact: true }).fill('1');
+  await page.getByLabel('Cantidad de 2,000', { exact: true }).fill('1');
   assert.equal(await page.getByLabel('Fondo inicial', { exact: true }).inputValue(), '13600');
   await page.getByRole('button', { name: 'Abrir caja' }).click();
   await page.getByText('Caja abierta', { exact: true }).waitFor();
@@ -263,8 +263,8 @@ test('E2E navegador 13" y móvil: abrir caja, movimientos, cerrar contando bille
 
   // Cambiar a pestaña "Al inicio" y verificar tabla completa incluyendo los billetes de 1,000 y 2,000
   await detailDlg.getByRole('button', { name: 'Al inicio', exact: true }).click();
-  await detailDlg.getByText('RD$ 2,000').first().waitFor();
-  await detailDlg.getByText('RD$ 1,000').first().waitFor();
+  await detailDlg.getByText('2,000').first().waitFor();
+  await detailDlg.getByText('1,000').first().waitFor();
   await detailDlg.getByText('Total al inicio · 208 piezas').waitFor();
   await page.screenshot({ path: path.join(verifyDir, 'cierre-detalle-inicio-1366-light.png'), animations: 'disabled' });
   await detailDlg.getByRole('button', { name: 'Al cierre', exact: true }).click();

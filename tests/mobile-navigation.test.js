@@ -43,7 +43,7 @@ test('la navegación inferior comparte rutas, conserva todos los módulos y deja
     await nav.getByRole('link', { name: 'Caja', exact: true }).click();
     await page.getByRole('heading', { name: 'Caja', exact: true }).waitFor();
     await page.getByText('Sin cierres registrados.', { exact: true }).waitFor();
-    for (const label of ['Cantidad de RD$ 5', 'Cantidad de RD$ 10', 'Cantidad de RD$ 25', 'Cantidad de RD$ 50', 'Cantidad de RD$ 100', 'Cantidad de RD$ 500']) {
+    for (const label of ['Cantidad de 5', 'Cantidad de 10', 'Cantidad de 25', 'Cantidad de 50', 'Cantidad de 100', 'Cantidad de 500']) {
       const bounds = await page.getByLabel(label, { exact: true }).boundingBox();
       assert.ok(bounds.height >= 44, `Denominación móvil ${label} conserva alto táctil`);
     }

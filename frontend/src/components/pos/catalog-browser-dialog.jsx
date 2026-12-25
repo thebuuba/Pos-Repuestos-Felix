@@ -101,11 +101,10 @@ function stockPillStyle(p) {
 
 function PriceText({ value, emphasis = false, active = false }) {
   const formatted = formatUnitMoney(value);
-  const amount = formatted.startsWith("RD$ ") ? formatted.slice(4) : formatted;
   return (
     <span
       className={cn(
-        "inline-flex items-baseline justify-end gap-0.5 tabular-nums",
+        "inline-flex items-baseline justify-end tabular-nums",
         active
           ? "font-semibold text-primary"
           : emphasis
@@ -113,8 +112,7 @@ function PriceText({ value, emphasis = false, active = false }) {
             : "text-muted-foreground",
       )}
     >
-      <span className="text-[10px] font-normal opacity-50">{"RD$"}</span>
-      <span>{amount}</span>
+      <span>{formatted}</span>
     </span>
   );
 }
@@ -918,6 +916,7 @@ function CatalogBrowserBody({
             <SortHeaderButton column="reference" label="Referencia" activeSort={sortBy} sortDir={sortDir} onSort={toggleSort} />
             <SortHeaderButton column="name" label="Descripción" activeSort={sortBy} sortDir={sortDir} onSort={toggleSort} />
             <SortHeaderButton column="stock" label="Exist." activeSort={sortBy} sortDir={sortDir} onSort={toggleSort} align="right" />
+            <SortHeaderButton column="minStock" label="Mín." activeSort={sortBy} sortDir={sortDir} onSort={toggleSort} align="right" />
             {canShowCosts && (
               <SortHeaderButton column="p3" label="P/Lista" activeSort={sortBy} sortDir={sortDir} onSort={toggleSort} align="right" />
             )}
@@ -1034,9 +1033,14 @@ function CatalogBrowserBody({
                                 )}
                               </div>
                             </div>
-                            <span className={cn("catalog-stock-pill", stockPillStyle(p))}>
-                              {formatNumber(p.stock)}
-                            </span>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <span className="text-[11px] text-muted-foreground tabular-nums">
+                                {`Mín. ${formatNumber(p.minStock ?? 0)}`}
+                              </span>
+                              <span className={cn("catalog-stock-pill", stockPillStyle(p))}>
+                                {formatNumber(p.stock)}
+                              </span>
+                            </div>
                           </div>
 
                           <div className="flex items-center justify-between gap-2">
@@ -1200,10 +1204,13 @@ function CatalogBrowserBody({
                       <div className="flex justify-end">
                         <span
                           className={cn("catalog-stock-pill", stockPillStyle(p))}
-                          title={p.minStock > 0 ? `Mínimo: ${formatNumber(p.minStock)}` : undefined}
+                          title={`Existencia: ${formatNumber(p.stock)} · Mínimo: ${formatNumber(p.minStock ?? 0)}`}
                         >
                           {formatNumber(p.stock)}
                         </span>
+                      </div>
+                      <div className="truncate text-right text-xs text-muted-foreground tabular-nums" title={`Mínimo: ${formatNumber(p.minStock ?? 0)}`}>
+                        {formatNumber(p.minStock ?? 0)}
                       </div>
                       {canShowCosts && (
                         <div className="truncate text-right text-xs">
@@ -1373,6 +1380,7 @@ function CatalogBrowserBody({
           <p className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
             {filtered[activeHighlight].code}
             {filtered[activeHighlight].reference ? ` · Ref. ${filtered[activeHighlight].reference}` : ""}
+            {` · Mín. ${formatNumber(filtered[activeHighlight].minStock ?? 0)}`}
             {filtered[activeHighlight].brand ? ` · ${filtered[activeHighlight].brand}` : ""}
             {` · Fila ${formatNumber(activeHighlight + 1)} de ${formatNumber(filtered.length)}`}
           </p>

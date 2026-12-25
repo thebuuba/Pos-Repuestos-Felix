@@ -489,7 +489,7 @@ test('E2E navegador: F2 escáner USB, cliente rápido Contado, ticket térmico 2
   const paymentsDlg = page.getByRole('dialog');
   await paymentsDlg.waitFor();
   const paymentsText = await paymentsDlg.innerText();
-  assert.match(paymentsText, /Saldo luego.*RD\$ 0\.00/i, 'El saldo luego del abono debe descontar la devolución a crédito y quedar en RD$ 0.00');
+  assert.match(paymentsText, /Saldo luego.*0\.00/i, 'El saldo luego del abono debe descontar la devolución a crédito y quedar en 0.00');
   assert.doesNotMatch(paymentsText, /Saldo luego.*RD\$ 500\.00/i);
   await page.keyboard.press('Escape');
 

@@ -246,7 +246,7 @@ export function CashClosureDetailDialog({
                   )}
                 >
                   {diff === 0
-                    ? "RD$ 0"
+                    ? "0"
                     : `${diff > 0 ? "+" : "−"} ${formatCashMoney(Math.abs(diff))}`}
                 </p>
               </div>
@@ -313,8 +313,8 @@ export function CashClosureDetailDialog({
                     </div>
                     <p className="max-w-xs text-xs text-muted-foreground">
                       {breakdownTab === "opening"
-                        ? "Apertura registrada en RD$ 0 (sin billetes ni monedas)."
-                        : "Conteo cerrado en RD$ 0 (sin billetes ni monedas)."}
+                        ? "Apertura registrada en 0 (sin billetes ni monedas)."
+                        : "Conteo cerrado en 0 (sin billetes ni monedas)."}
                     </p>
                   </div>
                 ) : (
@@ -328,7 +328,7 @@ export function CashClosureDetailDialog({
                           {billsRows.map((row) => (
                             <div key={row.denom} className="grid grid-cols-3 items-center gap-2 px-3 py-1.5 tabular-nums">
                               <span className="font-medium text-foreground">
-                                {`RD$ ${row.denom.toLocaleString("en-US")}`}
+                                {row.denom.toLocaleString("en-US")}
                               </span>
                               <span className="text-center text-muted-foreground">
                                 {`× ${row.qty}`}
@@ -350,7 +350,7 @@ export function CashClosureDetailDialog({
                           {coinsRows.map((row) => (
                             <div key={row.denom} className="grid grid-cols-3 items-center gap-2 px-3 py-1.5 tabular-nums">
                               <span className="font-medium text-foreground">
-                                {`RD$ ${row.denom.toLocaleString("en-US")}`}
+                                {row.denom.toLocaleString("en-US")}
                               </span>
                               <span className="text-center text-muted-foreground">
                                 {`× ${row.qty}`}

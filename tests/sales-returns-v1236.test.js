@@ -394,7 +394,7 @@ test('E2E navegador v1.2.36: botón 13%, casilla Dejar en (3075->3000), teclas E
   await page.keyboard.press('F6');
   await page.waitForURL(/\/ventas$/);
   await page.getByRole('dialog').getByText('Facturas recientes').waitFor();
-  await page.getByRole('dialog').getByText(/Devuelto RD\$\s*500\.00/).waitFor();
+  await page.getByRole('dialog').getByText(/Devuelto\s*500\.00/).waitFor();
   await page.keyboard.press('Escape');
 
   assert.deepEqual(errors, []);

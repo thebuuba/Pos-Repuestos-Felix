@@ -169,7 +169,7 @@ test('an open form replays its own packet after another tab recovers and renames
   const form = page.getByRole('dialog');
   await form.getByLabel('Código', { exact: true }).fill('BORRADOR-FIJO');
   await form.getByLabel('Nombre', { exact: true }).fill('Producto confirmado en dos pestañas');
-  await form.getByLabel('Costo base RD$', { exact: true }).fill('2');
+  await form.getByLabel('Costo base', { exact: true }).fill('2');
   await form.getByLabel('Precio 1 · Detalle', { exact: true }).fill('3');
   await form.getByLabel('Existencia', { exact: true }).fill('4');
   await form.getByRole('button', { name: 'Guardar artículo' }).click();

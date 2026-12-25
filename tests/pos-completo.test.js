@@ -544,7 +544,7 @@ test('E2E navegador: Ctrl K, notificaciones, códigos alternativos, espera, coti
     await sheet.getByLabel('Marca').fill('Brembo');
     await sheet.getByLabel('Existencia').fill('15');
     await sheet.getByLabel('Mínimo').fill('5');
-    await sheet.getByLabel('Costo base RD$').fill('300');
+    await sheet.getByLabel('Costo base').fill('300');
     await sheet.getByLabel(/Precio 1/).fill('500');
     await sheet.getByLabel(/Precio 2/).fill('450');
     await sheet.getByLabel('Códigos de barras alternativos').fill('7469988776655');

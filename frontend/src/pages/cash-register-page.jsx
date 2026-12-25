@@ -34,15 +34,15 @@ import { Inbox } from "lucide-react";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 const CLOSURES_PAGE_SIZE = 25;
 const ALL_OPENING_DENOMINATIONS = [
-  { value: 5, label: "RD$ 5", defaultQty: 40, optional: false },
-  { value: 10, label: "RD$ 10", defaultQty: 40, optional: false },
-  { value: 25, label: "RD$ 25", defaultQty: 40, optional: false },
-  { value: 50, label: "RD$ 50", defaultQty: 40, optional: false },
-  { value: 100, label: "RD$ 100", defaultQty: 40, optional: false },
-  { value: 200, label: "RD$ 200", defaultQty: 0, optional: true },
-  { value: 500, label: "RD$ 500", defaultQty: 6, optional: false },
-  { value: 1000, label: "RD$ 1,000", defaultQty: 0, optional: true },
-  { value: 2000, label: "RD$ 2,000", defaultQty: 0, optional: true },
+  { value: 5, label: "5", defaultQty: 40, optional: false },
+  { value: 10, label: "10", defaultQty: 40, optional: false },
+  { value: 25, label: "25", defaultQty: 40, optional: false },
+  { value: 50, label: "50", defaultQty: 40, optional: false },
+  { value: 100, label: "100", defaultQty: 40, optional: false },
+  { value: 200, label: "200", defaultQty: 0, optional: true },
+  { value: 500, label: "500", defaultQty: 6, optional: false },
+  { value: 1000, label: "1,000", defaultQty: 0, optional: true },
+  { value: 2000, label: "2,000", defaultQty: 0, optional: true },
 ];
 function defaultDenomCounts() {
   return Object.fromEntries(ALL_OPENING_DENOMINATIONS.map((d) => [d.value, String(d.defaultQty)]));
@@ -295,9 +295,6 @@ function CashRegisterPage() {
             {"¿Con cuánto efectivo empiezas el turno?"}
           </p>
           <div className="relative mt-5">
-            <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">
-              {"RD$"}
-            </span>
             <Input ref={openingInputRef} disabled={disabled}
               aria-label="Fondo inicial"
               data-shortcut-search="true"
@@ -313,7 +310,7 @@ function CashRegisterPage() {
                   if (!e.repeat) submit("open", { amount: openingTrimmed });
                 }
               }}
-              className="h-14 rounded-xl pl-14 text-center text-2xl font-semibold tabular-nums"
+              className="h-14 rounded-xl text-center text-2xl font-semibold tabular-nums"
             />
           </div>
           {openingHasDecimals && (
@@ -358,7 +355,7 @@ function CashRegisterPage() {
                           {denom.label}
                         </span>
                         <span className="whitespace-nowrap text-[11px] text-muted-foreground tabular-nums">
-                          {`RD$ ${sub.toLocaleString("en-US")}`}
+                          {sub.toLocaleString("en-US")}
                         </span>
                       </div>
                       <input

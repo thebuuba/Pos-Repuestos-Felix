@@ -590,15 +590,15 @@ test('E2E navegador: pago múltiple, Cheque, ajuste de centavos, concepto Saldo/
   await payDialog.getByRole('button', { name: /Saldar con RD\$ 700/ }).click();
   assert.deepEqual(await readDialogBox(), boxEfectivo, 'Activar ajuste de centavos tampoco cambia el tamaño');
   await payDialog.getByRole('button', { name: 'Saldo', exact: true }).click();
-  assert.match(await payDialog.innerText(), /Balance final: RD\$ 0\.00/);
+  assert.match(await payDialog.innerText(), /Balance final: 0\.00/);
   if (EVIDENCE_DIR) {
     await page.screenshot({ path: path.join(EVIDENCE_DIR, 'cxc-pago-multiple-centavos-1440-light.png'), animations: 'disabled' });
   }
 
   // Confirmar cobro múltiple y abrir recibo consolidado
-  await payDialog.getByRole('button', { name: /Cobrar RD\$ 700/ }).click();
+  await payDialog.getByRole('button', { name: /Cobrar 700/ }).click();
   await payDialog.waitFor({ state: 'hidden' });
-  await page.getByRole('button', { name: 'Ver recibo' }).click();
+  await page.getByRole('button', { name: 'Imprimir recibo' }).click();
   const batchReceipt = page.getByRole('dialog');
   await batchReceipt.waitFor({ state: 'visible' });
   const batchReceiptText = await batchReceipt.innerText();
