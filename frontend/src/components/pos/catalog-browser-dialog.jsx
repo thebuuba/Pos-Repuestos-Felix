@@ -1,7 +1,6 @@
 import {
   ArrowDown,
   ArrowUp,
-  ArrowUpDown,
   Check,
   PackageSearch,
   Plus,
@@ -117,31 +116,39 @@ function PriceText({ value, emphasis = false, active = false }) {
   );
 }
 
-function SortHeaderButton({ column, label, activeSort, sortDir, onSort, align = "left", className = "" }) {
+function SortHeaderButton({ column, label, fullLabel, activeSort, sortDir, flashing, onSort, align = "left", className = "" }) {
   const isActive = activeSort === column;
+  const displayTitle = fullLabel || label;
+  const tooltip = isActive
+    ? `${displayTitle} (orden ${sortDir === "asc" ? "ascendente" : "descendente"} · clic para invertir)`
+    : `Ordenar por ${displayTitle}`;
   return (
-    <button
-      type="button"
-      onClick={() => onSort(column)}
-      className={cn(
-        "catalog-sort-btn",
-        align === "right" && "catalog-sort-btn-right",
-        isActive && "catalog-sort-btn-active",
-        className,
-      )}
-      aria-sort={isActive ? (sortDir === "asc" ? "ascending" : "descending") : "none"}
+    <div
+      role="columnheader"
+      aria-sort={isActive ? (sortDir === "asc" ? "ascending" : "descending") : undefined}
+      className={cn("min-w-0", align === "right" && "flex justify-end")}
     >
-      <span className="truncate">{label}</span>
-      {isActive ? (
-        sortDir === "asc" ? (
-          <ArrowUp className="h-3.5 w-3.5 shrink-0 text-primary" />
-        ) : (
-          <ArrowDown className="h-3.5 w-3.5 shrink-0 text-primary" />
-        )
-      ) : (
-        <ArrowUpDown className="catalog-sort-idle-icon h-3 w-3 shrink-0" />
-      )}
-    </button>
+      <button
+        type="button"
+        onClick={() => onSort(column)}
+        title={tooltip}
+        data-sort-col={column}
+        data-sort-dir={isActive ? sortDir : "none"}
+        data-sort-flashing={flashing ? "true" : "false"}
+        className={cn(
+          "catalog-sort-btn",
+          align === "right" && "catalog-sort-btn-right",
+          isActive && "catalog-sort-btn-active",
+          flashing && "catalog-sort-btn-flashing",
+          className,
+        )}
+      >
+        <span className="catalog-sort-label">{label}</span>
+        <span className="catalog-sort-flash-icon" aria-hidden="true">
+          {sortDir === "asc" ? <ArrowUp className="h-3.5 w-3.5 shrink-0" /> : <ArrowDown className="h-3.5 w-3.5 shrink-0" />}
+        </span>
+      </button>
+    </div>
   );
 }
 
@@ -210,6 +217,7 @@ function CatalogBrowserBody({
   const [highlight, setHighlight] = useState(0);
   const [draftQty, setDraftQty] = useState({});
   const [addedFlash, setAddedFlash] = useState(null);
+  const [sortFlashCol, setSortFlashCol] = useState(null);
   const [sessionCount, setSessionCount] = useState(0);
   const [isDesktop, setIsDesktop] = useState(() =>
     typeof window !== "undefined" ? window.matchMedia("(min-width: 1024px)").matches : true,
@@ -230,6 +238,7 @@ function CatalogBrowserBody({
   const persistTimerRef = useRef(null);
   const latestMemoryRef = useRef(null);
   const flashTimerRef = useRef(null);
+  const sortFlashTimerRef = useRef(null);
   const keyboardNavRef = useRef(false);
   const keyboardScanRef = useRef(null);
   if (!keyboardScanRef.current) keyboardScanRef.current = createKeyboardScan();
@@ -433,6 +442,10 @@ function CatalogBrowserBody({
     [filtered.length, rowHeight, scheduleScrollPersist],
   );
 
+  useEffect(() => () => {
+    if (sortFlashTimerRef.current) window.clearTimeout(sortFlashTimerRef.current);
+  }, []);
+
   const toggleSort = useCallback(
     (column) => {
       if (sortBy === column) {
@@ -441,6 +454,11 @@ function CatalogBrowserBody({
         setSortBy(column);
         setSortDir("asc");
       }
+      setSortFlashCol(column);
+      if (sortFlashTimerRef.current) window.clearTimeout(sortFlashTimerRef.current);
+      sortFlashTimerRef.current = window.setTimeout(() => {
+        setSortFlashCol(null);
+      }, 950);
       setHighlight(0);
       setSelectedProductId(null);
       resetScroll();
@@ -912,22 +930,24 @@ function CatalogBrowserBody({
       <div className="catalog-browser-body">
         {isDesktop && (
           <div className={cn(gridClass, "catalog-grid-header")}>
-            <SortHeaderButton column="code" label="Código" activeSort={sortBy} sortDir={sortDir} onSort={toggleSort} />
-            <SortHeaderButton column="reference" label="Referencia" activeSort={sortBy} sortDir={sortDir} onSort={toggleSort} />
-            <SortHeaderButton column="name" label="Descripción" activeSort={sortBy} sortDir={sortDir} onSort={toggleSort} />
-            <SortHeaderButton column="stock" label="Exist." activeSort={sortBy} sortDir={sortDir} onSort={toggleSort} align="right" />
-            <SortHeaderButton column="minStock" label="Mín." activeSort={sortBy} sortDir={sortDir} onSort={toggleSort} align="right" />
+            <SortHeaderButton column="code" label="Código" fullLabel="Código" activeSort={sortBy} sortDir={sortDir} flashing={sortFlashCol === "code"} onSort={toggleSort} />
+            <SortHeaderButton column="reference" label="Ref." fullLabel="Referencia" activeSort={sortBy} sortDir={sortDir} flashing={sortFlashCol === "reference"} onSort={toggleSort} />
+            <SortHeaderButton column="name" label="Descripción" fullLabel="Descripción" activeSort={sortBy} sortDir={sortDir} flashing={sortFlashCol === "name"} onSort={toggleSort} />
+            <SortHeaderButton column="stock" label="Exist." fullLabel="Existencia" activeSort={sortBy} sortDir={sortDir} flashing={sortFlashCol === "stock"} onSort={toggleSort} align="right" />
+            <SortHeaderButton column="minStock" label="Mín." fullLabel="Mínimo" activeSort={sortBy} sortDir={sortDir} flashing={sortFlashCol === "minStock"} onSort={toggleSort} align="right" />
             {canShowCosts && (
-              <SortHeaderButton column="p3" label="P/Lista" activeSort={sortBy} sortDir={sortDir} onSort={toggleSort} align="right" />
+              <SortHeaderButton column="p3" label="P/Lista" fullLabel="P/Lista" activeSort={sortBy} sortDir={sortDir} flashing={sortFlashCol === "p3"} onSort={toggleSort} align="right" />
             )}
             {canShowCosts && (
-              <SortHeaderButton column="cost" label="Costo" activeSort={sortBy} sortDir={sortDir} onSort={toggleSort} align="right" />
+              <SortHeaderButton column="cost" label="Costo" fullLabel="Costo" activeSort={sortBy} sortDir={sortDir} flashing={sortFlashCol === "cost"} onSort={toggleSort} align="right" />
             )}
             <SortHeaderButton
               column="p2"
               label="P/Mayor"
+              fullLabel="P/Mayor"
               activeSort={sortBy}
               sortDir={sortDir}
+              flashing={sortFlashCol === "p2"}
               onSort={toggleSort}
               align="right"
               className={mode === "sale" && priceLevel === "p2" ? "text-primary" : ""}
@@ -935,8 +955,10 @@ function CatalogBrowserBody({
             <SortHeaderButton
               column="p1"
               label="Detalle"
+              fullLabel="Detalle"
               activeSort={sortBy}
               sortDir={sortDir}
+              flashing={sortFlashCol === "p1"}
               onSort={toggleSort}
               align="right"
               className={mode === "sale" && priceLevel === "p1" ? "text-primary" : ""}
@@ -1180,10 +1202,10 @@ function CatalogBrowserBody({
                         isActive && "catalog-grid-row-active",
                       )}
                     >
-                      <div className="truncate font-mono text-xs text-muted-foreground" title={p.code}>
+                      <div className="catalog-code-cell whitespace-nowrap font-mono text-xs text-muted-foreground" title={p.code}>
                         {p.code}
                       </div>
-                      <div className="truncate font-mono text-xs text-muted-foreground" title={p.reference || ""}>
+                      <div className="catalog-ref-cell whitespace-nowrap font-mono text-xs text-muted-foreground" title={p.reference || ""}>
                         {p.reference || <span className="opacity-35">{"—"}</span>}
                       </div>
                       <div className="flex min-w-0 items-center gap-2">

@@ -282,9 +282,9 @@ test('E2E 5 puntos + audio del dueño: Inventario ancho/enteros/iconos, cotejo c
     writeOperation(pool, 'POST', urlPath, { databaseId: initial.databaseId, ...payload }, randomUUID(), 'Pruebas 5 puntos', owner);
 
   const productsToSeed = [
-    { codigo: 'FIL-ACE-901', referencia: '90915-YZZD2', nombre: 'FILTRO DE ACEITE TOYOTA COROLLA / HILUX ORIGINAL JAPONÉS LARGA DURACIÓN', precio1: '1450.75', precio2: '1249.40', precio3: '1100.25', costo: '820.60', stock: '18', stockMinimo: '5' },
-    { codigo: 'PAS-FR-204', referencia: 'D1210-8330', nombre: 'PASTILLA DE FRENO DELANTERA HONDA CR-V 2012-2016 CERÁMICA PREMIUM', precio1: '2350.00', precio2: '2050.00', precio3: '1890.00', costo: '1320.00', stock: '7', stockMinimo: '4' },
-    { codigo: 'BUJ-NGK-7', referencia: 'CR7HSA', nombre: 'BUJÍA NGK CR7HSA MOTOCICLETA 110CC / 125CC CAJA ORIGINAL', precio1: '180.00', precio2: '150.00', precio3: '125.00', costo: '95.00', stock: '40', stockMinimo: '10' },
+    { codigo: '7460375063812', referencia: 'JY TH0-04-17', nombre: '2 ARO 1.60-17 MAG DOBLE PESTAÑA GRIS TNK ORIGINAL LARGA DURACIÓN', precio1: '1600.75', precio2: '1357.40', precio3: '1197.25', costo: '1201.60', stock: '18', stockMinimo: '5' },
+    { codigo: '9974601032945', referencia: 'RHYNO 300-18', nombre: 'PASTILLA DE FRENO DELANTERA HONDA CR-V 2012-2016 CERÁMICA PREMIUM', precio1: '2350.00', precio2: '2050.00', precio3: '1890.00', costo: '1320.00', stock: '7', stockMinimo: '4' },
+    { codigo: '7460931262910', referencia: '1 TNK TH0-06', nombre: 'BUJÍA NGK CR7HSA MOTOCICLETA 110CC / 125CC CAJA ORIGINAL', precio1: '180.00', precio2: '150.00', precio3: '125.00', costo: '95.00', stock: '40', stockMinimo: '10' },
   ];
   for (const prod of productsToSeed) {
     await write('/api/productos', { ...prod, gravado: false });
@@ -294,9 +294,9 @@ test('E2E 5 puntos + audio del dueño: Inventario ancho/enteros/iconos, cotejo c
   await write('/api/caja/abrir', { monto: '5000' });
 
   const seededSnap = await readSnapshot(pool, 'Pruebas 5 puntos');
-  const pFiltro = seededSnap.state.productos.find((p) => p.codigo === 'FIL-ACE-901');
-  const pPastilla = seededSnap.state.productos.find((p) => p.codigo === 'PAS-FR-204');
-  const pBujia = seededSnap.state.productos.find((p) => p.codigo === 'BUJ-NGK-7');
+  const pFiltro = seededSnap.state.productos.find((p) => p.codigo === '7460375063812');
+  const pPastilla = seededSnap.state.productos.find((p) => p.codigo === '9974601032945');
+  const pBujia = seededSnap.state.productos.find((p) => p.codigo === '7460931262910');
 
   // Seed 3 ventas en espera para probar numeración y acceso directo por número
   await write('/api/espera', {
@@ -361,6 +361,11 @@ test('E2E 5 puntos + audio del dueño: Inventario ancho/enteros/iconos, cotejo c
     const actionsCell = firstRow.querySelector('.inv-col-actions');
     const numCells = [...firstRow.querySelectorAll('.inv-col-num')];
     const actionBtns = [...actionsCell.querySelectorAll('button')];
+    const codes = [...table.querySelectorAll('.inv-product-code')];
+    const refs = [...table.querySelectorAll('.inv-product-reference')];
+    const sortArrowsVisibleAtRest = [...table.querySelectorAll('.inv-sort-flash-icon')].filter(
+      (el) => getComputedStyle(el).visibility !== 'hidden' && Number(getComputedStyle(el).opacity) > 0,
+    ).length;
     return {
       hasRd: document.querySelector('main').innerText.includes('RD$'),
       tableWidth,
@@ -369,11 +374,17 @@ test('E2E 5 puntos + audio del dueño: Inventario ancho/enteros/iconos, cotejo c
       actionBtnWidths: actionBtns.map((b) => Math.round(b.getBoundingClientRect().width)),
       numTexts: numCells.map((c) => c.innerText.trim()),
       numTitles: numCells.map((c) => c.getAttribute('title')),
+      codesClipped: codes.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent),
+      refsClipped: refs.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent),
+      sortArrowsVisibleAtRest,
       docOverflow: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - window.innerWidth,
     };
   });
 
   assert.equal(invCheck1280.hasRd, false, 'Inventario no debe mostrar RD$');
+  assert.equal(invCheck1280.sortArrowsVisibleAtRest, 0, 'No debe haber flechas de orden fijas visibles en reposo');
+  assert.deepEqual(invCheck1280.codesClipped, [], `Códigos 13 dígitos no deben recortarse en 1280px: ${JSON.stringify(invCheck1280.codesClipped)}`);
+  assert.deepEqual(invCheck1280.refsClipped, [], `Referencias no deben recortarse en 1280px: ${JSON.stringify(invCheck1280.refsClipped)}`);
   assert.ok(invCheck1280.docOverflow <= 0, `Inventario 1280px sin desbordamiento: ${invCheck1280.docOverflow}px`);
   assert.ok(
     invCheck1280.productWidth >= 340,
@@ -394,19 +405,48 @@ test('E2E 5 puntos + audio del dueño: Inventario ancho/enteros/iconos, cotejo c
   );
   if (EVIDENCE_DIR) await page.screenshot({ path: path.join(EVIDENCE_DIR, '01-inventario-1280-light.png') });
 
-  // Verificar también en 1093×640 (13 pulgadas Windows con escala 125%) y 1440×900
+  // Verificar flash temporal de flecha al hacer clic en cabecera ordenable (reemplaza el nombre brevemente y vuelve)
+  const codeSortBtn = page.locator('.inv-desktop-table thead button[data-sort-col="code"]');
+  const widthBeforeClick = await codeSortBtn.evaluate((el) => Math.round(el.getBoundingClientRect().width));
+  await codeSortBtn.click();
+  const flashState = await codeSortBtn.evaluate((el) => ({
+    flashing: el.getAttribute('data-sort-flashing'),
+    labelVisibility: getComputedStyle(el.querySelector('.inv-sort-label')).visibility,
+    iconVisibility: getComputedStyle(el.querySelector('.inv-sort-flash-icon')).visibility,
+    widthDuring: Math.round(el.getBoundingClientRect().width),
+  }));
+  assert.equal(flashState.flashing, 'true', 'Al hacer clic debe activar el destello de flecha');
+  assert.equal(flashState.labelVisibility, 'hidden', 'Durante el destello el nombre debe ocultarse en favor de la flecha');
+  assert.equal(flashState.iconVisibility, 'visible', 'Durante el destello la flecha debe verse en el mismo lugar');
+  assert.equal(flashState.widthDuring, widthBeforeClick, 'El ancho del botón no debe saltar al mostrar la flecha');
+  await page.waitForTimeout(1150);
+  const afterFlash = await codeSortBtn.evaluate((el) => ({
+    flashing: el.getAttribute('data-sort-flashing'),
+    labelVisibility: getComputedStyle(el.querySelector('.inv-sort-label')).visibility,
+    iconVisibility: getComputedStyle(el.querySelector('.inv-sort-flash-icon')).visibility,
+  }));
+  assert.equal(afterFlash.flashing, 'false', 'Tras ~1s debe terminar el destello de flecha');
+  assert.equal(afterFlash.labelVisibility, 'visible', 'Tras ~1s debe volver a verse el nombre de la columna');
+  assert.equal(afterFlash.iconVisibility, 'hidden', 'Tras ~1s la flecha debe volver a ocultarse');
+
+  // Verificar también en 1093×640 (13 pulgadas Windows/Chromebook) y 1440×900
   await page.setViewportSize({ width: 1093, height: 640 });
   await page.waitForTimeout(150);
   const invCheck1093 = await page.evaluate(() => {
     const scroller = document.querySelector('.inv-virtual-scroll');
-    const firstRow = document.querySelector('.inv-desktop-table tbody tr[data-product-row]');
+    const table = document.querySelector('.inv-desktop-table');
+    const firstRow = table.querySelector('tbody tr[data-product-row]');
     return {
       productWidth: firstRow.querySelector('.inv-col-product').getBoundingClientRect().width,
       actionsWidth: firstRow.querySelector('.inv-col-actions').getBoundingClientRect().width,
+      codesClipped: [...table.querySelectorAll('.inv-product-code')].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent),
+      refsClipped: [...table.querySelectorAll('.inv-product-reference')].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent),
       tableOverflow: scroller.scrollWidth - scroller.clientWidth,
       docOverflow: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - window.innerWidth,
     };
   });
+  assert.deepEqual(invCheck1093.codesClipped, [], `Códigos 13 dígitos no deben recortarse en 1093px: ${JSON.stringify(invCheck1093.codesClipped)}`);
+  assert.deepEqual(invCheck1093.refsClipped, [], `Referencias no deben recortarse en 1093px: ${JSON.stringify(invCheck1093.refsClipped)}`);
   assert.ok(invCheck1093.productWidth >= 220, `Producto en 1093px debe ser >=220px, fue ${Math.round(invCheck1093.productWidth)}px`);
   assert.ok(invCheck1093.actionsWidth <= 105, `Acciones en 1093px debe ser <=105px, fue ${Math.round(invCheck1093.actionsWidth)}px`);
   assert.ok(invCheck1093.tableOverflow <= 0, `Tabla Inventario en 1093px no debe tener scroll horizontal: ${invCheck1093.tableOverflow}px`);
@@ -416,17 +456,44 @@ test('E2E 5 puntos + audio del dueño: Inventario ancho/enteros/iconos, cotejo c
   await page.waitForTimeout(150);
   const invCheck1440 = await page.evaluate(() => {
     const scroller = document.querySelector('.inv-virtual-scroll');
-    const firstRow = document.querySelector('.inv-desktop-table tbody tr[data-product-row]');
+    const table = document.querySelector('.inv-desktop-table');
+    const firstRow = table.querySelector('tbody tr[data-product-row]');
     return {
       productWidth: firstRow.querySelector('.inv-col-product').getBoundingClientRect().width,
       actionsWidth: firstRow.querySelector('.inv-col-actions').getBoundingClientRect().width,
+      codesClipped: [...table.querySelectorAll('.inv-product-code')].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent),
+      refsClipped: [...table.querySelectorAll('.inv-product-reference')].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent),
       tableOverflow: scroller.scrollWidth - scroller.clientWidth,
     };
   });
+  assert.deepEqual(invCheck1440.codesClipped, [], `Códigos 13 dígitos no deben recortarse en 1440px: ${JSON.stringify(invCheck1440.codesClipped)}`);
+  assert.deepEqual(invCheck1440.refsClipped, [], `Referencias no deben recortarse en 1440px: ${JSON.stringify(invCheck1440.refsClipped)}`);
   assert.ok(invCheck1440.productWidth >= 340, `Producto en 1440px (sidebar expandido) debe ser >=340px, fue ${Math.round(invCheck1440.productWidth)}px`);
   assert.ok(invCheck1440.actionsWidth <= 115, `Acciones en 1440px debe ser <=115px, fue ${Math.round(invCheck1440.actionsWidth)}px`);
   assert.ok(invCheck1440.tableOverflow <= 0, `Tabla Inventario en 1440px no debe recortar Acciones (overflow=${invCheck1440.tableOverflow}px)`);
   if (EVIDENCE_DIR) await page.screenshot({ path: path.join(EVIDENCE_DIR, '03-inventario-1440-light.png') });
+
+  // Verificar también en 1920×1080 modo oscuro (códigos/referencias completos sin desbordamiento)
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.evaluate(() => document.documentElement.classList.add('dark'));
+  await page.waitForTimeout(150);
+  const invCheck1920 = await page.evaluate(() => {
+    const scroller = document.querySelector('.inv-virtual-scroll');
+    const table = document.querySelector('.inv-desktop-table');
+    const firstRow = table.querySelector('tbody tr[data-product-row]');
+    return {
+      productWidth: firstRow.querySelector('.inv-col-product').getBoundingClientRect().width,
+      codesClipped: [...table.querySelectorAll('.inv-product-code')].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent),
+      refsClipped: [...table.querySelectorAll('.inv-product-reference')].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent),
+      tableOverflow: scroller.scrollWidth - scroller.clientWidth,
+    };
+  });
+  assert.deepEqual(invCheck1920.codesClipped, [], `Códigos 13 dígitos no deben recortarse en 1920px: ${JSON.stringify(invCheck1920.codesClipped)}`);
+  assert.deepEqual(invCheck1920.refsClipped, [], `Referencias no deben recortarse en 1920px: ${JSON.stringify(invCheck1920.refsClipped)}`);
+  assert.ok(invCheck1920.productWidth >= 500, `Producto en 1920px debe ser amplio (>=500px), fue ${Math.round(invCheck1920.productWidth)}px`);
+  assert.ok(invCheck1920.tableOverflow <= 0, `Tabla Inventario en 1920px sin scroll horizontal: ${invCheck1920.tableOverflow}px`);
+  if (EVIDENCE_DIR) await page.screenshot({ path: path.join(EVIDENCE_DIR, '03b-inventario-1920-dark.png') });
+  await page.evaluate(() => document.documentElement.classList.remove('dark'));
 
   await page.setViewportSize({ width: 1280, height: 760 });
 

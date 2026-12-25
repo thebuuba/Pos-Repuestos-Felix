@@ -1,6 +1,6 @@
 [package]
 name = "repuestos-felix"
-version = "1.2.84"
+version = "1.2.85"
 description = "Punto de venta Repuestos Félix para escritorio"
 edition = "2021"
 publish = false

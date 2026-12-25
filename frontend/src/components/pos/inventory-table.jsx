@@ -1,5 +1,5 @@
 // Recovered from the approved Polymet reference; see docs/design/polymet-reference.json.
-import { ArrowDown, ArrowUp, ArrowUpDown, Barcode, Clock, Copy, History, PackageSearch, Pencil, RotateCcw, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Barcode, Clock, Copy, History, PackageSearch, Pencil, RotateCcw, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Input } from "../ui/input.jsx";
 import { Select } from "../ui/select.jsx";
@@ -257,16 +257,22 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
   const scrollTopRef = useRef(initialState.scrollTop);
   const pendingScrollTopRef = useRef(initialState.scrollTop);
   const persistTimerRef = useRef(null);
+  const sortFlashTimerRef = useRef(null);
   const latestMemoryRef = useRef(null);
 
   const [startIndex, setStartIndex] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(540);
   const [mobileVisibleCount, setMobileVisibleCount] = useState(MOBILE_BATCH_SIZE);
+  const [sortFlashCol, setSortFlashCol] = useState(null);
 
   const selectedIndex = useMemo(() => {
     if (selectedProductId == null) return -1;
     return rows.findIndex((p) => p.id === selectedProductId);
   }, [rows, selectedProductId]);
+
+  useEffect(() => () => {
+    if (sortFlashTimerRef.current) window.clearTimeout(sortFlashTimerRef.current);
+  }, []);
 
   const toggleSort = (column) => {
     pendingScrollTopRef.current = 0;
@@ -280,10 +286,41 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
       sortBy: column,
       sortDir: prev.sortBy === column ? (prev.sortDir === "asc" ? "desc" : "asc") : "asc",
     }));
+    setSortFlashCol(column);
+    if (sortFlashTimerRef.current) window.clearTimeout(sortFlashTimerRef.current);
+    sortFlashTimerRef.current = window.setTimeout(() => {
+      setSortFlashCol(null);
+    }, 950);
   };
-  const renderSortIcon = (column) => {
-    if (sortBy !== column) return <ArrowUpDown className="h-3 w-3 opacity-45" />;
-    return sortDir === "asc" ? <ArrowUp className="h-3.5 w-3.5 text-primary" /> : <ArrowDown className="h-3.5 w-3.5 text-primary" />;
+  const renderSortHeader = (column, label, fullLabel, alignClass = "") => {
+    if (!connected) return <span title={fullLabel}>{label}</span>;
+    const isActive = sortBy === column;
+    const isFlashing = sortFlashCol === column;
+    const dirText = isActive ? (sortDir === "asc" ? "ascendente" : "descendente") : "";
+    const tooltip = isActive
+      ? `${fullLabel} (orden ${dirText} · clic para invertir)`
+      : `Ordenar por ${fullLabel}`;
+    return (
+      <button
+        type="button"
+        onClick={() => toggleSort(column)}
+        title={tooltip}
+        data-sort-col={column}
+        data-sort-dir={isActive ? sortDir : "none"}
+        data-sort-flashing={isFlashing ? "true" : "false"}
+        className={cn(
+          "inv-sort-btn",
+          alignClass,
+          isActive && "inv-sort-btn-active",
+          isFlashing && "inv-sort-btn-flashing",
+        )}
+      >
+        <span className="inv-sort-label">{label}</span>
+        <span className="inv-sort-flash-icon" aria-hidden="true">
+          {sortDir === "asc" ? <ArrowUp className="h-3.5 w-3.5" /> : <ArrowDown className="h-3.5 w-3.5" />}
+        </span>
+      </button>
+    );
   };
 
   useLayoutEffect(() => {
@@ -960,95 +997,45 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
             <table className="inv-desktop-table w-full text-sm">
             <thead className="inv-sticky-thead">
               <tr className="border-b border-border bg-muted/80 text-left text-xs text-muted-foreground">
-                <th className="inv-col-code px-3 py-2 font-medium">
-                  {connected ? (
-                    <button type="button" onClick={() => toggleSort("code")} className={cn("inv-sort-btn", sortBy === "code" && "inv-sort-btn-active")}>
-                      <span>{"Código"}</span>
-                      {renderSortIcon("code")}
-                    </button>
-                  ) : "Código"}
+                <th className="inv-col-code px-3 py-2 font-medium" aria-sort={sortBy === "code" ? (sortDir === "asc" ? "ascending" : "descending") : undefined}>
+                  {renderSortHeader("code", "Código", "Código")}
                 </th>
-                <th className="inv-col-ref px-2 py-2 font-medium">
-                  {connected ? (
-                    <button type="button" onClick={() => toggleSort("reference")} className={cn("inv-sort-btn", sortBy === "reference" && "inv-sort-btn-active")}>
-                      <span>{"Referencia"}</span>
-                      {renderSortIcon("reference")}
-                    </button>
-                  ) : "Referencia"}
+                <th className="inv-col-ref px-2 py-2 font-medium" aria-sort={sortBy === "reference" ? (sortDir === "asc" ? "ascending" : "descending") : undefined}>
+                  {renderSortHeader("reference", "Ref.", "Referencia")}
                 </th>
-                <th className="inv-col-product px-3 py-2 font-medium">
-                  {connected ? (
-                    <button type="button" onClick={() => toggleSort("name")} className={cn("inv-sort-btn", sortBy === "name" && "inv-sort-btn-active")}>
-                      <span>{"Producto"}</span>
-                      {renderSortIcon("name")}
-                    </button>
-                  ) : "Producto"}
+                <th className="inv-col-product px-3 py-2 font-medium" aria-sort={sortBy === "name" ? (sortDir === "asc" ? "ascending" : "descending") : undefined}>
+                  {renderSortHeader("name", "Producto", "Producto")}
                 </th>
-                <th className="px-2 py-2 text-center font-medium">
-                  {connected ? (
-                    <button type="button" onClick={() => toggleSort("stock")} className={cn("inv-sort-btn mx-auto", sortBy === "stock" && "inv-sort-btn-active")}>
-                      <span>{"Exist."}</span>
-                      {renderSortIcon("stock")}
-                    </button>
-                  ) : "Exist."}
+                <th className="px-2 py-2 text-center font-medium" aria-sort={sortBy === "stock" ? (sortDir === "asc" ? "ascending" : "descending") : undefined}>
+                  {renderSortHeader("stock", "Exist.", "Existencia", "mx-auto")}
                 </th>
-                <th className="px-2 py-2 text-center font-medium">
-                  {connected ? (
-                    <button type="button" onClick={() => toggleSort("minStock")} className={cn("inv-sort-btn mx-auto", sortBy === "minStock" && "inv-sort-btn-active")}>
-                      <span>{"Mín."}</span>
-                      {renderSortIcon("minStock")}
-                    </button>
-                  ) : "Mín."}
+                <th className="px-2 py-2 text-center font-medium" aria-sort={sortBy === "minStock" ? (sortDir === "asc" ? "ascending" : "descending") : undefined}>
+                  {renderSortHeader("minStock", "Mín.", "Mínimo", "mx-auto")}
                 </th>
                 {showCosts && (
-                  <th className="px-3 py-2 text-right font-medium">
-                    {connected ? (
-                      <button type="button" onClick={() => toggleSort("p3")} className={cn("inv-sort-btn ml-auto", sortBy === "p3" && "inv-sort-btn-active")}>
-                        <span>{"P/Lista"}</span>
-                        {renderSortIcon("p3")}
-                      </button>
-                    ) : "P/Lista"}
+                  <th className="px-3 py-2 text-right font-medium" aria-sort={sortBy === "p3" ? (sortDir === "asc" ? "ascending" : "descending") : undefined}>
+                    {renderSortHeader("p3", "Lista", "P/Lista", "ml-auto")}
                   </th>
                 )}
                 {showCosts && (
-                  <th className="px-3 py-2 text-right font-medium">
-                    {connected ? (
-                      <button type="button" onClick={() => toggleSort("cost")} className={cn("inv-sort-btn ml-auto", sortBy === "cost" && "inv-sort-btn-active")}>
-                        <span>{"Costo"}</span>
-                        {renderSortIcon("cost")}
-                      </button>
-                    ) : "Costo"}
+                  <th className="px-3 py-2 text-right font-medium" aria-sort={sortBy === "cost" ? (sortDir === "asc" ? "ascending" : "descending") : undefined}>
+                    {renderSortHeader("cost", "Costo", "Costo", "ml-auto")}
                   </th>
                 )}
-                <th className="px-3 py-2 text-right font-medium">
-                  {connected ? (
-                    <button type="button" onClick={() => toggleSort("p2")} className={cn("inv-sort-btn ml-auto", sortBy === "p2" && "inv-sort-btn-active")}>
-                      <span>{"P/Mayor"}</span>
-                      {renderSortIcon("p2")}
-                    </button>
-                  ) : "P/Mayor"}
+                <th className="px-3 py-2 text-right font-medium" aria-sort={sortBy === "p2" ? (sortDir === "asc" ? "ascending" : "descending") : undefined}>
+                  {renderSortHeader("p2", "Mayor", "P/Mayor", "ml-auto")}
                 </th>
-                <th className="px-3 py-2 text-right font-medium">
-                  {connected ? (
-                    <button type="button" onClick={() => toggleSort("p1")} className={cn("inv-sort-btn ml-auto", sortBy === "p1" && "inv-sort-btn-active")}>
-                      <span>{"Detalle"}</span>
-                      {renderSortIcon("p1")}
-                    </button>
-                  ) : "Detalle"}
+                <th className="px-3 py-2 text-right font-medium" aria-sort={sortBy === "p1" ? (sortDir === "asc" ? "ascending" : "descending") : undefined}>
+                  {renderSortHeader("p1", "Detalle", "Detalle", "ml-auto")}
                 </th>
                 {showCosts && (
-                  <th className="px-3 py-2 text-right font-medium">
-                    {connected ? (
-                      <button type="button" onClick={() => toggleSort("margin")} className={cn("inv-sort-btn ml-auto", sortBy === "margin" && "inv-sort-btn-active")}>
-                        <span>{"Margen"}</span>
-                        {renderSortIcon("margin")}
-                      </button>
-                    ) : "Margen"}
+                  <th className="px-3 py-2 text-right font-medium" aria-sort={sortBy === "margin" ? (sortDir === "asc" ? "ascending" : "descending") : undefined}>
+                    {renderSortHeader("margin", "Mrg.", "Margen (%)", "ml-auto")}
                   </th>
                 )}
                 {showActions && (
-                  <th className="inv-col-actions px-1.5 py-2 text-right font-medium">
-                    {"Acciones"}
+                  <th className="inv-col-actions px-1.5 py-2 text-right font-medium" title="Acciones">
+                    {"Acc."}
                   </th>
                 )}
               </tr>
@@ -1088,7 +1075,7 @@ const InventoryTable = memo(function InventoryTable({ products, categories, conn
                       <span className="inv-product-code block whitespace-nowrap" title={p.code}>{p.code}</span>
                     </td>
                     <td className="inv-col-ref px-2 py-1 font-mono text-xs text-muted-foreground">
-                      <span className="inv-product-reference block truncate" title={p.reference || undefined}>
+                      <span className="inv-product-reference block whitespace-nowrap" title={p.reference || undefined}>
                         {p.reference || "—"}
                       </span>
                     </td>
