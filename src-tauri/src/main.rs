@@ -118,8 +118,28 @@ const APP_DATA_FOLDER: &str = match option_env!("POS_DATA_FOLDER") {
 };
 
 fn default_data_dir() -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA")
-        .map(|local| Path::new(&local).join(APP_DATA_FOLDER).join("POS"))
+    #[cfg(windows)]
+    {
+        std::env::var_os("LOCALAPPDATA")
+            .map(|local| Path::new(&local).join(APP_DATA_FOLDER).join("POS"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::env::var_os("HOME").map(|home| {
+            Path::new(&home)
+                .join("Library")
+                .join("Application Support")
+                .join(APP_DATA_FOLDER)
+                .join("POS")
+        })
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".local").join("share")))
+            .map(|base| base.join(APP_DATA_FOLDER).join("POS"))
+    }
 }
 
 const UPDATE_LOG_MAX_BYTES: usize = 256 * 1024;
@@ -185,8 +205,14 @@ fn record_native_startup_error(data_dir: Option<&Path>, detail: &str) -> Option<
     let dir = data_dir?;
     let log_path = dir.join("startup-error.log");
     let _ = fs::create_dir_all(dir);
+    #[cfg(windows)]
+    const LAUNCHER_ORIGIN: &str = "lanzador-windows";
+    #[cfg(target_os = "macos")]
+    const LAUNCHER_ORIGIN: &str = "lanzador-macos";
+    #[cfg(not(any(windows, target_os = "macos")))]
+    const LAUNCHER_ORIGIN: &str = "lanzador-escritorio";
     let content = format!(
-        "Origen: lanzador-windows\nDiagnostico: {}\n",
+        "Origen: {LAUNCHER_ORIGIN}\nDiagnostico: {}\n",
         sanitize_diagnostic(detail)
     );
     if !log_path.exists() {
@@ -212,7 +238,11 @@ fn start_server_with_commands(
     // Tauri returns canonical Windows paths. Node's CLI rejects the \\?\ prefix.
     let resources = dunce::simplified(resources);
     let app = resources.join("app");
-    let node = resources.join("runtime").join("node.exe");
+    #[cfg(windows)]
+    const NODE_BINARY: &str = "node.exe";
+    #[cfg(not(windows))]
+    const NODE_BINARY: &str = "node";
+    let node = resources.join("runtime").join(NODE_BINARY);
     let mut command = Command::new(&node);
     command
         .arg(app.join("src").join("desktop").join("main.js"))
@@ -233,7 +263,7 @@ fn start_server_with_commands(
     }
     let mut child = command.spawn().map_err(|err| {
         format!(
-            "No se pudo iniciar el motor local (node.exe): {}.",
+            "No se pudo iniciar el motor local ({NODE_BINARY}): {}.",
             sanitize_diagnostic(&err.to_string())
         )
     })?;
@@ -504,8 +534,86 @@ fn list_windows_printers() -> (Vec<String>, Option<String>) {
     (printers, default_printer)
 }
 
-#[cfg(not(windows))]
-fn list_windows_printers() -> (Vec<String>, Option<String>) {
+#[cfg(windows)]
+fn list_platform_printers() -> (Vec<String>, Option<String>) {
+    list_windows_printers()
+}
+
+fn validate_cups_printer_name(raw: &str) -> Result<String, String> {
+    let name = raw.trim();
+    if name.is_empty()
+        || name.len() > 260
+        || name.starts_with('-')
+        || name.chars().any(|ch| ch.is_control() || ch.is_whitespace() || ch == '/' || ch == '#')
+    {
+        return Err("El nombre de la impresora en macOS no es válido.".to_string());
+    }
+    Ok(name.to_string())
+}
+
+fn parse_cups_default_printer(output: &str) -> Option<String> {
+    for line in output.lines() {
+        let Some((_, rhs)) = line.split_once(':') else { continue };
+        let candidate = rhs.trim();
+        if let Ok(valid) = validate_cups_printer_name(candidate) {
+            return Some(valid);
+        }
+    }
+    None
+}
+
+fn parse_cups_printers(output: &str) -> Vec<String> {
+    let mut printers = Vec::new();
+    for line in output.lines() {
+        let Some(token) = line.split_whitespace().next() else { continue };
+        if token.contains(':') {
+            continue;
+        }
+        if let Ok(name) = validate_cups_printer_name(token) {
+            if !printers.contains(&name) {
+                printers.push(name);
+            }
+        }
+    }
+    printers.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()));
+    printers
+}
+
+#[cfg(target_os = "macos")]
+fn macos_default_printer() -> Option<String> {
+    let output = Command::new("/usr/bin/lpstat")
+        .arg("-d")
+        .env("LC_ALL", "C")
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    parse_cups_default_printer(&String::from_utf8_lossy(&output.stdout))
+}
+
+#[cfg(target_os = "macos")]
+fn list_platform_printers() -> (Vec<String>, Option<String>) {
+    let default_printer = macos_default_printer();
+    let mut printers = Command::new("/usr/bin/lpstat")
+        .arg("-a")
+        .env("LC_ALL", "C")
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| parse_cups_printers(&String::from_utf8_lossy(&out.stdout)))
+        .unwrap_or_default();
+    if let Some(def) = default_printer.as_ref() {
+        if !printers.contains(def) {
+            printers.push(def.clone());
+            printers.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()));
+        }
+    }
+    (printers, default_printer)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn list_platform_printers() -> (Vec<String>, Option<String>) {
     (Vec::new(), None)
 }
 
@@ -648,13 +756,73 @@ fn send_raw_printer_bytes(
     result
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn send_raw_printer_bytes(
+    printer_name: Option<&str>,
+    doc_title: &str,
+    payload: &[u8],
+) -> Result<String, String> {
+    if payload.is_empty() || payload.len() > MAX_RAW_PRINT_BYTES {
+        return Err("El contenido RAW a imprimir está vacío o excede el límite permitido.".to_string());
+    }
+    let resolved_raw = match printer_name.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(name) => name.to_string(),
+        None => macos_default_printer().ok_or_else(|| {
+            "No hay impresora predeterminada en macOS. Selecciona tu impresora térmica en Configuración → Facturación.".to_string()
+        })?,
+    };
+    let resolved = validate_cups_printer_name(&resolved_raw)?;
+    let safe_title = {
+        let cleaned = sanitize_diagnostic(doc_title);
+        let trimmed = cleaned.trim_start_matches('-').trim();
+        if trimmed.is_empty() {
+            "Ticket POS".to_string()
+        } else {
+            trimmed.chars().take(80).collect()
+        }
+    };
+    let mut child = Command::new("/usr/bin/lp")
+        .env("LC_ALL", "C")
+        .args(["-d", &resolved, "-t", &safe_title, "-o", "raw"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|err| {
+            format!(
+                "No se pudo iniciar el servicio de impresión de macOS (CUPS): {}.",
+                sanitize_diagnostic(&err.to_string())
+            )
+        })?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(payload).map_err(|_| {
+            format!("No se pudo enviar el trabajo RAW a «{resolved}».")
+        })?;
+    }
+    let output = child.wait_with_output().map_err(|_| {
+        format!("No se pudo confirmar la impresión RAW en «{resolved}».")
+    })?;
+    if output.status.success() {
+        Ok(resolved)
+    } else {
+        let detail = sanitize_diagnostic(&String::from_utf8_lossy(&output.stderr));
+        if detail.is_empty() {
+            Err(format!(
+                "No se pudo enviar el trabajo RAW a «{resolved}». Verifica que esté encendida y configurada en macOS."
+            ))
+        } else {
+            Err(format!("La impresora «{resolved}» rechazó la orden RAW: {detail}"))
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn send_raw_printer_bytes(
     _printer_name: Option<&str>,
     _doc_title: &str,
     _payload: &[u8],
 ) -> Result<String, String> {
-    Err("La impresión RAW y apertura física de gaveta solo están disponibles en Windows.".to_string())
+    Err("La impresión RAW y apertura física de gaveta solo están disponibles en Windows o macOS.".to_string())
 }
 
 fn open_cash_drawer_raw(printer_name: Option<&str>, pin: &str) -> Result<String, String> {
@@ -709,6 +877,21 @@ fn message_box(title: &str, text: &str, flags: u32) -> i32 {
     unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), flags) }
 }
 
+#[cfg(target_os = "macos")]
+fn macos_alert(title: &str, body: &str, critical: bool) {
+    eprintln!("[{title}] {body}");
+    let style = if critical { "critical" } else { "warning" };
+    let script = format!(
+        "on run argv\ndisplay alert (item 1 of argv) message (item 2 of argv) as {style} buttons {{\"Aceptar\"}} default button 1\nend run"
+    );
+    let _ = Command::new("/usr/bin/osascript")
+        .args(["-e", &script, "--", title, body])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
 fn show_startup_error(detail: &str, log_path: Option<&Path>) {
     #[cfg(windows)]
     {
@@ -725,9 +908,24 @@ fn show_startup_error(detail: &str, log_path: Option<&Path>) {
         body.push_str("\n\nComprueba que no esté abierto, que WebView2 esté instalado y que la carpeta de datos permita escribir.");
         message_box(APP_WINDOW_TITLE, &body, 0x10);
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     {
-        let _ = (detail, log_path);
+        let clean = sanitize_diagnostic(detail);
+        let mut body = format!("No se pudo abrir {APP_WINDOW_TITLE}.");
+        if !clean.is_empty() {
+            body.push_str("\n\nDetalle:\n");
+            body.push_str(&clean);
+        }
+        if let Some(path) = log_path {
+            body.push_str("\n\nRegistro de diagnóstico:\n");
+            body.push_str(&path.display().to_string());
+        }
+        body.push_str("\n\nComprueba que la aplicación no esté ya abierta y que la carpeta de datos de macOS permita escribir.");
+        macos_alert(APP_WINDOW_TITLE, &body, true);
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        eprintln!("[{APP_WINDOW_TITLE}] {detail} ({log_path:?})");
     }
 }
 
@@ -736,9 +934,13 @@ fn show_update_error(detail: &str) {
     {
         message_box(APP_WINDOW_TITLE, detail, 0x30);
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     {
-        let _ = detail;
+        macos_alert(APP_WINDOW_TITLE, detail, false);
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        eprintln!("[{APP_WINDOW_TITLE}] {detail}");
     }
 }
 
@@ -916,10 +1118,16 @@ async fn apply_pending_update(app: tauri::AppHandle) {
     if let Some(server) = app.try_state::<LocalServer>() {
         server.stop();
     }
+    #[cfg(windows)]
+    const INSTALL_STAGE_LABEL: &str = "launching_nsis";
+    #[cfg(target_os = "macos")]
+    const INSTALL_STAGE_LABEL: &str = "installing_macos_bundle";
+    #[cfg(not(any(windows, target_os = "macos")))]
+    const INSTALL_STAGE_LABEL: &str = "installing_bundle";
     append_update_log(
         data_dir.as_deref(),
         "UPDATER_INSTALL",
-        &format!("launching_nsis target={version}"),
+        &format!("{INSTALL_STAGE_LABEL} target={version}"),
     );
     if let Err(err) = update.install(bytes) {
         append_update_log(
@@ -931,7 +1139,7 @@ async fn apply_pending_update(app: tauri::AppHandle) {
         let sender = controller.sender.clone();
         let restarted = (|| -> Result<(), String> {
             let resources = app.path().resource_dir().map_err(|e| e.to_string())?;
-            let dir = default_data_dir().ok_or_else(|| "Falta LOCALAPPDATA.".to_string())?;
+            let dir = default_data_dir().ok_or_else(|| "Falta la carpeta local de datos del usuario.".to_string())?;
             let (next_server, _) = start_server_with_commands(&resources, &dir, Some(sender))?;
             if let Some(server) = app.try_state::<LocalServer>() {
                 server.replace(next_server);
@@ -945,11 +1153,23 @@ async fn apply_pending_update(app: tauri::AppHandle) {
         );
         controller.busy.store(false, Ordering::SeqCst);
         if restarted.is_ok() {
+            #[cfg(target_os = "macos")]
+            let running_from_dmg = std::env::current_exe()
+                .ok()
+                .map(|p| p.to_string_lossy().starts_with("/Volumes/"))
+                .unwrap_or(false);
+            #[cfg(not(target_os = "macos"))]
+            let running_from_dmg = false;
+            let message = if running_from_dmg {
+                "Mueve la aplicación a la carpeta Aplicaciones (/Applications) para instalar actualizaciones automáticas."
+            } else {
+                "No se pudo completar la instalación. El servicio local se reinició y puedes seguir trabajando."
+            };
             emit_update_event(
                 &app,
                 "error",
                 &version,
-                Some("No se pudo completar la instalación. El servicio local se reinició y puedes seguir trabajando."),
+                Some(message),
             );
         } else {
             show_update_error(&format!(
@@ -969,7 +1189,11 @@ fn main() {
             let data_dir = default_data_dir();
             let configured: Result<(), Box<dyn std::error::Error>> = (|| {
                 let resources = app.path().resource_dir()?;
-                let dir = data_dir.as_deref().ok_or("Falta la carpeta local del usuario (LOCALAPPDATA).")?;
+                #[cfg(windows)]
+                let missing_dir_msg = "Falta la carpeta local del usuario (LOCALAPPDATA).";
+                #[cfg(not(windows))]
+                let missing_dir_msg = "Falta la carpeta local de datos del usuario (HOME / Application Support).";
+                let dir = data_dir.as_deref().ok_or(missing_dir_msg)?;
                 let (cmd_tx, cmd_rx) = mpsc::channel::<HostCommand>();
                 let (server, url) = start_server_with_commands(&resources, dir, Some(cmd_tx.clone()))?;
                 app.manage(server);
@@ -982,6 +1206,7 @@ fn main() {
                 let origin = url.origin();
                 let current_version = app.package_info().version.to_string();
                 refresh_shell_icons_if_version_changed(dir, &current_version);
+                #[allow(unused_mut)]
                 let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
                     .title(APP_WINDOW_TITLE)
                     .inner_size(1200.0, 850.0)
@@ -991,12 +1216,19 @@ fn main() {
                     .resizable(true)
                     .on_navigation(move |next| next.origin() == origin)
                     .on_new_window(|_, _| NewWindowResponse::Deny);
+                #[cfg(not(target_os = "macos"))]
                 if let Some(icon) = app.default_window_icon().cloned() {
                     builder = builder.icon(icon)?;
                 }
+                #[cfg(windows)]
+                let window_err_label = "WebView2";
+                #[cfg(target_os = "macos")]
+                let window_err_label = "WebView de macOS";
+                #[cfg(not(any(windows, target_os = "macos")))]
+                let window_err_label = "WebView";
                 let window = builder
                     .build()
-                    .map_err(|err| format!("No se pudo abrir la ventana del POS (WebView2): {err}"))?;
+                    .map_err(|err| format!("No se pudo abrir la ventana del POS ({window_err_label}): {err}"))?;
                 let _ = window.maximize();
                 let command_handle = app.handle().clone();
                 std::thread::spawn(move || {
@@ -1011,7 +1243,7 @@ fn main() {
                             }
                             HostCommand::ListPrinters { id } => {
                                 std::thread::spawn(move || {
-                                    let (printers, default_printer) = list_windows_printers();
+                                    let (printers, default_printer) = list_platform_printers();
                                     emit_host_result(
                                         &handle,
                                         serde_json::json!({
@@ -1072,7 +1304,12 @@ fn main() {
             }
         }),
         Err(err) => {
+            #[cfg(windows)]
             let detail = format!("No se pudo inicializar la aplicación Windows: {err}");
+            #[cfg(target_os = "macos")]
+            let detail = format!("No se pudo inicializar la aplicación macOS: {err}");
+            #[cfg(not(any(windows, target_os = "macos")))]
+            let detail = format!("No se pudo inicializar la aplicación de escritorio: {err}");
             let data_dir = default_data_dir();
             let log_path = record_native_startup_error(data_dir.as_deref(), &detail);
             show_startup_error(&detail, log_path.as_deref());
@@ -1084,7 +1321,8 @@ fn main() {
 mod tests {
     use super::{
         append_update_log, decode_base64, error_message, escpos_drawer_bytes, format_update_event,
-        format_utc_timestamp, ready_url, record_version_change, start_server, UPDATE_LOG_KEEP_BYTES,
+        format_utc_timestamp, parse_cups_default_printer, parse_cups_printers, ready_url,
+        record_version_change, start_server, validate_cups_printer_name, UPDATE_LOG_KEEP_BYTES,
         UPDATE_LOG_MAX_BYTES,
     };
 
@@ -1226,5 +1464,77 @@ mod tests {
         assert!(decode_base64("abc", 64).is_err());
         assert!(decode_base64("!!!!", 64).is_err());
         assert!(decode_base64("SG9sYQ==", 2).is_err());
+    }
+
+    #[test]
+    fn parses_cups_printers_and_default_printer_across_locales() {
+        assert_eq!(
+            parse_cups_default_printer("system default destination: EPSON_TM_T20III\n"),
+            Some("EPSON_TM_T20III".into())
+        );
+        assert_eq!(
+            parse_cups_default_printer("destino por omisión del sistema: EPSON_L3150_Series\n"),
+            Some("EPSON_L3150_Series".into())
+        );
+        assert_eq!(parse_cups_default_printer("no system default destination\n"), None);
+        assert_eq!(
+            parse_cups_default_printer("no hay ningún destino por omisión del sistema\n"),
+            None
+        );
+
+        let spanish = "Caysn_Thermal_Printer_3 acepta peticiones desde Fri Mar 28 16:01:09 2025\nEPSON_L3150_Series acepta peticiones desde Mon Jul 13 14:42:22 2026\n";
+        let english = "EPSON_L3150_Series accepting requests since Mon Jul 13 14:42:22 2026\nCaysn_Thermal_Printer_3 not accepting requests since Fri Mar 28 16:01:09 2025\n";
+        assert_eq!(
+            parse_cups_printers(spanish),
+            vec!["Caysn_Thermal_Printer_3".to_string(), "EPSON_L3150_Series".to_string()]
+        );
+        assert_eq!(
+            parse_cups_printers(english),
+            vec!["Caysn_Thermal_Printer_3".to_string(), "EPSON_L3150_Series".to_string()]
+        );
+    }
+
+    #[test]
+    fn validates_cups_printer_names_against_option_injection() {
+        assert_eq!(validate_cups_printer_name("Caysn_Thermal_Printer_3").unwrap(), "Caysn_Thermal_Printer_3");
+        assert!(validate_cups_printer_name("").is_err());
+        assert!(validate_cups_printer_name("-o").is_err());
+        assert!(validate_cups_printer_name("-dEvil").is_err());
+        assert!(validate_cups_printer_name("bad name").is_err());
+        assert!(validate_cups_printer_name("bad/name").is_err());
+        assert!(validate_cups_printer_name("bad\nname").is_err());
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn bundled_server_starts_from_a_macos_resource_path_when_prepared() {
+        let payload_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../dist/macos-payload");
+        if !payload_dir.join("runtime/node").is_file() {
+            return;
+        }
+        let resources = std::fs::canonicalize(payload_dir).unwrap();
+        let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let data = std::env::temp_dir().join(format!("felix-macos-start-{}-{unique}", std::process::id()));
+        let outcome = start_server(&resources, &data);
+        if let Ok((server, _)) = &outcome {
+            let second_started = std::time::Instant::now();
+            let duplicate = start_server(&resources, &data);
+            let elapsed = second_started.elapsed();
+            assert!(duplicate.is_err(), "a second instance on the same data dir must fail");
+            let message = duplicate.err().unwrap();
+            assert!(
+                message.contains("acceso exclusivo") || message.contains("ya está abierto"),
+                "expected clear diagnostic message, got: {message}"
+            );
+            assert!(elapsed.as_secs() < 20, "duplicate startup must fail fast, took {:?}", elapsed);
+            server.stop();
+        }
+        if data.exists() {
+            let actual = std::fs::canonicalize(&data).unwrap();
+            let temporary = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+            assert_eq!(actual.parent(), Some(temporary.as_path()));
+            std::fs::remove_dir_all(actual).unwrap();
+        }
+        assert!(outcome.is_ok(), "packaged Node failed to start on macOS: {:?}", outcome.err());
     }
 }

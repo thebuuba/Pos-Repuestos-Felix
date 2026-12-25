@@ -157,7 +157,7 @@ export async function startHardwareBridge({
 
       if (pathname === '/hardware/raw') {
         if (typeof host.printRaw !== 'function') {
-          return send(501, { ok: false, error: 'Actualiza la app de Windows para habilitar impresión RAW desde la web.' }, cors);
+          return send(501, { ok: false, error: 'Actualiza la app de escritorio para habilitar impresión RAW desde la web.' }, cors);
         }
         const dataBase64 = typeof body.dataBase64 === 'string' ? body.dataBase64.replace(/\s+/g, '') : '';
         if (!dataBase64 || dataBase64.length > MAX_BASE64_CHARS || dataBase64.length % 4 !== 0 || !BASE64_PATTERN.test(dataBase64)) {
@@ -175,7 +175,7 @@ export async function startHardwareBridge({
       const cors = isAllowedBridgeOrigin(origin, allowedOrigins) ? corsHeaders(origin) : {};
       return send(cause?.status || 500, {
         ok: false,
-        error: cause?.message || 'Error en el puente de hardware de Windows.',
+        error: cause?.message || 'Error en el puente de hardware local.',
       }, cors);
     }
   });

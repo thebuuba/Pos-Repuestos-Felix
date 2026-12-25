@@ -1,9 +1,10 @@
-import { mkdir, readdir, readFile, rm, stat } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { expandHomePath, loadClientProfile, resolveClientSlug } from './client-profile.mjs';
+import { mergeLatestManifest, mergeSha256Text } from './release-manifest.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('../', import.meta.url)));
 const WORKFLOW_FILE = 'release-windows.yml';
@@ -134,6 +135,28 @@ async function publishReleaseFromDir(profile, releaseDir, notes) {
     exists = false;
   }
   if (exists) {
+    // Preservar plataformas existentes (ej. darwin-x86_64 / darwin-aarch64) en latest.json y SHA256.txt del mismo tag.
+    const mergeDir = join(releaseDir, '_merge_existing');
+    await rm(mergeDir, { recursive: true, force: true });
+    await mkdir(mergeDir, { recursive: true });
+    try {
+      await runCommand('gh', ['release', 'download', tag, '--repo', repo, '--pattern', 'latest.json', '--dir', mergeDir], { capture: true }).catch(() => {});
+      await runCommand('gh', ['release', 'download', tag, '--repo', repo, '--pattern', 'SHA256.txt', '--dir', mergeDir], { capture: true }).catch(() => {});
+      const existingLatestPath = join(mergeDir, 'latest.json');
+      if (existsSync(existingLatestPath)) {
+        const existingLatest = JSON.parse(await readFile(existingLatestPath, 'utf8'));
+        const incomingLatest = JSON.parse(await readFile(latest, 'utf8'));
+        const merged = mergeLatestManifest(existingLatest, incomingLatest);
+        await writeFile(latest, JSON.stringify(merged, null, 2) + '\n', 'utf8');
+      }
+      const existingShaPath = join(mergeDir, 'SHA256.txt');
+      if (existsSync(existingShaPath)) {
+        const mergedSha = mergeSha256Text(await readFile(existingShaPath, 'utf8'), await readFile(sha, 'utf8'));
+        await writeFile(sha, mergedSha, 'utf8');
+      }
+    } finally {
+      await rm(mergeDir, { recursive: true, force: true }).catch(() => {});
+    }
     await runCommand('gh', ['release', 'upload', tag, installer, sig, latest, sha, '--repo', repo, '--clobber']);
   } else {
     await runCommand('gh', [

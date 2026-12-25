@@ -1,4 +1,4 @@
-name: Compilar instalador Windows firmado
+name: Compilar instalador escritorio firmado (Windows / macOS)
 
 on:
   workflow_dispatch:
@@ -8,12 +8,24 @@ on:
         required: true
         default: 'repuestos-felix'
         type: string
+      platform:
+        description: 'Plataforma a compilar (windows, macos-both, macos-x64, macos-arm64, all)'
+        required: false
+        default: 'windows'
+        type: choice
+        options:
+          - windows
+          - all
+          - macos-both
+          - macos-x64
+          - macos-arm64
 
 permissions:
   contents: read
 
 jobs:
   build-windows:
+    if: ${{ inputs.platform == '' || inputs.platform == 'windows' || inputs.platform == 'all' }}
     runs-on: windows-latest
     timeout-minutes: 35
     steps:
@@ -117,5 +129,209 @@ jobs:
             dist/releases/${{ inputs.client }}/*.sig
             dist/releases/${{ inputs.client }}/latest.json
             dist/releases/${{ inputs.client }}/SHA256.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  build-macos-arm64:
+    if: ${{ inputs.platform == 'all' || inputs.platform == 'macos-both' || inputs.platform == 'macos-arm64' }}
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v4
+
+      - name: Configurar pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.8.0
+
+      - name: Configurar Node 24.16.0 (arm64)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.16.0'
+          architecture: 'arm64'
+          cache: 'pnpm'
+
+      - name: Configurar Rust estable (aarch64-apple-darwin)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Caché de compilación Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Instalar dependencias
+        run: pnpm install --frozen-lockfile
+
+      - name: Preparar perfil y llaves de firma del cliente
+        env:
+          CLIENT_SLUG: ${{ inputs.client }}
+          WINDOWS_CLIENTS_BUNDLE: ${{ secrets.WINDOWS_CLIENTS_BUNDLE }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const os = require("node:os");
+            const slug = String(process.env.CLIENT_SLUG || "").trim().toLowerCase();
+            if (!/^[a-z0-9][a-z0-9-]{1,47}$/.test(slug)) throw new Error("Slug de cliente inválido: " + slug);
+            const rawBundle = process.env.WINDOWS_CLIENTS_BUNDLE;
+            if (!rawBundle) throw new Error("Falta el secreto cifrado WINDOWS_CLIENTS_BUNDLE en GitHub Actions.");
+            const bundle = JSON.parse(rawBundle);
+            const entry = bundle[slug];
+            if (!entry || !entry.signingKey) throw new Error("Falta signingKey para " + slug + " en WINDOWS_CLIENTS_BUNDLE.");
+            const tauriDir = path.join(os.homedir(), ".tauri");
+            fs.mkdirSync(tauriDir, { recursive: true, mode: 0o700 });
+            fs.writeFileSync(path.join(tauriDir, slug + ".key"), String(entry.signingKey).trim() + "\n", { mode: 0o600 });
+            if (entry.signingPass) {
+              fs.writeFileSync(path.join(tauriDir, slug + ".pass"), String(entry.signingPass).trim() + "\n", { mode: 0o600 });
+            }
+            if (slug !== "repuestos-felix") {
+              if (!entry.profile) throw new Error("Falta profile.json para " + slug);
+              const clientDir = path.join(process.cwd(), "clients", slug);
+              fs.mkdirSync(clientDir, { recursive: true });
+              fs.writeFileSync(path.join(clientDir, "profile.json"), JSON.stringify(entry.profile, null, 2) + "\n");
+            }
+            console.log("Perfil y llaves preparados para macOS arm64:", slug);
+          '
+
+      - name: Ejecutar pruebas Node de macOS (Llavero, bloqueo y sincronización)
+        run: |
+          pnpm build
+          LC_ALL=C node --test tests/desktop-macos.test.js tests/desktop-concurrency.test.js
+
+      - name: Compilar y firmar macOS Apple Silicon (.dmg + .app.tar.gz + .sig)
+        env:
+          CLIENT_SLUG: ${{ inputs.client }}
+          MACOS_REQUIRED_NODE: '24.16.0'
+        run: |
+          node scripts/macos-build.mjs --client "$CLIENT_SLUG" --target aarch64-apple-darwin
+
+      - name: Ejecutar pruebas de Rust (host macOS y CUPS)
+        working-directory: src-tauri
+        run: TAURI_CONFIG="$(cat tauri.macos.conf.json)" cargo test --target aarch64-apple-darwin
+
+      - name: Limpiar llaves temporales
+        if: always()
+        run: rm -rf "$HOME/.tauri"
+
+      - name: Publicar artefactos macOS arm64
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-release-${{ inputs.client }}-arm64
+          path: |
+            dist/releases/macos/*.dmg
+            dist/releases/macos/*.app.tar.gz
+            dist/releases/macos/*.sig
+            dist/releases/macos/*.json
+            dist/releases/macos/SHA256-*.txt
+            dist/releases/${{ inputs.client }}/macos/*.dmg
+            dist/releases/${{ inputs.client }}/macos/*.app.tar.gz
+            dist/releases/${{ inputs.client }}/macos/*.sig
+            dist/releases/${{ inputs.client }}/macos/*.json
+            dist/releases/${{ inputs.client }}/macos/SHA256-*.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  build-macos-x64:
+    if: ${{ inputs.platform == 'all' || inputs.platform == 'macos-both' || inputs.platform == 'macos-x64' }}
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v4
+
+      - name: Configurar pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.8.0
+
+      - name: Configurar Node 24.16.0 (x64)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.16.0'
+          architecture: 'x64'
+          cache: 'pnpm'
+
+      - name: Configurar Rust estable (x86_64-apple-darwin)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin
+
+      - name: Caché de compilación Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Instalar dependencias
+        run: pnpm install --frozen-lockfile
+
+      - name: Preparar perfil y llaves de firma del cliente
+        env:
+          CLIENT_SLUG: ${{ inputs.client }}
+          WINDOWS_CLIENTS_BUNDLE: ${{ secrets.WINDOWS_CLIENTS_BUNDLE }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const os = require("node:os");
+            const slug = String(process.env.CLIENT_SLUG || "").trim().toLowerCase();
+            if (!/^[a-z0-9][a-z0-9-]{1,47}$/.test(slug)) throw new Error("Slug de cliente inválido: " + slug);
+            const rawBundle = process.env.WINDOWS_CLIENTS_BUNDLE;
+            if (!rawBundle) throw new Error("Falta el secreto cifrado WINDOWS_CLIENTS_BUNDLE en GitHub Actions.");
+            const bundle = JSON.parse(rawBundle);
+            const entry = bundle[slug];
+            if (!entry || !entry.signingKey) throw new Error("Falta signingKey para " + slug + " en WINDOWS_CLIENTS_BUNDLE.");
+            const tauriDir = path.join(os.homedir(), ".tauri");
+            fs.mkdirSync(tauriDir, { recursive: true, mode: 0o700 });
+            fs.writeFileSync(path.join(tauriDir, slug + ".key"), String(entry.signingKey).trim() + "\n", { mode: 0o600 });
+            if (entry.signingPass) {
+              fs.writeFileSync(path.join(tauriDir, slug + ".pass"), String(entry.signingPass).trim() + "\n", { mode: 0o600 });
+            }
+            if (slug !== "repuestos-felix") {
+              if (!entry.profile) throw new Error("Falta profile.json para " + slug);
+              const clientDir = path.join(process.cwd(), "clients", slug);
+              fs.mkdirSync(clientDir, { recursive: true });
+              fs.writeFileSync(path.join(clientDir, "profile.json"), JSON.stringify(entry.profile, null, 2) + "\n");
+            }
+            console.log("Perfil y llaves preparados para macOS x64:", slug);
+          '
+
+      - name: Ejecutar pruebas Node de macOS (Llavero, bloqueo y sincronización)
+        run: |
+          pnpm build
+          LC_ALL=C node --test tests/desktop-macos.test.js tests/desktop-concurrency.test.js
+
+      - name: Compilar y firmar macOS Intel (.dmg + .app.tar.gz + .sig)
+        env:
+          CLIENT_SLUG: ${{ inputs.client }}
+          MACOS_REQUIRED_NODE: '24.16.0'
+        run: |
+          node scripts/macos-build.mjs --client "$CLIENT_SLUG" --target x86_64-apple-darwin
+
+      - name: Ejecutar pruebas de Rust (host macOS y CUPS)
+        working-directory: src-tauri
+        run: TAURI_CONFIG="$(cat tauri.macos.conf.json)" cargo test --target x86_64-apple-darwin
+
+      - name: Limpiar llaves temporales
+        if: always()
+        run: rm -rf "$HOME/.tauri"
+
+      - name: Publicar artefactos macOS x64
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-release-${{ inputs.client }}-x64
+          path: |
+            dist/releases/macos/*.dmg
+            dist/releases/macos/*.app.tar.gz
+            dist/releases/macos/*.sig
+            dist/releases/macos/*.json
+            dist/releases/macos/SHA256-*.txt
+            dist/releases/${{ inputs.client }}/macos/*.dmg
+            dist/releases/${{ inputs.client }}/macos/*.app.tar.gz
+            dist/releases/${{ inputs.client }}/macos/*.sig
+            dist/releases/${{ inputs.client }}/macos/*.json
+            dist/releases/${{ inputs.client }}/macos/SHA256-*.txt
           if-no-files-found: error
           retention-days: 7

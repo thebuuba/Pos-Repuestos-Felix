@@ -16,7 +16,7 @@ import {
 const pages = new Set(['/', '/index.html', '/panel', '/ventas', '/inventario', '/compras', '/taller', '/caja', '/clientes', '/suplidores', '/reportes', '/cuentas-por-cobrar', '/cuentas-por-pagar', '/recordatorios', '/configuracion', '/ayuda']);
 const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.webmanifest': 'application/manifest+json' };
 const security = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY',
-  'Referrer-Policy': 'no-referrer', 'Permissions-Policy': 'camera=(self), usb=(self), serial=(self), loopback-network=(self), microphone=(), geolocation=()',
+  'Referrer-Policy': 'same-origin', 'Permissions-Policy': 'camera=(self), usb=(self), serial=(self), loopback-network=(self), microphone=(), geolocation=()',
   'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' http://127.0.0.1:19421 ws://127.0.0.1:40213 ws://localhost:40213; media-src 'self' blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'" };
 const error = (message, status = 400) => Object.assign(new Error(message), { status });
 const labels = { productos: 'Producto', clientes: 'Cliente', suplidores: 'Suplidor', formulas: 'Fórmula', recordatorios: 'Recordatorio', espera: 'Venta en espera', 'compras-espera': 'Compra en espera', configuracion: 'Configuración', ventas: 'Venta', compras: 'Compra', caja: 'Caja', cuentas: 'Abono', ncf: 'Comprobante NCF', taller: 'Cuenta taller' };
@@ -151,7 +151,7 @@ export function desktopServer(engine, remote, assetsDirectory, desktopHost = nul
     })().finally(() => { syncing = null; });
     return syncing;
   }
-  const hasActiveLocalSessions = () => Boolean(ledger.database.prepare('SELECT 1 FROM sessions WHERE expires>? LIMIT 1').get(Date.now()));
+  const hasActiveLocalSessions = () => !stopped && Boolean(ledger.database.prepare('SELECT 1 FROM sessions WHERE expires>? LIMIT 1').get(Date.now()));
   const timer = setInterval(() => {
     if (!hasActiveLocalSessions() && !ledger.pending().length) return;
     synchronize().catch(() => {});
@@ -171,8 +171,8 @@ export function desktopServer(engine, remote, assetsDirectory, desktopHost = nul
       const path = url.pathname;
       if (!['GET', 'HEAD'].includes(request.method) && (request.headers.origin !== origin || request.headers['sec-fetch-site'] === 'cross-site')) throw error('Origen no permitido.', 403);
       let body;
-      if (!['GET', 'HEAD'].includes(request.method)) {
-        if (request.headers['content-type']?.split(';')[0] !== 'application/json') throw error('Se requiere application/json.', 415);
+      if (!['GET', 'HEAD'].includes(request.method) && path !== '/logout') {
+        if (request.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') throw error('Se requiere application/json.', 415);
         const chunks = []; let length = 0;
         for await (const chunk of request) { length += chunk.length; if (length > 1024 * 1024) throw error('La solicitud es demasiado grande.', 413); chunks.push(chunk); }
         try { body = JSON.parse(Buffer.concat(chunks).toString()); } catch { throw error('Solicitud inválida.'); }
@@ -255,7 +255,7 @@ export function desktopServer(engine, remote, assetsDirectory, desktopHost = nul
         ledger.database.prepare('DELETE FROM sessions WHERE token_hash=?').run(tokenHash(cookie));
         if (!hasActiveLocalSessions() && !ledger.pending().length && ledger.get('remoteCookie')) {
           remote.request('/logout', { method: 'POST', timeoutMs: 3000 }).catch(() => {}).finally(() => {
-            if (!hasActiveLocalSessions()) remote.clear();
+            if (!stopped && !hasActiveLocalSessions()) remote.clear();
           });
         }
         return send(200, { redirect: '/login' }, { 'Set-Cookie': 'felix-desktop=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0' });
@@ -413,7 +413,7 @@ export function desktopServer(engine, remote, assetsDirectory, desktopHost = nul
       if (path === '/api/desktop/drawer/open' && request.method === 'POST') {
         requireAccess();
         if (!desktopHost?.openDrawer) {
-          throw error('La apertura física de gaveta requiere la aplicación de escritorio de Windows.', 503);
+          throw error('La apertura física de gaveta requiere la aplicación de escritorio.', 503);
         }
         const stored = ledger.get('cashDrawer');
         const printer = typeof body?.printer === 'string'

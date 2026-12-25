@@ -1,8 +1,9 @@
-import { mkdir, realpath } from 'node:fs/promises';
+import { chmod, lstat, mkdir, open, readFile, realpath, stat, unlink } from 'node:fs/promises';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createServer as createPipeServer } from 'node:net';
+import { connect as connectSocket, createServer as createPipeServer } from 'node:net';
 import { createHash, randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { DesktopLedger } from './ledger.js';
@@ -107,18 +108,178 @@ export function loadClientRuntime() {
   return { ...DEFAULT_CLIENT_RUNTIME };
 }
 
+const activeUnixLocks = new Set();
+
+function isPidAlive(pid) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === 'EPERM';
+  }
+}
+
+function probeUnixSocket(sockPath, timeoutMs = 1500) {
+  return new Promise(resolve => {
+    let settled = false;
+    const finish = alive => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(alive);
+    };
+    const socket = connectSocket(sockPath);
+    const timer = setTimeout(() => finish(true), timeoutMs);
+    timer.unref?.();
+    socket.once('connect', () => finish(true));
+    socket.once('error', () => finish(false));
+  });
+}
+
+async function ensurePrivateLockDir(dir) {
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+  let info = await lstat(dir);
+  if (!info.isDirectory() || info.isSymbolicLink() || (uid !== null && info.uid !== uid)) {
+    throw new Error('No se pudo asegurar la carpeta privada de bloqueo en macOS.');
+  }
+  if ((info.mode & 0o077) !== 0) {
+    await chmod(dir, 0o700);
+    info = await lstat(dir);
+    if (!info.isDirectory() || info.isSymbolicLink() || (uid !== null && info.uid !== uid) || (info.mode & 0o077) !== 0) {
+      throw new Error('No se pudo asegurar la carpeta privada de bloqueo en macOS.');
+    }
+  }
+}
+
+async function acquireGuardFile(guardPath) {
+  const token = `${process.pid}:${randomUUID()}`;
+  for (let attempt = 0; attempt < 40; attempt++) {
+    try {
+      const handle = await open(guardPath, 'wx', 0o600);
+      try {
+        await handle.writeFile(`${token}\n`, 'utf8');
+      } finally {
+        await handle.close();
+      }
+      return async () => {
+        const current = await readFile(guardPath, 'utf8').catch(() => '');
+        if (current.trim() === token) {
+          await unlink(guardPath).catch(() => {});
+        }
+      };
+    } catch (err) {
+      if (err?.code !== 'EEXIST') throw err;
+      try {
+        const [content, info] = await Promise.all([
+          readFile(guardPath, 'utf8').catch(() => ''),
+          lstat(guardPath),
+        ]);
+        const rawPid = content.trim().split(':')[0];
+        const ownerPid = /^\d+$/.test(rawPid) ? Number.parseInt(rawPid, 10) : NaN;
+        const hasValidPid = Number.isSafeInteger(ownerPid) && ownerPid > 0;
+        const staleDeadPid = hasValidPid && !isPidAlive(ownerPid);
+        // Never steal a guard whose PID is still alive; only expire an empty/unwritten guard after 5 s.
+        const staleUnwritten = !hasValidPid && Date.now() - info.mtimeMs > 5000;
+        if (staleDeadPid || staleUnwritten) {
+          await unlink(guardPath).catch(() => {});
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      await new Promise(done => setTimeout(done, 50));
+    }
+  }
+  throw new Error('El POS ya está abierto en este equipo o no se pudo reservar su acceso.');
+}
+
 async function lockDirectory(directory, pipePrefix = DEFAULT_CLIENT_RUNTIME.pipePrefix) {
   await mkdir(directory, { recursive: true });
   // The OS owns exclusivity and releases it even after an abrupt process exit.
   // A stale PID file cannot safely be deleted by competing startup processes.
-  if (process.platform !== 'win32') throw new Error('Esta aplicación de escritorio requiere Windows.');
-  const key = createHash('sha256').update((await realpath(directory)).toLowerCase()).digest('hex');
-  const pipe = createPipeServer(socket => socket.destroy());
-  await new Promise((done, reject) => {
-    pipe.once('error', () => reject(new Error('El POS ya está abierto en este equipo o no se pudo reservar su acceso.')));
-    pipe.listen(`\\\\.\\pipe\\${pipePrefix}-${key}`, done);
-  });
-  return () => new Promise(done => pipe.close(done));
+  if (process.platform === 'win32') {
+    const key = createHash('sha256').update((await realpath(directory)).toLowerCase()).digest('hex');
+    const pipe = createPipeServer(socket => socket.destroy());
+    await new Promise((done, reject) => {
+      pipe.once('error', () => reject(new Error('El POS ya está abierto en este equipo o no se pudo reservar su acceso.')));
+      pipe.listen(`\\\\.\\pipe\\${pipePrefix}-${key}`, done);
+    });
+    return () => new Promise(done => pipe.close(done));
+  }
+  if (process.platform === 'darwin') {
+    const realDir = await realpath(directory);
+    const key = createHash('sha256').update(`${pipePrefix}\0${realDir}`).digest('hex').slice(0, 24);
+    const uid = typeof process.getuid === 'function' ? process.getuid() : 'user';
+    const sockName = `rf-${key}.sock`;
+    // macOS sockaddr_un.sun_path is capped at 104 bytes (UTF-8); keep sockets in a private 0700 per-UID directory.
+    const primaryDir = join(tmpdir(), `rf-${uid}`);
+    const fallbackDir = join('/tmp', `rf-${uid}`);
+    const baseDir = Buffer.byteLength(join(primaryDir, sockName), 'utf8') <= 96 ? primaryDir : fallbackDir;
+    if (Buffer.byteLength(join(baseDir, sockName), 'utf8') > 96) {
+      throw new Error('La ruta temporal de bloqueo en macOS excede el límite permitido.');
+    }
+    await ensurePrivateLockDir(baseDir);
+    const sockPath = join(baseDir, sockName);
+    const guardPath = join(baseDir, `rf-${key}.guard`);
+    if (activeUnixLocks.has(sockPath)) {
+      throw new Error('El POS ya está abierto en este equipo o no se pudo reservar su acceso.');
+    }
+    const releaseGuard = await acquireGuardFile(guardPath);
+    try {
+      if (activeUnixLocks.has(sockPath)) {
+        throw new Error('El POS ya está abierto en este equipo o no se pudo reservar su acceso.');
+      }
+      const exists = await lstat(sockPath).then(() => true, () => false);
+      if (exists) {
+        if (await probeUnixSocket(sockPath)) {
+          throw new Error('El POS ya está abierto en este equipo o no se pudo reservar su acceso.');
+        }
+        await unlink(sockPath).catch(() => {});
+      }
+      const pipe = createPipeServer(socket => socket.destroy());
+      await new Promise((done, reject) => {
+        pipe.once('error', () => reject(new Error('El POS ya está abierto en este equipo o no se pudo reservar su acceso.')));
+        pipe.listen(sockPath, done);
+      });
+      let sockStat;
+      try {
+        await chmod(sockPath, 0o600);
+        sockStat = await lstat(sockPath);
+        if ((sockStat.mode & 0o077) !== 0) {
+          throw new Error('Permisos inseguros en el socket de bloqueo.');
+        }
+      } catch (permErr) {
+        pipe.closeAllConnections?.();
+        await new Promise(done => pipe.close(done));
+        await unlink(sockPath).catch(() => {});
+        throw permErr;
+      }
+      activeUnixLocks.add(sockPath);
+      let released = false;
+      return async () => {
+        if (released) return;
+        released = true;
+        activeUnixLocks.delete(sockPath);
+        const releaseShutdownGuard = await acquireGuardFile(guardPath).catch(() => null);
+        try {
+          pipe.closeAllConnections?.();
+          await new Promise(done => pipe.close(done));
+          const current = await lstat(sockPath).catch(() => null);
+          if (current && current.dev === sockStat.dev && current.ino === sockStat.ino) {
+            await unlink(sockPath).catch(() => {});
+          }
+        } finally {
+          await releaseShutdownGuard?.();
+        }
+      };
+    } finally {
+      await releaseGuard();
+    }
+  }
+  throw new Error('Esta aplicación de escritorio requiere Windows o macOS.');
 }
 
 export async function startDesktop({ directory, assetsDirectory, remoteOptions, host, serverOptions } = {}) {
@@ -227,7 +388,7 @@ async function main() {
       const id = randomUUID();
       const timer = setTimeout(() => {
         hostPending.delete(id);
-        reject(new Error('El servicio de Windows tardó demasiado en responder.'));
+        reject(new Error('El servicio de escritorio tardó demasiado en responder.'));
       }, timeoutMs);
       timer.unref?.();
       hostPending.set(id, {
@@ -274,7 +435,7 @@ async function main() {
           10000,
         );
         if (!res?.ok) {
-          throw Object.assign(new Error(res?.error || 'No se pudo imprimir en la impresora de Windows.'), { status: 400 });
+          throw Object.assign(new Error(res?.error || 'No se pudo imprimir en la impresora del equipo.'), { status: 400 });
         }
         return { ok: true, printer: res.printer || printer || '' };
       },

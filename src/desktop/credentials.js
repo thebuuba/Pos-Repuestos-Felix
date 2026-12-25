@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { randomBytes, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
+import { createCipheriv, createDecipheriv, randomBytes, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
 import { matchesStateTag } from '../pos/state-tag.js';
 import { CURRENT_BACKUP_VERSION } from '../pos/relational-backup.js';
 
@@ -19,6 +19,130 @@ function dpapi(value, decrypt) {
   });
 }
 export const windowsSecrets = { protect: value => dpapi(value, false), unprotect: value => dpapi(value, true) };
+
+// macOS protects cached server sessions with AES-256-GCM using a 256-bit key
+// stored in the current user's login Keychain via `security -i` (stdin only,
+// never command arguments or logs).
+const MACOS_KEYCHAIN_SERVICE = 'com.repuestosfelix.pos.session-key';
+const MACOS_KEYCHAIN_ACCOUNT = 'session-master-key';
+const KEYCHAIN_LABEL_PATTERN = /^[A-Za-z0-9._-]{1,120}$/;
+
+function runMacosSecurity(args, stdinText = null) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('/usr/bin/security', args, {
+      stdio: [stdinText === null ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', chunk => { stdout += chunk; });
+    child.stderr.on('data', chunk => { stderr += chunk; });
+    child.once('error', () => reject(new Error('No se pudo abrir el Llavero de macOS.')));
+    child.once('close', code => resolve({ code, stdout, stderr }));
+    if (stdinText !== null) child.stdin.end(stdinText);
+  });
+}
+
+export function createMacosSecrets({
+  service = MACOS_KEYCHAIN_SERVICE,
+  account = MACOS_KEYCHAIN_ACCOUNT,
+} = {}) {
+  if (!KEYCHAIN_LABEL_PATTERN.test(service) || !KEYCHAIN_LABEL_PATTERN.test(account)) {
+    throw new Error('Identificador de Llavero de macOS no válido.');
+  }
+  let cachedKey = null;
+  let queue = Promise.resolve();
+  const serialize = fn => {
+    const next = queue.then(fn, fn);
+    queue = next.catch(() => {});
+    return next;
+  };
+
+  const loadMasterKey = createIfMissing => serialize(async () => {
+    if (process.platform !== 'darwin') {
+      throw new Error('El almacén de acceso de macOS requiere macOS.');
+    }
+    if (cachedKey) return cachedKey;
+
+    const readExisting = async () => {
+      const found = await runMacosSecurity(['find-generic-password', '-s', service, '-a', account, '-w']);
+      if (found.code !== 0) return null;
+      const hex = found.stdout.trim();
+      if (!/^[0-9a-f]{64}$/i.test(hex)) {
+        throw new Error('La llave almacenada en el Llavero de macOS está dañada.');
+      }
+      return Buffer.from(hex, 'hex');
+    };
+
+    const existing = await readExisting();
+    if (existing) {
+      cachedKey = existing;
+      return cachedKey;
+    }
+    if (!createIfMissing) {
+      throw new Error('macOS no encontró la llave de acceso en el Llavero.');
+    }
+
+    const freshKey = randomBytes(32);
+    // Insert atomically without `-U` so concurrent processes can never overwrite
+    // a key that another process just created in the login Keychain.
+    const saved = await runMacosSecurity(
+      ['-i'],
+      `add-generic-password -s ${service} -a ${account} -w ${freshKey.toString('hex')}\n`,
+    );
+    if (saved.code === 0) {
+      cachedKey = freshKey;
+      return cachedKey;
+    }
+    // Exit 45 (errSecDuplicateItem / -25299) means another process won the race: reload its key.
+    const winner = await readExisting();
+    if (winner) {
+      cachedKey = winner;
+      return cachedKey;
+    }
+    throw new Error('macOS no pudo guardar la llave de acceso en el Llavero.');
+  });
+
+  return {
+    async protect(value) {
+      if (typeof value !== 'string') throw new Error('Dato de acceso no válido.');
+      const key = await loadMasterKey(true);
+      const iv = randomBytes(12);
+      const cipher = createCipheriv('aes-256-gcm', key, iv);
+      const encrypted = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
+      const tag = cipher.getAuthTag();
+      return `v1:${iv.toString('base64')}:${tag.toString('base64')}:${encrypted.toString('base64')}`;
+    },
+    async unprotect(value) {
+      if (typeof value !== 'string') throw new Error('macOS no pudo abrir los datos de acceso protegidos.');
+      const parts = value.split(':');
+      if (parts.length !== 4 || parts[0] !== 'v1') {
+        throw new Error('macOS no pudo abrir los datos de acceso protegidos.');
+      }
+      const iv = Buffer.from(parts[1], 'base64');
+      const tag = Buffer.from(parts[2], 'base64');
+      const encrypted = Buffer.from(parts[3], 'base64');
+      if (iv.length !== 12 || tag.length !== 16) {
+        throw new Error('macOS no pudo abrir los datos de acceso protegidos.');
+      }
+      const key = await loadMasterKey(false);
+      try {
+        const decipher = createDecipheriv('aes-256-gcm', key, iv);
+        decipher.setAuthTag(tag);
+        return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString('utf8');
+      } catch {
+        throw new Error('macOS no pudo abrir los datos de acceso protegidos.');
+      }
+    },
+    resetCache() {
+      cachedKey = null;
+    },
+  };
+}
+
+export const macosSecrets = createMacosSecrets();
+export const platformSecrets = process.platform === 'darwin' ? macosSecrets : windowsSecrets;
 export function passwordRecord(password) {
   const salt = randomBytes(32).toString('hex');
   return { salt, hash: scryptSync(password, salt, 32).toString('hex') };
@@ -50,7 +174,7 @@ function sessionCookie(headers, name) {
 }
 
 export class RemoteClient {
-  constructor(ledger, { origin = 'https://repuestos-felix-pos.repuestosfelix1994.workers.dev', appVersion = '', secrets = windowsSecrets, fetcher = fetch } = {}) {
+  constructor(ledger, { origin = 'https://repuestos-felix-pos.repuestosfelix1994.workers.dev', appVersion = '', secrets = platformSecrets, fetcher = fetch } = {}) {
     const url = new URL(origin);
     if (url.pathname !== '/' || url.search || url.hash || url.username || url.password ||
         !(url.protocol === 'https:' || url.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(url.hostname))) throw new Error('Dirección del servidor no permitida.');

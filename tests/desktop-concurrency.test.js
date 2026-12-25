@@ -106,7 +106,7 @@ test('dos autenticaciones simultáneas conservan la identidad y contraseña de c
   assert.equal(ledger.get('remoteCookie'), '__Host-felix-session=A', 'Un cambio de cuenta rechazado debe conservar el acceso para sincronizar los pendientes actuales.');
 });
 
-test('Windows permite una sola instancia por carpeta y libera la exclusión al cerrar', { skip: process.platform !== 'win32', timeout: 20_000 }, async t => {
+test('Escritorio (Windows/macOS) permite una sola instancia por carpeta y libera la exclusión al cerrar', { skip: !['win32', 'darwin'].includes(process.platform), timeout: 20_000 }, async t => {
   const directory = await temporaryDirectory(t);
   let active;
   let ready = [];
@@ -127,7 +127,7 @@ test('Windows permite una sola instancia por carpeta y libera la exclusión al c
   assert.match(active.origin, /^http:\/\/127\.0\.0\.1:\d+$/);
 });
 
-test('Windows recupera la exclusión después de terminar el proceso abruptamente', { skip: process.platform !== 'win32', timeout: 30_000 }, async t => {
+test('Escritorio (Windows/macOS) recupera la exclusión después de terminar el proceso abruptamente', { skip: !['win32', 'darwin'].includes(process.platform), timeout: 30_000 }, async t => {
   const directory = await temporaryDirectory(t);
   const child = fork(new URL('./fixtures/desktop-start.js', import.meta.url), [], { stdio: ['pipe', 'ignore', 'ignore', 'ipc'], windowsHide: true });
   let replacement;
