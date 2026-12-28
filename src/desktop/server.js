@@ -100,7 +100,7 @@ export function desktopServer(engine, remote, assetsDirectory, desktopHost = nul
     ledger.database.exec('DELETE FROM sessions'); remote.clear();
     engine.connection = 'authentication';
   }
-  function synchronize(retryConflicts = false, { forceLicenseRefresh = false } = {}) {
+  function synchronize(retryConflicts = false, { forceLicenseRefresh = false, background = false } = {}) {
     if (stopped) return Promise.resolve(null);
     if (syncing) return (retryConflicts || forceLicenseRefresh) ? syncing.then(() => synchronize(retryConflicts, { forceLicenseRefresh })) : syncing;
     if (authenticationAttempt) return Promise.resolve(engine.status());
@@ -112,11 +112,38 @@ export function desktopServer(engine, remote, assetsDirectory, desktopHost = nul
         if (!current?.allowOffline || !sameProfile(current, profile)) throw error('Inicia sesión para sincronizar.', 401);
         return current;
     };
+    let observedIdentity = null;
+    let roleChangedDuringSync = false;
+    const applyObservedIdentity = async (identity) => {
+      if (!identity?.id) return;
+      observedIdentity = identity;
+      if (identity.id !== profile.id) {
+        revokeAccess(profile);
+        throw error('La cuenta del servidor cambió. Vuelve a iniciar sesión.', 401);
+      }
+      const nextRole = normalizeRole(identity.role);
+      await engine.serial(() => {
+        const latest = currentProfile();
+        const roleChanged = normalizeRole(latest.role) !== nextRole;
+        ledger.set('profile', { ...latest, role: nextRole, onlineAt: Date.now() });
+        if (roleChanged) {
+          ledger.set('needsRefresh', true);
+          ledger.set('bootstrapEtag', null);
+          roleChangedDuringSync = true;
+        }
+      });
+    };
     const request = async (path, options) => {
       currentProfile();
+      let headerIdentity = null;
       let result;
       try {
-        result = await remote.request(path, forceLicenseRefresh ? { ...options, forceLicenseRefresh: true } : options);
+        result = await remote.request(path, {
+          ...options,
+          ...(forceLicenseRefresh ? { forceLicenseRefresh: true } : {}),
+          expectedUserId: profile.id,
+          onIdentity: info => { headerIdentity = info; },
+        });
       }
       catch (cause) {
         if (cause.status === 401) revokeAccess(profile);
@@ -125,18 +152,38 @@ export function desktopServer(engine, remote, assetsDirectory, desktopHost = nul
         }
         throw cause;
       }
-      currentProfile(); return result;
+      currentProfile();
+      if (headerIdentity) {
+        await applyObservedIdentity(headerIdentity);
+      }
+      return result;
     };
     syncing = (async () => {
       try {
         if (licenseConfig.enabled) await refreshDesktopLicense({ force: forceLicenseRefresh }).catch(() => {});
-        const identity = await request('/api/account');
-        await engine.serial(() => {
-          const current = currentProfile();
-          if (identity.id !== current.id) { revokeAccess(profile); throw error('La cuenta del servidor cambió. Vuelve a iniciar sesión.', 401); }
-          ledger.set('profile', { ...current, role: normalizeRole(identity.role), onlineAt: Date.now() });
-        });
-        return await engine.synchronize(request, currentProfile, { retryConflicts });
+        const elapsed = typeof profile.onlineAt === 'number' ? Date.now() - profile.onlineAt : Infinity;
+        const identityFresh = background
+          && !retryConflicts
+          && !forceLicenseRefresh
+          && !ledger.pending().length
+          && engine.connection === 'online'
+          && elapsed >= 0
+          && elapsed < 60_000
+          && Boolean(remote.serverSupportsIdentityHeaders);
+        if (!identityFresh) {
+          const identity = await request('/api/account');
+          await applyObservedIdentity(identity);
+        }
+        let status = await engine.synchronize(request, currentProfile, { retryConflicts });
+        if (identityFresh && !observedIdentity) {
+          const identity = await request('/api/account');
+          await applyObservedIdentity(identity);
+        }
+        if (roleChangedDuringSync && !ledger.pending().length && ledger.get('needsRefresh')) {
+          roleChangedDuringSync = false;
+          status = await engine.synchronize(request, currentProfile, { retryConflicts });
+        }
+        return status;
       } catch (cause) {
         if (stopped) return null;
         if (cause.status === 402 && licenseConfig.enabled) {
@@ -154,7 +201,7 @@ export function desktopServer(engine, remote, assetsDirectory, desktopHost = nul
   const hasActiveLocalSessions = () => !stopped && Boolean(ledger.database.prepare('SELECT 1 FROM sessions WHERE expires>? LIMIT 1').get(Date.now()));
   const timer = setInterval(() => {
     if (!hasActiveLocalSessions() && !ledger.pending().length) return;
-    synchronize().catch(() => {});
+    synchronize(false, { background: true }).catch(() => {});
   }, 6000); timer.unref();
   const pendingRows = () => ledger.pending().map(row => ({
     reference: row.operation_id, date: row.record.occurredAt, operation: labels[row.record.path.split('/')[2]] || 'Operación',
@@ -294,6 +341,7 @@ export function desktopServer(engine, remote, assetsDirectory, desktopHost = nul
                 if (current && sameProfile(current, freshProfile) && normalizeRole(current.role) !== nextRole) {
                   ledger.set('profile', { ...current, role: nextRole });
                   ledger.set('needsRefresh', true);
+                  ledger.set('bootstrapEtag', null);
                   roleChanged = true;
                 }
               });

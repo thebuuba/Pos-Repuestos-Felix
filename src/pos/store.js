@@ -11,6 +11,7 @@ import {
   settingsOperation,
 } from './contact-operations.js';
 import { backupLayout, exportBackup, rows, tables } from './relational-backup.js';
+import { readSchemaCapabilities } from './schema-capabilities.js';
 import {
   breakdownToRows,
   cashOperation,
@@ -21,7 +22,7 @@ import {
   parseOptionalOpeningBillsFromDetalle,
   validateCashRestore,
 } from './cash-operations.js';
-import { isOwner, MAX_CASHIER_DISCOUNT_BPS } from './roles.js';
+import { isOwner, MAX_CASHIER_DISCOUNT_BPS, redactSnapshotForRole } from './roles.js';
 import {
   accountPayment,
   addDaysIso,
@@ -212,14 +213,18 @@ export async function snapshotVersion(client, databaseLabel) {
   if (!system) fail('Ejecuta las migraciones de la base antes de iniciar.', 503);
   return { databaseId: system.database_id, revision: number(system.revision), databaseLabel };
 }
-export async function snapshot(client, databaseLabel, { compact = false, customerCreditPolicy = null } = {}) {
+const isoSql = expr => `CASE WHEN ${expr} IS NULL THEN NULL ELSE to_char(date_trunc('milliseconds', (${expr} AT TIME ZONE 'UTC')), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') END`;
+const displayDateSql = expr => `(EXTRACT(DAY FROM ${expr})::int || '/' || EXTRACT(MONTH FROM ${expr})::int || '/' || to_char(${expr}, 'YYYY'))`;
+
+function buildSnapshotSqlParts(caps, { compact = false, redactCosts = false, rawSales = false } = {}) {
+  const { withAdj, withPin, withAudit, withHeldPurchases, withAccountV18, withPurchaseReturns, withSalePayRef } = caps;
   const productExpr = compact
     ? `json_build_array(
         p.id, p.version, p.codigo, p.nombre, p.marca, p.categoria, p.ubicacion,
         CASE WHEN p.gravado THEN 1 ELSE 0 END,
         p.stock::double precision, p.stock_minimo::double precision,
         CASE WHEN p.notificar_minimo THEN 1 ELSE 0 END,
-        p.costo::text, p.precio1::text, p.precio2::text, p.precio3::text, ac.codigos, p.referencia
+        ${redactCosts ? `'0.0000'` : `p.costo::text`}, p.precio1::text, p.precio2::text, p.precio3::text, ac.codigos, p.referencia
       )`
     : `json_build_object(
         'id', p.id, 'version', p.version, 'codigo', p.codigo, 'referencia', p.referencia,
@@ -228,21 +233,15 @@ export async function snapshot(client, databaseLabel, { compact = false, custome
         'gravado', p.gravado, 'activo', p.activo,
         'stock', p.stock::double precision, 'stockMinimo', p.stock_minimo::double precision,
         'notificarMinimo', p.notificar_minimo,
-        'costo', p.costo::double precision, 'costoExacto', p.costo::text,
+        'costo', ${redactCosts ? `0` : `p.costo::double precision`}, 'costoExacto', ${redactCosts ? `'0.0000'` : `p.costo::text`},
         'preciosExactos', json_build_object('p1', p.precio1::text, 'p2', p.precio2::text, 'p3', p.precio3::text),
         'precio1', p.precio1::double precision, 'precio2', p.precio2::double precision, 'precio3', p.precio3::double precision
       )`;
-  const withAdj = await hasPurchaseAdjustmentColumns(client);
-  const withPin = await hasPinColumn(client);
-  const withAudit = await hasAuditTable(client);
-  const withHeldPurchases = await hasHeldPurchaseTables(client);
-  const withAccountV18 = await hasAccountV18Columns(client);
-  const withPurchaseReturns = await hasPurchaseReturnsTables(client);
-  const withSalePayRef = await hasSalePaymentReferenceColumn(client);
   const purchaseSelect = withAdj
     ? `'subtotal', c.subtotal::text, 'ajuste', c.ajuste::text, 'nota_ajuste', c.nota_ajuste,`
     : `'subtotal', c.total::text, 'ajuste', '0.00', 'nota_ajuste', '',`;
   const salePayRefSelect = withSalePayRef ? `'referencia_pago', v.referencia_pago,` : `'referencia_pago', '',`;
+  const salePayRefPresented = withSalePayRef ? `COALESCE(v.referencia_pago, '')` : `''`;
   const abonoExtraSelect = withAccountV18
     ? `'ajuste_centavos', ajuste_centavos::text, 'lote_id', lote_id,`
     : `'ajuste_centavos', '0.00', 'lote_id', '',`;
@@ -362,7 +361,11 @@ export async function snapshot(client, databaseLabel, { compact = false, custome
         'items', COALESCE(hpl.items, '[]'::json)
       ) ORDER BY ce.id) FROM public.compras_espera ce LEFT JOIN held_purchase_lines hpl ON hpl.espera_id=ce.id WHERE ce.activo), '[]'::json)`
     : `'[]'::json`;
-  const row = (await client.query(`
+  const saleReturnCreatedExpr = rawSales ? isoSql('d.creado_en') : 'd.creado_en';
+  const saleLineCostExpr = redactCosts
+    ? `'costoUnitario', NULL, 'costoUnitarioExacto', NULL,`
+    : `'costoUnitario', CASE WHEN vd.costo_unitario IS NULL THEN NULL ELSE vd.costo_unitario::double precision END, 'costoUnitarioExacto', vd.costo_unitario::text,`;
+  const ctes = `
     WITH alt_codes AS (
       SELECT producto_id, json_agg(codigo ORDER BY id) AS codigos
       FROM public.productos_codigos GROUP BY producto_id
@@ -389,7 +392,7 @@ export async function snapshot(client, databaseLabel, { compact = false, custome
       SELECT d.venta_id, json_agg(json_build_object(
         'id', d.id, 'cajaId', d.caja_id, 'metodoReembolso', d.metodo_reembolso,
         'motivo', d.motivo, 'total', d.total::double precision, 'usuario', d.usuario,
-        'creadoEn', d.creado_en, 'items', COALESCE(ri.items, '[]'::json)
+        'creadoEn', ${saleReturnCreatedExpr}, 'items', COALESCE(ri.items, '[]'::json)
       ) ORDER BY d.id) AS devoluciones
       FROM public.devoluciones_venta d
       LEFT JOIN sale_return_items ri ON ri.devolucion_id=d.id
@@ -431,8 +434,7 @@ export async function snapshot(client, databaseLabel, { compact = false, custome
         'devuelto', COALESCE(sdr.cant, 0)::double precision,
         'subtotal', vd.total::double precision,
         'precio', vd.precio::double precision, 'precioExacto', vd.precio::text,
-        'costoUnitario', CASE WHEN vd.costo_unitario IS NULL THEN NULL ELSE vd.costo_unitario::double precision END,
-        'costoUnitarioExacto', vd.costo_unitario::text,
+        ${saleLineCostExpr}
         'base', vd.base::double precision, 'itbis', vd.itbis::double precision
       ) ORDER BY vd.id) AS items
       FROM public.venta_detalles vd
@@ -457,8 +459,8 @@ export async function snapshot(client, databaseLabel, { compact = false, custome
         'id', id, 'producto_id', producto_id, 'nivel_precio', nivel_precio, 'cantidad', cantidad::text
       ) ORDER BY id) AS items
       FROM public.ventas_espera_items GROUP BY espera_id
-    )${heldPurchaseCte}${customerCreditCte}
-    SELECT json_build_object(
+    )${heldPurchaseCte}${customerCreditCte}`;
+  const commonFields = `
       'databaseId', s.database_id,
       'revision', s.revision,
       'catalogo', pos_privado.netpos_opciones(),
@@ -469,7 +471,6 @@ export async function snapshot(client, databaseLabel, { compact = false, custome
         'factorCosto', factor_costo::double precision, 'recargo1', recargo1::double precision,
         'recargo2', recargo2::double precision, 'recargo3', recargo3::double precision
       ) ORDER BY id) FROM public.formulas_precios WHERE activo), '[]'::json),
-      'productos', COALESCE((SELECT json_agg(${productExpr} ORDER BY p.id) FROM public.productos p LEFT JOIN alt_codes ac ON ac.producto_id=p.id WHERE p.activo), '[]'::json),
       'clientes', COALESCE((SELECT json_agg(json_build_object(
         'id', c.id, 'version', c.version, 'nombre', c.nombre, 'rnc', c.rnc, 'tel', c.tel,
         'correo', c.correo, 'direccion', c.direccion,
@@ -484,21 +485,6 @@ export async function snapshot(client, databaseLabel, { compact = false, custome
         'formulaId', sp.formula_id,
         'deuda', ${supplierDebtExpr}
       ) ORDER BY sp.id) FROM public.suplidores sp LEFT JOIN supplier_buys sb ON sb.suplidor_id=sp.id LEFT JOIN supplier_paid spp ON spp.suplidor_id=sp.id ${supplierReturnJoin} WHERE sp.activo), '[]'::json),
-      'ventas', COALESCE((SELECT json_agg(json_build_object(
-        'id', v.id, 'version', v.version, 'caja_id', v.caja_id, 'metodo_pago', v.metodo_pago,
-        ${salePayRefSelect}
-        'cliente_id', v.cliente_id, 'cliente_nombre', v.cliente_nombre, 'cliente_rnc', v.cliente_rnc,
-        'ncf', v.ncf, 'tipo_comprobante', v.tipo_comprobante, 'fecha', v.fecha::text, 'creado_en', v.creado_en,
-        'vencimiento', v.vencimiento::text, 'condicion', v.condicion,
-        'descuento_porcentaje', v.descuento_porcentaje::text, 'descuento', v.descuento::text,
-        'base', v.base::text, 'itbis', v.itbis::text, 'total', v.total::text,
-        'pagado', COALESCE(sp.pagado, 0)::double precision,
-        'devuelto', COALESCE(sr.devuelto, 0)::double precision,
-        'devuelto_credito', COALESCE(sr.devuelto_credito, 0)::double precision,
-        'devoluciones', COALESCE(srl.devoluciones, '[]'::json),
-        'estado', v.estado, 'anulada_en', v.anulada_en, 'anulada_por', v.anulada_por, 'motivo_anulacion', v.motivo_anulacion,
-        'items', COALESCE(sl.items, '[]'::json)
-      ) ORDER BY v.id) FROM public.ventas v LEFT JOIN sale_paid sp ON sp.venta_id=v.id LEFT JOIN sale_returns sr ON sr.venta_id=v.id LEFT JOIN sale_return_list srl ON srl.venta_id=v.id LEFT JOIN sale_lines sl ON sl.venta_id=v.id), '[]'::json),
       'compras', COALESCE((SELECT json_agg(json_build_object(
         'id', c.id, 'version', c.version, 'suplidor_id', c.suplidor_id, 'suplidor_nombre', c.suplidor_nombre,
         'numero', c.numero, 'fecha', c.fecha::text, 'condicion', c.condicion, 'vencimiento', c.vencimiento::text,
@@ -551,12 +537,46 @@ export async function snapshot(client, databaseLabel, { compact = false, custome
       'compras_espera', ${heldPurchaseSelect},
       'bitacora', ${auditSelect},
       'billetes_apertura_detalle', ${openingBillsSelect},
-      'color_tema_detalle', ${themeColorSelect}
-    ) AS payload
-    FROM pos_privado.sistema s WHERE s.id = 1
-  `)).rows[0]?.payload;
-  if (!row) fail('Ejecuta las migraciones de la base antes de iniciar.', 503);
-  if (!row.configuracion) fail('La configuración de la base está incompleta.', 503);
+      'color_tema_detalle', ${themeColorSelect}`;
+  const productosSelect = `COALESCE((SELECT json_agg(${productExpr} ORDER BY p.id) FROM public.productos p LEFT JOIN alt_codes ac ON ac.producto_id=p.id WHERE p.activo), '[]'::json)`;
+  const ventasRawSelect = `COALESCE((SELECT json_agg(json_build_object(
+      'id', v.id, 'version', v.version, 'caja_id', v.caja_id, 'metodo_pago', v.metodo_pago,
+      ${salePayRefSelect}
+      'cliente_id', v.cliente_id, 'cliente_nombre', v.cliente_nombre, 'cliente_rnc', v.cliente_rnc,
+      'ncf', v.ncf, 'tipo_comprobante', v.tipo_comprobante, 'fecha', v.fecha::text, 'creado_en', v.creado_en,
+      'vencimiento', v.vencimiento::text, 'condicion', v.condicion,
+      'descuento_porcentaje', v.descuento_porcentaje::text, 'descuento', v.descuento::text,
+      'base', v.base::text, 'itbis', v.itbis::text, 'total', v.total::text,
+      'pagado', COALESCE(sp.pagado, 0)::double precision,
+      'devuelto', COALESCE(sr.devuelto, 0)::double precision,
+      'devuelto_credito', COALESCE(sr.devuelto_credito, 0)::double precision,
+      'devoluciones', COALESCE(srl.devoluciones, '[]'::json),
+      'estado', v.estado, 'anulada_en', v.anulada_en, 'anulada_por', v.anulada_por, 'motivo_anulacion', v.motivo_anulacion,
+      'items', COALESCE(sl.items, '[]'::json)
+    ) ORDER BY v.id) FROM public.ventas v LEFT JOIN sale_paid sp ON sp.venta_id=v.id LEFT JOIN sale_returns sr ON sr.venta_id=v.id LEFT JOIN sale_return_list srl ON srl.venta_id=v.id LEFT JOIN sale_lines sl ON sl.venta_id=v.id), '[]'::json)`;
+  const facturasPresentedSelect = `COALESCE((SELECT json_agg(json_build_object(
+      'id', v.id, 'version', v.version, 'cajaId', v.caja_id, 'metodoPago', v.metodo_pago,
+      'referenciaPago', ${salePayRefPresented},
+      'clienteId', v.cliente_id, 'cliente', v.cliente_nombre, 'clienteRnc', v.cliente_rnc,
+      'ncf', v.ncf, 'tipoComprobante', v.tipo_comprobante, 'fecha', ${displayDateSql('v.fecha')}, 'fechaISO', v.fecha::text,
+      'creadoEn', ${isoSql('v.creado_en')},
+      'vencimiento', v.vencimiento::text, 'condicion', v.condicion,
+      'descuentoPorcentaje', v.descuento_porcentaje::double precision, 'descuento', v.descuento::double precision,
+      'base', v.base::double precision, 'itbis', v.itbis::double precision, 'total', v.total::double precision,
+      'pagado', COALESCE(sp.pagado, 0)::double precision,
+      'devuelto', COALESCE(sr.devuelto, 0)::double precision,
+      'devueltoCredito', COALESCE(sr.devuelto_credito, 0)::double precision,
+      'devoluciones', COALESCE(srl.devoluciones, '[]'::json),
+      'estado', v.estado, 'anuladaEn', ${isoSql('v.anulada_en')}, 'anuladaPor', v.anulada_por, 'motivoAnulacion', v.motivo_anulacion,
+      'items', COALESCE(sl.items, '[]'::json)
+    ) ORDER BY v.id) FROM public.ventas v LEFT JOIN sale_paid sp ON sp.venta_id=v.id LEFT JOIN sale_returns sr ON sr.venta_id=v.id LEFT JOIN sale_return_list srl ON srl.venta_id=v.id LEFT JOIN sale_lines sl ON sl.venta_id=v.id), '[]'::json)`;
+  const ventasCajaSelect = `COALESCE((SELECT json_agg(json_build_object(
+      'id', id, 'caja_id', caja_id, 'metodo_pago', metodo_pago, 'total', total::text, 'estado', estado, 'anulada_en', anulada_en
+    ) ORDER BY id) FROM public.ventas WHERE caja_id IN (SELECT id FROM public.turnos_caja WHERE cerrado_en IS NULL)), '[]'::json)`;
+  return { ctes, commonFields, productosSelect, ventasRawSelect, facturasPresentedSelect, ventasCajaSelect };
+}
+
+function presentSnapshotMeta(row, databaseLabel, { compact = false, customerCreditPolicy = null, skipSales = false } = {}) {
   return {
     ...(compact ? { compact: 1 } : {}),
     databaseId: row.databaseId,
@@ -572,10 +592,10 @@ export async function snapshot(client, databaseLabel, { compact = false, custome
       ),
       secuenciasNcf: presentNcf(row.secuencias_ncf),
       formulas: row.formulas,
-      productos: row.productos,
+      productos: row.productos ?? [],
       clientes: row.clientes.map(c => presentCustomerRow(c, customerCreditPolicy)),
       suplidores: row.suplidores,
-      facturas: row.ventas.map(v => presentSale(v, v.items)),
+      facturas: skipSales ? [] : (Array.isArray(row.ventas) ? row.ventas.map(v => presentSale(v, v.items)) : []),
       compras: row.compras.map(c => presentPurchase(c, c.items)),
       abonos: row.abonos_cuentas.map(presentAbono),
       movimientos: row.movimientos.map(m => ({ ...m, creado_en: iso(m.creado_en) })),
@@ -585,6 +605,68 @@ export async function snapshot(client, databaseLabel, { compact = false, custome
       comprasEspera: (row.compras_espera || []).map(h => presentHeldPurchase(h, h.items)),
       bitacora: (row.bitacora || []).map(presentAuditRow),
     },
+  };
+}
+
+export async function snapshot(client, databaseLabel, { compact = false, customerCreditPolicy = null } = {}) {
+  const caps = await readSchemaCapabilities(client);
+  const { ctes, commonFields, productosSelect, ventasRawSelect } = buildSnapshotSqlParts(caps, { compact });
+  const row = (await client.query(`
+    ${ctes}
+    SELECT json_build_object(
+      ${commonFields},
+      'productos', ${productosSelect},
+      'ventas', ${ventasRawSelect}
+    ) AS payload
+    FROM pos_privado.sistema s WHERE s.id = 1
+  `)).rows[0]?.payload;
+  if (!row) fail('Ejecuta las migraciones de la base antes de iniciar.', 503);
+  if (!row.configuracion) fail('La configuración de la base está incompleta.', 503);
+  return presentSnapshotMeta(row, databaseLabel, { compact, customerCreditPolicy });
+}
+
+// Fast-path HTTP: mantiene productos y facturas como texto JSON crudo desde PostgreSQL
+// evitando JSON.parse + JSON.stringify de varios megabytes en el Worker.
+export async function snapshotRawJson(client, databaseLabel, { compact = false, role = 'dueno', customerCreditPolicy = null } = {}) {
+  const caps = await readSchemaCapabilities(client);
+  const redactCosts = !isOwner(role);
+  const { ctes, commonFields, productosSelect, facturasPresentedSelect, ventasCajaSelect } = buildSnapshotSqlParts(caps, {
+    compact,
+    redactCosts,
+    rawSales: true,
+  });
+  const resultRow = (await client.query(`
+    ${ctes}
+    SELECT
+      json_build_object(
+        ${commonFields},
+        'ventas', ${ventasCajaSelect}
+      ) AS meta,
+      (${productosSelect})::text AS productos_json,
+      (${facturasPresentedSelect})::text AS facturas_json
+    FROM pos_privado.sistema s WHERE s.id = 1
+  `)).rows[0];
+  const row = resultRow?.meta;
+  if (!row) fail('Ejecuta las migraciones de la base antes de iniciar.', 503);
+  if (!row.configuracion) fail('La configuración de la base está incompleta.', 503);
+  const metaEnvelope = presentSnapshotMeta({ ...row, productos: [], ventas: row.ventas }, databaseLabel, {
+    compact,
+    customerCreditPolicy,
+    skipSales: true,
+  });
+  const finalEnvelope = redactSnapshotForRole(metaEnvelope, role);
+  const { productos: _p, facturas: _f, ...restState } = finalEnvelope.state;
+  const restStateJson = JSON.stringify(restState);
+  const productosJson = typeof resultRow.productos_json === 'string' ? resultRow.productos_json : '[]';
+  const facturasJson = typeof resultRow.facturas_json === 'string' ? resultRow.facturas_json : '[]';
+  const stateJson = `${restStateJson.slice(0, -1)},"productos":${productosJson},"facturas":${facturasJson}}`;
+  const { state: _s, ...topEnvelope } = finalEnvelope;
+  const topJson = JSON.stringify(topEnvelope);
+  return {
+    databaseId: finalEnvelope.databaseId,
+    revision: finalEnvelope.revision,
+    databaseLabel,
+    rawJson: `${topJson.slice(0, -1)},"state":${stateJson}}`,
   };
 }
 
@@ -1037,7 +1119,11 @@ export async function readSnapshot(pool, databaseLabel, backup = false, matchesV
     try {
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
       await client.query('SELECT pg_advisory_xact_lock_shared($1)', [maintenanceLock]);
-      const result = backup ? await exportBackup(client) : await snapshot(client, databaseLabel, options);
+      const result = backup
+        ? await exportBackup(client)
+        : options.rawJson
+          ? await snapshotRawJson(client, databaseLabel, options)
+          : await snapshot(client, databaseLabel, options);
       await client.query('COMMIT'); return result;
     } catch (error) { discardReason = await rollbackFailure(client); throw error; }
   } finally { client.release(discardReason); }

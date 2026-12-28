@@ -3,7 +3,7 @@ import { readAuditLog, readCashClosureDetail, readProductMovements, readSnapshot
 import { CURRENT_BACKUP_VERSION, LEGACY_SYNC_BACKUP_VERSION } from '../pos/relational-backup.js';
 import { readSyncBootstrap, writeSyncOperation, retireSyncStream } from '../pos/sync-operations.js';
 import { stateTag, matchesStateTag, bootstrapTag } from '../pos/state-tag.js';
-import { allowedOperation, redactBootstrapForRole, redactSnapshotForRole, userRole } from '../pos/roles.js';
+import { allowedOperation, isOwner, redactBootstrapForRole, redactSnapshotForRole, userRole } from '../pos/roles.js';
 import { hostingConfig, authorized, validCredentials, sessionCookie, clearSessionCookie } from '../hosting.js';
 import { accountSession } from '../supabase-auth.js';
 import { licensePausedBody } from '../license.js';
@@ -55,6 +55,10 @@ function syncBackupVersion(request) {
 
 function json(status, data, headers = {}, hosting = null) {
   return new Response(JSON.stringify(data), { status, headers: { ...securityFor(hosting), 'Content-Type': 'application/json; charset=utf-8', ...headers } });
+}
+
+function rawJsonResponse(status, rawBody, headers = {}, hosting = null) {
+  return new Response(rawBody, { status, headers: { ...securityFor(hosting), 'Content-Type': 'application/json; charset=utf-8', ...headers } });
 }
 
 function fail(message, status) { const error = new Error(message); error.status = status; throw error; }
@@ -199,7 +203,10 @@ async function route(request, { pool, hosting, databaseLabel = 'PostgreSQL', rea
         if (request.method === 'GET') return json(200, {
           id: account?.user?.id || 'local', username: account?.user?.email.split('@')[0] || hosting.username || 'Usuario local',
           role, canChangeUsername: !!hosting.auth?.adminKey, canChangePassword: !!account,
-        });
+        }, {
+          'X-Felix-Role': role,
+          ...(account?.user?.id ? { 'X-Felix-User-Id': account.user.id } : {}),
+        }, hosting);
         if (request.method !== 'PUT') return json(405, { error: 'Método no permitido.' });
         if (request.headers.get('origin') !== (hosting.origin || url.origin) || request.headers.get('sec-fetch-site') === 'cross-site') {
           return json(403, { error: 'Origen no permitido.' });
@@ -281,18 +288,31 @@ async function route(request, { pool, hosting, databaseLabel = 'PostgreSQL', rea
           pool,
           databaseLabel,
           condition ? version => matchesStateTag(condition, bootstrapTag({ ...version, role, backupVersion })) : undefined,
-          { backupVersion, minimal },
+          { backupVersion, minimal, rawJson: minimal && isOwner(role), role },
         );
-        const headers = { ETag: bootstrapTag({ ...(download.notModified ?? download.snapshot), role, backupVersion }) };
-        return download.notModified ? new Response(null, { status: 304, headers: { ...securityHeaders, ...headers } }) : json(200, redactBootstrapForRole(download, role), headers);
+        const headers = {
+          ETag: bootstrapTag({ ...(download.notModified ?? download.snapshot), role, backupVersion }),
+          'X-Felix-Role': role,
+          ...(account?.user?.id ? { 'X-Felix-User-Id': account.user.id } : {}),
+        };
+        if (download.notModified) return new Response(null, { status: 304, headers: { ...securityHeaders, ...headers } });
+        if (typeof download.rawJson === 'string') return rawJsonResponse(200, download.rawJson, headers, hosting);
+        return json(200, redactBootstrapForRole(download, role), headers, hosting);
       }
       if (isStateRead) {
         const condition = request.headers.get('if-none-match');
         const compact = request.headers.get('x-felix-compact') === '1';
-        const state = await readSnapshot(pool, databaseLabel, false, condition ? version => matchesStateTag(condition, stateTag({ ...version, role })) : undefined, { compact });
+        const state = await readSnapshot(
+          pool,
+          databaseLabel,
+          false,
+          condition ? version => matchesStateTag(condition, stateTag({ ...version, role })) : undefined,
+          { compact, role, rawJson: true },
+        );
         const headers = { ETag: stateTag({ ...(state.notModified ?? state), role }), 'X-Felix-Role': role };
         if (state.notModified) return new Response(null, { status: 304, headers: { ...securityHeaders, ...headers, 'Content-Type': 'application/json; charset=utf-8' } });
-        return json(200, redactSnapshotForRole(state, role), headers);
+        if (typeof state.rawJson === 'string') return rawJsonResponse(200, state.rawJson, headers, hosting);
+        return json(200, redactSnapshotForRole(state, role), headers, hosting);
       }
       if (request.headers.get('content-type')?.split(';')[0].trim() !== 'application/json') {
         return json(415, { error: 'Se requiere application/json.' });
@@ -318,7 +338,9 @@ async function route(request, { pool, hosting, databaseLabel = 'PostgreSQL', rea
         return json(200, redactBootstrapForRole(result, role), {
           ETag: stateTag({ ...result.snapshot, role }),
           'X-Felix-Bootstrap-ETag': bootstrapTag({ ...result.snapshot, role, backupVersion }),
-        });
+          'X-Felix-Role': role,
+          ...(account?.user?.id ? { 'X-Felix-User-Id': account.user.id } : {}),
+        }, hosting);
       }
       const rawDelta = request.headers.get('x-felix-delta');
       const deltaBaseRevision = rawDelta !== null && /^\d+$/.test(rawDelta) && Number.isSafeInteger(Number(rawDelta)) ? Number(rawDelta) : null;
@@ -350,6 +372,7 @@ async function route(request, { pool, hosting, databaseLabel = 'PostgreSQL', rea
     });
   } catch (error) {
     if (!error.status) console.error(JSON.stringify({ event: 'http_request_error', code: error.code || error.name }));
+    else if (error.status >= 500 && error.diagCode) console.error(JSON.stringify({ event: 'http_service_unavailable', code: error.diagCode }));
     return json(error.status || 503, {
       error: error.status ? error.message : 'No se confirmó el guardado. Revisa la conexión y actualiza los datos antes de reintentar.',
       ...(error.status && error.code ? { code: error.code } : {}),

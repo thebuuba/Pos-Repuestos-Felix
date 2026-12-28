@@ -134,7 +134,7 @@ jobs:
 
   build-macos-arm64:
     if: ${{ inputs.platform == 'all' || inputs.platform == 'macos-both' || inputs.platform == 'macos-arm64' }}
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 40
     steps:
       - name: Descargar código

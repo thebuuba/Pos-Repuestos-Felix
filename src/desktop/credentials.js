@@ -178,7 +178,7 @@ export class RemoteClient {
     const url = new URL(origin);
     if (url.pathname !== '/' || url.search || url.hash || url.username || url.password ||
         !(url.protocol === 'https:' || url.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(url.hostname))) throw new Error('Dirección del servidor no permitida.');
-    this.origin = url.origin; this.appVersion = typeof appVersion === 'string' ? appVersion.trim() : ''; this.ledger = ledger; this.secrets = secrets; this.fetcher = fetcher; this.cookie = null; this.revision = 0;
+    this.origin = url.origin; this.appVersion = typeof appVersion === 'string' ? appVersion.trim() : ''; this.ledger = ledger; this.secrets = secrets; this.fetcher = fetcher; this.cookie = null; this.revision = 0; this.serverSupportsIdentityHeaders = false;
     this.cookieName = url.protocol === 'https:' ? '__Host-felix-session' : 'felix-session';
     this.abortController = new AbortController();
   }
@@ -186,7 +186,7 @@ export class RemoteClient {
     this.abortController.abort();
     this.abortController = new AbortController();
   }
-  async request(path, { method = 'GET', body, key, authenticated = true, etag, receiptOnly = false, forceLicenseRefresh = false, backupVersion = CURRENT_BACKUP_VERSION, timeoutMs = 25000 } = {}) {
+  async request(path, { method = 'GET', body, key, authenticated = true, etag, receiptOnly = false, forceLicenseRefresh = false, backupVersion = CURRENT_BACKUP_VERSION, timeoutMs = 25000, expectedUserId = null, onIdentity = null } = {}) {
     if (!path.startsWith('/api/') && !['/login', '/logout', '/cuenta/clave'].includes(path)) throw new Error('Ruta remota no permitida.');
     const revision = this.revision;
     if (authenticated && this.cookie === null) {
@@ -219,6 +219,16 @@ export class RemoteClient {
       ...(path === '/api/sync/retire' && response.status === 409 && result?.retirementRejection &&
         typeof result.retirementRejection === 'object' && !Array.isArray(result.retirementRejection) && { retirementRejection: result.retirementRejection }),
     });
+    const remoteUserId = response.headers.get('x-felix-user-id');
+    const remoteRole = response.headers.get('x-felix-role');
+    if (authenticated && remoteUserId && remoteRole) {
+      if (expectedUserId && remoteUserId !== expectedUserId) {
+        if (this.revision === revision) this.clear();
+        throw Object.assign(new Error('La cuenta del servidor cambió. Vuelve a iniciar sesión.'), { status: 401 });
+      }
+      if (this.revision === revision) this.serverSupportsIdentityHeaders = true;
+      onIdentity?.({ id: remoteUserId, role: remoteRole });
+    }
     const bootstrapEtag = response.headers.get('x-felix-bootstrap-etag');
     if (bootstrapEtag && result && typeof result === 'object' && !Array.isArray(result)) {
       result.bootstrapEtag = bootstrapEtag;
@@ -239,5 +249,5 @@ export class RemoteClient {
     return result;
   }
   invalidatePending() { this.revision++; }
-  clear() { this.ledger.set('remoteCookie', null); this.cookie = ''; this.revision++; }
+  clear() { this.ledger.set('remoteCookie', null); this.cookie = ''; this.revision++; this.serverSupportsIdentityHeaders = false; }
 }

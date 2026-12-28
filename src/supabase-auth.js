@@ -24,9 +24,9 @@ export function authConfig(env) {
     cookieKey: createHash('sha256').update(env.POS_SESSION_SECRET).digest(), fetch: fetch.bind(globalThis) };
 }
 
-function serviceError(status = 503) {
+function serviceError(status = 503, diagCode = 'auth_service_error') {
   return Object.assign(new Error(status === 429 ? 'Demasiados intentos. Espera un momento y vuelve a intentar.' :
-    'No se pudo conectar con el servicio de usuarios. Inténtalo de nuevo.'), { status });
+    'No se pudo conectar con el servicio de usuarios. Inténtalo de nuevo.'), { status, diagCode });
 }
 
 async function authRequest(auth, path, { method = 'POST', token, body } = {}) {
@@ -37,13 +37,15 @@ async function authRequest(auth, path, { method = 'POST', token, body } = {}) {
       headers: { apikey: auth.key, 'Content-Type': 'application/json', ...(token && { Authorization: 'Bearer ' + token }) },
       body: body && JSON.stringify(body),
     });
-  } catch { throw serviceError(); }
-  if (response.status >= 300 && response.status < 400) throw serviceError();
-  if (response.status === 429) throw serviceError(429);
-  if (response.status >= 500) throw serviceError();
+  } catch (err) {
+    throw serviceError(503, err?.name === 'TimeoutError' || err?.name === 'AbortError' ? 'auth_timeout' : 'auth_network');
+  }
+  if (response.status >= 300 && response.status < 400) throw serviceError(503, 'auth_http_3xx');
+  if (response.status === 429) throw serviceError(429, 'auth_http_429');
+  if (response.status >= 500) throw serviceError(503, `auth_http_${response.status}`);
   if (!response.ok) return null;
   if (path.startsWith('logout')) return true;
-  try { return await response.json(); } catch { throw serviceError(); }
+  try { return await response.json(); } catch { throw serviceError(503, 'auth_bad_json'); }
 }
 
 function permitted(user) {

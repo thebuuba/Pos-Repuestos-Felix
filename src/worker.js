@@ -36,7 +36,7 @@ export default {
           if (!env.HYPERDRIVE?.connectionString) throw new Error('Configura el binding HYPERDRIVE.');
           if (!pool) {
             pool = new pg.Pool({ connectionString: env.HYPERDRIVE.connectionString, max: 1,
-              connectionTimeoutMillis: 10000, query_timeout: 15000, application_name: 'felix-worker' });
+              connectionTimeoutMillis: 12000, query_timeout: 25000, application_name: 'felix-worker' });
             pool.on('error', error => logError('database_pool_error', error));
           }
           return pool.connect();

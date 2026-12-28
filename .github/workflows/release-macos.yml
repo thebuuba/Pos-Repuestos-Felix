@@ -28,7 +28,7 @@ jobs:
       matrix:
         include:
           - arch: arm64
-            runner: macos-15
+            runner: macos-latest
             rust_target: aarch64-apple-darwin
             node_arch: arm64
           - arch: x64

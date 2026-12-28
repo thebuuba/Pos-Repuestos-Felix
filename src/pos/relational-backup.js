@@ -1,8 +1,6 @@
 import { cents, costUnits, fail, integer, productCode, quantityUnits, signedCents, text } from './operation-fields.js';
 import { formulaValues, settingValue } from './contact-operations.js';
-import { hasAuditTable, hasPinColumn } from './audit-pin.js';
-import { hasHeldPurchaseTables } from './held-purchase-operations.js';
-import { hasAccountV18Columns, hasPurchaseReturnsTables, hasSalePaymentReferenceColumn } from './account-operations.js';
+import { readSchemaCapabilities } from './schema-capabilities.js';
 
 // Fixed column lists are shared by export/import; no names come from uploaded SQL.
 const v3 = {
@@ -248,6 +246,33 @@ function validateBackupRow(table, row, columns, version) {
   }
 }
 
+const backupTextCastColumns = new Set([
+  'tasa_itbis', 'meta_diaria', 'saldo_apertura', 'limite_credito',
+  'factor_costo', 'recargo1', 'recargo2', 'recargo3',
+  'costo', 'costo_unitario', 'precio', 'precio1', 'precio2', 'precio3',
+  'stock', 'stock_minimo', 'cantidad', 'cantidad_devuelta', 'existencia_posterior',
+  'base', 'itbis', 'subtotal', 'ajuste', 'total', 'descuento_porcentaje', 'descuento',
+  'fondo', 'esperado', 'contado', 'ventas', 'monto', 'ajuste_centavos',
+]);
+
+const backupLegacyIntColumns = new Set(['stock', 'stock_minimo', 'cantidad', 'existencia_posterior']);
+
+function backupJsonColumnExpr(table, key, version = CURRENT_BACKUP_VERSION) {
+  if (key === 'fecha' || key === 'vencimiento' || key === 'fecha_limite' || key === 'fecha_factura') return `${key}::text AS ${key}`;
+  if (key.endsWith('_en')) return `to_char(${key} AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS ${key}`;
+  if (backupTextCastColumns.has(key)) {
+    if (version < 5 && backupLegacyIntColumns.has(key)) return key;
+    return `${key}::text AS ${key}`;
+  }
+  // Preservar tipo string de pg para columnas bigint (configuracion.id es smallint y permanece numérico).
+  if ((key === 'id' && table !== 'configuracion') || key === 'version' ||
+      (key.endsWith('_id') && key !== 'usuario_id' && key !== 'lote_id') ||
+      (table === 'secuencias_ncf' && ['inicio', 'fin', 'actual'].includes(key))) {
+    return `${key}::text AS ${key}`;
+  }
+  return key;
+}
+
 export async function rows(client, table, preciseDates = false, filter, columnList = tables[table]) {
   const columns = columnList.map(key => {
     if (key === 'fecha' || key === 'vencimiento' || key === 'fecha_limite' || key === 'fecha_factura') return `${key}::text AS ${key}`;
@@ -256,31 +281,56 @@ export async function rows(client, table, preciseDates = false, filter, columnLi
   }).join(',');
   return (await client.query(`SELECT ${columns} FROM public.${table}${filter ? ' WHERE ' + filter.sql : ''} ORDER BY id`, filter?.values)).rows;
 }
-export async function exportBackup(client, version = CURRENT_BACKUP_VERSION) {
+
+async function resolveExportVersion(client, version = CURRENT_BACKUP_VERSION, capabilities = null) {
   let targetVersion = Number.isInteger(version) && versionLayouts[version] ? version : CURRENT_BACKUP_VERSION;
-  if (targetVersion >= 18) {
-    const [withAccountV18, withPurchaseReturns, withSalePayRef] = await Promise.all([
-      hasAccountV18Columns(client),
-      hasPurchaseReturnsTables(client),
-      hasSalePaymentReferenceColumn(client),
-    ]);
-    if (!withAccountV18 || !withPurchaseReturns || !withSalePayRef) targetVersion = 17;
+  if (targetVersion < 15) return targetVersion;
+  const caps = capabilities ?? await readSchemaCapabilities(client);
+  if (targetVersion >= 18 && (!caps.withAccountV18 || !caps.withPurchaseReturns || !caps.withSalePayRef)) {
+    targetVersion = 17;
   }
-  if (targetVersion >= 17) {
-    const withHeldPurchases = await hasHeldPurchaseTables(client);
-    if (!withHeldPurchases) targetVersion = 16;
+  if (targetVersion >= 17 && !caps.withHeldPurchases) {
+    targetVersion = 16;
   }
-  if (targetVersion >= 16) {
-    const withAudit = await hasAuditTable(client);
-    const withPin = await hasPinColumn(client);
-    if (!withAudit || !withPin) targetVersion = 15;
+  if (targetVersion >= 16 && (!caps.withAudit || !caps.withPin)) {
+    targetVersion = 15;
   }
+  if (targetVersion >= 15 && !caps.withAdj) {
+    targetVersion = 14;
+  }
+  return targetVersion;
+}
+
+// Exporta todas las tablas del respaldo en una sola consulta SQL como cadenas JSON crudas por tabla.
+export async function exportBackupRaw(client, version = CURRENT_BACKUP_VERSION, capabilities = null) {
+  const targetVersion = await resolveExportVersion(client, version, capabilities);
   const targetLayout = versionLayouts[targetVersion];
-  const data = {};
-  for (const [table, columnList] of Object.entries(targetLayout)) {
-    data[table] = await rows(client, table, true, undefined, columnList);
+  const tableEntries = Object.entries(targetLayout);
+  const selectList = tableEntries.map(([table, columnList]) => {
+    const cols = columnList.map(key => backupJsonColumnExpr(table, key, targetVersion)).join(',');
+    return `COALESCE((SELECT json_agg(t ORDER BY (t.id)::bigint) FROM (SELECT ${cols} FROM public.${table}) t), '[]'::json)::text AS "${table}"`;
+  }).join(',\n      ');
+  const row = (await client.query(`SELECT\n      ${selectList}`)).rows[0];
+  const tableJson = {};
+  for (const [table] of tableEntries) {
+    tableJson[table] = typeof row[table] === 'string' ? row[table] : '[]';
   }
-  return { version: targetVersion, format: 'repuestos-felix-relacional', exportedAt: new Date().toISOString(), tables: data };
+  return {
+    version: targetVersion,
+    format: 'repuestos-felix-relacional',
+    exportedAt: new Date().toISOString(),
+    tableNames: tableEntries.map(([table]) => table),
+    tableJson,
+  };
+}
+
+export async function exportBackup(client, version = CURRENT_BACKUP_VERSION, capabilities = null) {
+  const raw = await exportBackupRaw(client, version, capabilities);
+  const data = {};
+  for (const table of raw.tableNames) {
+    data[table] = JSON.parse(raw.tableJson[table]);
+  }
+  return { version: raw.version, format: raw.format, exportedAt: raw.exportedAt, tables: data };
 }
 
 // INSERT usa los valores predeterminados de SQL para las columnas ausentes.

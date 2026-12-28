@@ -4,9 +4,12 @@ import {
   CURRENT_BACKUP_VERSION,
   LEGACY_SYNC_BACKUP_VERSION,
   exportBackup,
+  exportBackupRaw,
   layoutForVersion,
   rows,
 } from './relational-backup.js';
+import { readSchemaCapabilities } from './schema-capabilities.js';
+import { isOwner } from './roles.js';
 import { fail, id, text } from './operation-fields.js';
 import {
   breakdownToRows,
@@ -249,7 +252,7 @@ export function extractCashBreakdownsFromBackup(backup) {
   return result;
 }
 
-async function bootstrap(client, databaseLabel, observed, backupVersion = CURRENT_BACKUP_VERSION, { minimal = false } = {}) {
+async function bootstrap(client, databaseLabel, observed, backupVersion = CURRENT_BACKUP_VERSION, { minimal = false, role = 'dueno' } = {}) {
   const resolvedVersion = negotiateBackupVersion(backupVersion);
   const current = observed ?? (minimal ? await snapshotVersion(client, databaseLabel) : await snapshot(client, databaseLabel));
   const catalogo = minimal
@@ -273,10 +276,102 @@ async function bootstrap(client, databaseLabel, observed, backupVersion = CURREN
     cashBreakdowns,
     customerCreditPolicy,
     cashHead: cashHeadFromBackup(backup),
-    etag: bootstrapTag({ ...current, backupVersion: resolvedVersion }),
+    etag: bootstrapTag({ ...current, role, backupVersion: resolvedVersion }),
   };
 }
-export async function readSyncBootstrap(pool, databaseLabel, isNotModified, { backupVersion = CURRENT_BACKUP_VERSION, minimal = false } = {}) {
+async function bootstrapRawJson(client, databaseLabel, backupVersion = CURRENT_BACKUP_VERSION, role = 'dueno') {
+  const resolvedVersion = negotiateBackupVersion(backupVersion);
+  const caps = await readSchemaCapabilities(client);
+  const includeAuditMeta = caps.withAudit && caps.withPin && resolvedVersion >= 16;
+  const auditMetaSelect = includeAuditMeta
+    ? `COALESCE((
+        SELECT json_agg(json_build_object(
+          'id', b.id::text,
+          'entidad', b.entidad,
+          'entidad_id', b.entidad_id::text,
+          'accion', b.accion,
+          'detalle', b.detalle,
+          'usuario_nombre', b.usuario_nombre
+        ) ORDER BY b.id)
+        FROM public.bitacora_actividad b
+        WHERE b.accion IN ('config_billetes_apertura', 'config_color_tema')
+           OR (b.entidad = 'caja' AND b.accion IN ('abrir_caja', 'cerrar_caja'))
+           OR (b.entidad = 'cliente' AND b.accion = 'cliente_credito')
+      ), '[]'::json)`
+    : `'[]'::json`;
+  const metaRow = (await client.query(`
+    WITH latest_turn AS (
+      SELECT id, version, abierto_en, cerrado_en
+      FROM public.turnos_caja
+      ORDER BY abierto_en DESC, id DESC
+      LIMIT 1
+    )
+    SELECT
+      s.database_id,
+      s.revision,
+      pos_privado.netpos_opciones() AS catalogo,
+      (
+        SELECT json_build_object(
+          'id', lt.id,
+          'version', lt.version,
+          'open', (lt.cerrado_en IS NULL),
+          'latestAt', to_char(
+            date_trunc('milliseconds', (
+              GREATEST(
+                lt.abierto_en,
+                lt.cerrado_en,
+                (SELECT MAX(GREATEST(v.creado_en, v.anulada_en)) FROM public.ventas v WHERE v.caja_id = lt.id),
+                (SELECT MAX(m.creado_en) FROM public.movimientos_caja m WHERE m.caja_id = lt.id),
+                (SELECT MAX(a.creado_en) FROM public.abonos_cuentas a WHERE a.caja_id = lt.id)
+              ) AT TIME ZONE 'UTC'
+            )),
+            'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'
+          )
+        )
+        FROM latest_turn lt
+      ) AS cash_head,
+      ${auditMetaSelect} AS audit_meta
+    FROM pos_privado.sistema s WHERE s.id = 1
+  `)).rows[0];
+  if (!metaRow) fail('Ejecuta las migraciones de la base antes de iniciar.', 503);
+  const revision = Number(metaRow.revision);
+  if (!Number.isSafeInteger(revision)) fail('Identificador fuera del límite admitido.', 503);
+  const current = { databaseId: metaRow.database_id, revision, databaseLabel };
+  const rawBackup = await exportBackupRaw(client, resolvedVersion, caps);
+  const auditPseudoBackup = { tables: { bitacora_actividad: Array.isArray(metaRow.audit_meta) ? metaRow.audit_meta : [] } };
+  const openingOptionalBills = extractOpeningOptionalBillsFromBackup(auditPseudoBackup);
+  const themeColor = extractThemeColorFromBackup(auditPseudoBackup);
+  const cashBreakdowns = extractCashBreakdownsFromBackup(auditPseudoBackup);
+  const customerCreditPolicy = extractCustomerCreditPolicyFromBackup(auditPseudoBackup);
+  const cashHead = metaRow.cash_head
+    ? {
+        id: Number(metaRow.cash_head.id),
+        version: Number(metaRow.cash_head.version),
+        open: Boolean(metaRow.cash_head.open),
+        latestAt: metaRow.cash_head.latestAt,
+      }
+    : { id: null, version: null, open: false, latestAt: null };
+  const etag = bootstrapTag({ ...current, role, backupVersion: resolvedVersion });
+  const tablesJson = '{' + rawBackup.tableNames.map(table => `${JSON.stringify(table)}:${rawBackup.tableJson[table]}`).join(',') + '}';
+  const backupJson = `{"version":${rawBackup.version},"format":${JSON.stringify(rawBackup.format)},"exportedAt":${JSON.stringify(rawBackup.exportedAt)},"tables":${tablesJson}}`;
+  const topJson = JSON.stringify({
+    snapshot: current,
+    catalogo: metaRow.catalogo,
+    openingOptionalBills,
+    themeColor,
+    cashBreakdowns,
+    customerCreditPolicy,
+    cashHead,
+    etag,
+  });
+  return {
+    snapshot: current,
+    etag,
+    rawJson: `${topJson.slice(0, -1)},"backup":${backupJson}}`,
+  };
+}
+
+export async function readSyncBootstrap(pool, databaseLabel, isNotModified, { backupVersion = CURRENT_BACKUP_VERSION, minimal = false, rawJson = false, role = 'dueno' } = {}) {
   const resolvedVersion = negotiateBackupVersion(backupVersion);
   const client = await pool.connect();
   let discard;
@@ -287,7 +382,9 @@ export async function readSyncBootstrap(pool, databaseLabel, isNotModified, { ba
     }
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     await client.query('SELECT pg_advisory_xact_lock_shared($1)', [maintenanceLock]);
-    const response = await bootstrap(client, databaseLabel, undefined, resolvedVersion, { minimal });
+    const response = rawJson && minimal && isOwner(role)
+      ? await bootstrapRawJson(client, databaseLabel, resolvedVersion, role)
+      : await bootstrap(client, databaseLabel, undefined, resolvedVersion, { minimal, role });
     await client.query('COMMIT');
     return response;
   } catch (error) {
@@ -414,7 +511,7 @@ export async function retireSyncStream(pool, body, databaseLabel, actor, { backu
         [key, 'sync:retired', fingerprint, { databaseId: body.databaseId, retirement }]);
     }
     await client.query('SELECT database_id FROM pos_privado.sistema WHERE id=1 FOR SHARE');
-    const download = await bootstrap(client, databaseLabel, undefined, resolvedVersion, { minimal });
+    const download = await bootstrap(client, databaseLabel, undefined, resolvedVersion, { minimal, role: actor?.role || 'dueno' });
     await client.query('COMMIT');
     return { ...download, retirement };
   } catch (cause) {
@@ -656,7 +753,7 @@ export async function writeSyncOperation(pool, envelope, databaseLabel, actor, {
         ON CONFLICT(clave) DO UPDATE SET resultado=excluded.resultado WHERE pos_privado.solicitudes.tipo='sync:cursor'`,
         [cursorKey, cursorKey, { databaseId: body.databaseId, cursor: { sequence, occurredAt, revision: current.revision } }]);
       const { actorId: _actor, occurredAt: _instant, ...receipt } = metadata;
-      return { ...(receiptOnly ? { snapshot: current } : await bootstrap(client, databaseLabel, current, resolvedVersion)), receipt: { ...receipt, replayed } };
+      return { ...(receiptOnly ? { snapshot: current } : await bootstrap(client, databaseLabel, current, resolvedVersion, { role: actor?.role || 'dueno' })), receipt: { ...receipt, replayed } };
     },
   });
 }
