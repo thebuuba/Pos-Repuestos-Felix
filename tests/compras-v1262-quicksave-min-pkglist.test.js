@@ -71,7 +71,8 @@ test('E2E v1.2.62 Compras 13": guardado rápido antes de facturar, Cantidad->Mí
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
   const origin = 'http://127.0.0.1:' + server.address().port;
 
-  browser = await chromium.launch({ channel: 'msedge', headless: true });
+  const browserChannel = process.env.PLAYWRIGHT_CHANNEL || (process.platform === 'darwin' ? 'chrome' : 'msedge');
+  browser = await chromium.launch({ channel: browserChannel, headless: true });
   const context = await browser.newContext({ viewport: { width: 1366, height: 768 } });
   const page = await context.newPage();
   const pageErrors = [];
@@ -185,7 +186,7 @@ test('E2E v1.2.62 Compras 13": guardado rápido antes de facturar, Cantidad->Mí
     '157.70/12',
     'En una compra nueva, TX-2289 debe cargar 157.70/12 automáticamente para no tener que volver a dividir',
   );
-  await main2.getByText(/P\/Lista act\.\s*157\.70\/12\s*\(RD\$\s*13\.14\d*\s*c\/u\)/).waitFor();
+  await main2.getByText(/P\/Lista act\.\s*157\.70\/12\s*\((?:RD\$\s*)?13\.14\d*\s*c\/u\)/).waitFor();
 
   // Captura en modo oscuro mostrando la recarga automática de 157.70/12 en una nueva compra
   await page2.evaluate(() => document.documentElement.classList.add('dark'));

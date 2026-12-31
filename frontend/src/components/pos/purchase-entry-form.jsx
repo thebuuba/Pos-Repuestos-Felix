@@ -53,6 +53,7 @@ import { ConfirmDialog } from "./confirm-dialog.jsx";
 import { hasOpenModal, isEditableElement, isPlainAlt, isPrimaryMod, isTouchMobile } from "../../data/keyboard-shortcuts.js";
 import { clearPurchaseDraft, hasPurchaseDraftContent, readPurchaseDraft, writePurchaseDraft } from "../../data/purchase-draft.js";
 import { readRememberedListPrice, rememberProductListPrice, resolveProductListPrice } from "../../data/purchase-list-price-cache.js";
+import { getCachedEditPin, subscribePinSession } from "../../data/pin-session.js";
 const PURCHASE_PRICE_COLUMNS = [
   { key: "p2", label: "P/Mayor" },
   { key: "p1", label: "Detalle" },
@@ -256,6 +257,7 @@ function PurchaseEntryForm({
   onPrintLineBarcode = null,
   onEditProduct = null,
   onQuickSaveProduct = null,
+  pinProtected = false,
   onSubmit,
 }) {
   const isOperational = Boolean(runtime);
@@ -454,8 +456,67 @@ function PurchaseEntryForm({
   }, []);
   const editableEntryProduct = match ?? altCodeOwner ?? null;
   const [savingCatalogKey, setSavingCatalogKey] = useState(null);
+  const [pinSessionTick, setPinSessionTick] = useState(0);
+  const autoSaveCatalogRef = useRef(Promise.resolve());
+  const autoSaveTimersRef = useRef(new Map());
+  const editedCatalogLineKeysRef = useRef(new Set());
+  const autoSavingProductIdsRef = useRef(new Set());
+  const savedCatalogVersionsRef = useRef(new Map());
+  const pricedLinesRef = useRef([]);
+  const productsByCodeRef = useRef(productsByCode);
+  const productsByIdRef = useRef(productsById);
+  const runtimeRef = useRef(runtime);
+  const lockedRef = useRef(locked);
+  const pinProtectedRef = useRef(pinProtected);
+  productsByCodeRef.current = productsByCode;
+  productsByIdRef.current = productsById;
+  runtimeRef.current = runtime;
+  lockedRef.current = locked;
+  pinProtectedRef.current = pinProtected;
+  useEffect(() => {
+    if (!pinProtected) return undefined;
+    return subscribePinSession(() => setPinSessionTick((t) => t + 1));
+  }, [pinProtected]);
+  useEffect(() => () => {
+    for (const timer of autoSaveTimersRef.current.values()) {
+      window.clearTimeout(timer);
+    }
+    autoSaveTimersRef.current.clear();
+  }, []);
+  const pinLockedForAutoSave = Boolean(pinProtected && !getCachedEditPin());
+  void pinSessionTick;
+  const canSilentAutoSaveCatalog = ({ ignoreOpenModal = false, ignoreHoldBusy = false } = {}) => {
+    if (!onQuickSaveProduct || lockedRef.current || inFlight.current || (!ignoreHoldBusy && holdBusyRef.current)) return false;
+    if (runtimeRef.current?.pending || runtimeRef.current?.connection === "unavailable") return false;
+    if (!ignoreOpenModal && hasOpenModal()) return false;
+    if (pinProtectedRef.current && !getCachedEditPin()) return false;
+    return true;
+  };
+  const cancelAutoSaveTimer = (lineKey) => {
+    const timer = autoSaveTimersRef.current.get(lineKey);
+    if (timer) {
+      window.clearTimeout(timer);
+      autoSaveTimersRef.current.delete(lineKey);
+    }
+  };
+  const clearAllAutoSaveTimers = () => {
+    for (const timer of autoSaveTimersRef.current.values()) {
+      window.clearTimeout(timer);
+    }
+    autoSaveTimersRef.current.clear();
+  };
+  const flushAutoSaveCatalog = async () => {
+    clearAllAutoSaveTimers();
+    await autoSaveCatalogRef.current.catch(() => {});
+  };
   const applyUpdatedCatalogProduct = (product, updated, options = {}) => {
     if (!updated) return;
+    if (updated.id != null && updated.version != null) {
+      savedCatalogVersionsRef.current.set(updated.id, updated.version);
+    }
+    if (options.lineKey) {
+      editedCatalogLineKeysRef.current.delete(options.lineKey);
+    }
     const nextCatalog = catalogFields(updated);
     const prevCode = String(options.previousCode ?? product?.code ?? "").trim();
     const updatedListExpr = options.preserveListPrice !== undefined
@@ -464,6 +525,7 @@ function PurchaseEntryForm({
         ? updated.listPrice.trim()
         : resolveProductListPrice(updated, formula, runtime?.databaseId).listPrice;
     const updatedCostClean = cleanPurchaseDecimal(updated.costExact ?? String(updated.cost));
+    const preserveUserDraft = Boolean(options.preserveUserDraft);
     setEntry((prev) => {
       const matchesEntry =
         options.fromEntry ||
@@ -472,6 +534,12 @@ function PurchaseEntryForm({
         (!prev.productId && prev.code.trim() !== "" && prev.code.trim() === updated.code) ||
         (product?.altCodes || []).some((ac) => ac.toLowerCase() === prev.code.trim().toLowerCase());
       if (!matchesEntry) return prev;
+      if (preserveUserDraft) {
+        return {
+          ...prev,
+          ...nextCatalog,
+        };
+      }
       return {
         ...prev,
         ...nextCatalog,
@@ -486,14 +554,30 @@ function PurchaseEntryForm({
         costManual: false,
       };
     });
-    setLines((prev) =>
-      prev.map((l) => {
+    setLines((prev) => {
+      const next = prev.map((l) => {
+        const isTargetLine = Boolean(options.lineKey && l.key === options.lineKey);
         const matchesLine =
-          (options.lineKey && l.key === options.lineKey) ||
+          isTargetLine ||
           (updated.id != null && l.productId === updated.id) ||
           (prevCode && l.code.trim() === prevCode) ||
           (!l.productId && l.code.trim() !== "" && l.code.trim() === updated.code);
         if (!matchesLine) return l;
+        if (preserveUserDraft) {
+          const nextOverrides = { ...(l.overrides || {}) };
+          for (const key of ["p1", "p2", "p3"]) {
+            const savedVal = updated.pricesExact?.[key] ?? updated.prices?.[key];
+            if (nextOverrides[key] !== undefined && savedVal !== undefined && sameUnitAmount(nextOverrides[key], savedVal)) {
+              delete nextOverrides[key];
+            }
+          }
+          return {
+            ...l,
+            ...nextCatalog,
+            overrides: nextOverrides,
+          };
+        }
+        const shouldSyncAmounts = options.syncRowAmounts !== false && (!options.lineKey || isTargetLine);
         return {
           ...l,
           ...nextCatalog,
@@ -502,7 +586,7 @@ function PurchaseEntryForm({
           name: updated.name,
           category: updated.category,
           minStock: formatMinStockDraft(updated.minStock),
-          ...(options.syncRowAmounts !== false ? {
+          ...(shouldSyncAmounts ? {
             listPrice: updatedListExpr,
             listPriceAuto: true,
             cost: updatedCostClean,
@@ -510,15 +594,106 @@ function PurchaseEntryForm({
             overrides: {},
           } : {}),
         };
-      }),
-    );
+      });
+      linesRef.current = next;
+      return next;
+    });
     setError(null);
   };
-  const handleEditProduct = (product, initialOverrides = null, meta = {}) => {
+  const enqueueAutoSaveLine = (lineKey, { notify = true, ignoreOpenModal = false, ignoreHoldBusy = false } = {}) => {
+    if (!lineKey) return Promise.resolve();
+    cancelAutoSaveTimer(lineKey);
+    const run = autoSaveCatalogRef.current.catch(() => {}).then(async () => {
+      if (!canSilentAutoSaveCatalog({ ignoreOpenModal, ignoreHoldBusy })) return;
+      const row = pricedLinesRef.current.find((r) => r.key === lineKey);
+      if (!row || !row.existing || row.error || row.changed || !row.catalogDirty) return;
+      if (!editedCatalogLineKeysRef.current.has(lineKey)) return;
+      const latestExisting =
+        productsByIdRef.current.get(row.existing.id) ??
+        productsByCodeRef.current.get(row.code) ??
+        row.existing;
+      const resolvedCost = cleanPurchaseDecimal(resolvePurchaseMoneyInput(row.cost));
+      const cleanMin = row.minStock !== undefined && String(row.minStock).trim() !== ""
+        ? purchaseDecimal(String(row.minStock).trim())
+        : String(latestExisting.minStock ?? 0);
+      const normalizedP1 = row.prices?.p1 !== undefined && String(row.prices.p1).trim() !== ""
+        ? purchaseDecimal(String(row.prices.p1).trim())
+        : String(latestExisting.pricesExact?.p1 ?? latestExisting.prices?.p1 ?? "");
+      const normalizedP2 = row.prices?.p2 !== undefined && String(row.prices.p2).trim() !== ""
+        ? purchaseDecimal(String(row.prices.p2).trim())
+        : String(latestExisting.pricesExact?.p2 ?? latestExisting.prices?.p2 ?? normalizedP1);
+      const rawList = String(row.listPrice ?? "").trim();
+      const productId = latestExisting.id;
+      autoSavingProductIdsRef.current.add(productId);
+      setSavingCatalogKey(lineKey);
+      try {
+        await flushHeldAutoSave();
+        const updated = await onQuickSaveProduct(
+          latestExisting,
+          {
+            reference: row.reference ?? "",
+            minStock: cleanMin,
+            listPrice: rawList,
+            cost: resolvedCost,
+            p1: normalizedP1,
+            p2: normalizedP2,
+          },
+          { silentPin: true },
+        );
+        if (!updated) return;
+        const keepExpr = evaluatePurchaseDivision(rawList);
+        flushSync(() => {
+          applyUpdatedCatalogProduct(latestExisting, updated, {
+            lineKey,
+            previousCode: row.code,
+            preserveListPrice: keepExpr.isExpression && !keepExpr.error ? rawList : undefined,
+            preserveUserDraft: true,
+            syncRowAmounts: false,
+          });
+        });
+        if (notify) {
+          ue.success(`Catálogo actualizado · ${updated.code}`, {
+            id: "purchase-catalog-autosave",
+            duration: 2400,
+            description: "Los cambios del producto quedaron guardados en el catálogo.",
+          });
+        }
+      } catch (cause) {
+        if (cause?.cancelled) return;
+        if (cause?.code !== "PIN_REQUIRED" && cause?.code !== "PIN_INVALID") {
+          ue.warning(`Pendiente de guardar en catálogo · ${row.code}`, {
+            id: "purchase-catalog-autosave",
+            duration: 3200,
+            description: cause?.message || "Usa el botón Guardar de la fila o sube la factura.",
+          });
+        }
+      } finally {
+        autoSavingProductIdsRef.current.delete(productId);
+        setSavingCatalogKey((prev) => (prev === lineKey ? null : prev));
+      }
+    });
+    autoSaveCatalogRef.current = run;
+    return run;
+  };
+  const scheduleAutoSaveLine = (lineKey, delayMs = 0, options = {}) => {
+    if (!lineKey || !canSilentAutoSaveCatalog(options)) return;
+    cancelAutoSaveTimer(lineKey);
+    const timer = window.setTimeout(() => {
+      autoSaveTimersRef.current.delete(lineKey);
+      enqueueAutoSaveLine(lineKey, options);
+    }, delayMs);
+    autoSaveTimersRef.current.set(lineKey, timer);
+  };
+  const handleEditProduct = async (product, initialOverrides = null, meta = {}) => {
     if (!onEditProduct || locked) return;
+    if (meta.lineKey) cancelAutoSaveTimer(meta.lineKey);
+    await flushAutoSaveCatalog();
     flushHeldAutoSave().catch(() => {});
-    onEditProduct(product ?? null, (updated) => {
-      applyUpdatedCatalogProduct(product ?? null, updated, {
+    const latestProduct = product?.id != null
+      ? (productsByIdRef.current.get(product.id) ?? product)
+      : product;
+    onEditProduct(latestProduct ?? null, (updated) => {
+      applyUpdatedCatalogProduct(latestProduct ?? null, updated, {
         syncRowAmounts: true,
         ...(meta.lineKey ? { lineKey: meta.lineKey } : {}),
         ...(meta.previousCode ? { previousCode: meta.previousCode } : {}),
@@ -527,53 +702,80 @@ function PurchaseEntryForm({
     }, initialOverrides);
   };
   const handleQuickSaveLine = async (line) => {
-    if (!onQuickSaveProduct || !line || line.error || locked || savingCatalogKey) return;
-    const isNewLine = !line.existing;
-    if (isNewLine && (!String(line.code ?? "").trim() || !String(line.name ?? "").trim())) return;
-    setSavingCatalogKey(line.key);
+    if (!onQuickSaveProduct || !line || line.error || locked) return { ok: false };
+    cancelAutoSaveTimer(line.key);
+    await flushAutoSaveCatalog();
+    const liveRow = pricedLinesRef.current.find((r) => r.key === line.key) ?? line;
+    if (liveRow.error) return { ok: false };
+    const isNewLine = !liveRow.existing;
+    if (!isNewLine && !liveRow.catalogDirty) return { ok: true };
+    if (isNewLine && (!String(liveRow.code ?? "").trim() || !String(liveRow.name ?? "").trim())) return { ok: false };
+    const existingId = liveRow.existing?.id ?? null;
+    if (existingId != null) autoSavingProductIdsRef.current.add(existingId);
+    setSavingCatalogKey(liveRow.key);
     try {
       await flushHeldAutoSave();
-      const resolvedCost = cleanPurchaseDecimal(resolvePurchaseMoneyInput(line.cost));
-      const cleanMin = line.minStock !== undefined && String(line.minStock).trim() !== ""
-        ? purchaseDecimal(String(line.minStock).trim())
-        : String(line.existing?.minStock ?? 0);
-      const normalizedP1 = line.prices?.p1 !== undefined && String(line.prices.p1).trim() !== ""
-        ? purchaseDecimal(String(line.prices.p1).trim())
-        : line.prices?.p1;
-      const normalizedP2 = line.prices?.p2 !== undefined && String(line.prices.p2).trim() !== ""
-        ? purchaseDecimal(String(line.prices.p2).trim())
-        : line.prices?.p2;
-      const updated = await onQuickSaveProduct(line.existing ?? null, {
+      const latestExisting = liveRow.existing
+        ? (productsByIdRef.current.get(liveRow.existing.id) ?? productsByCodeRef.current.get(liveRow.code) ?? liveRow.existing)
+        : null;
+      const resolvedCost = cleanPurchaseDecimal(resolvePurchaseMoneyInput(liveRow.cost));
+      const cleanMin = liveRow.minStock !== undefined && String(liveRow.minStock).trim() !== ""
+        ? purchaseDecimal(String(liveRow.minStock).trim())
+        : String(latestExisting?.minStock ?? 0);
+      const normalizedP1 = liveRow.prices?.p1 !== undefined && String(liveRow.prices.p1).trim() !== ""
+        ? purchaseDecimal(String(liveRow.prices.p1).trim())
+        : liveRow.prices?.p1;
+      const normalizedP2 = liveRow.prices?.p2 !== undefined && String(liveRow.prices.p2).trim() !== ""
+        ? purchaseDecimal(String(liveRow.prices.p2).trim())
+        : liveRow.prices?.p2;
+      const updated = await onQuickSaveProduct(latestExisting, {
         ...(isNewLine ? {
-          code: String(line.code ?? "").trim(),
-          name: String(line.name ?? "").trim(),
-          category: String(line.category ?? "").trim(),
+          code: String(liveRow.code ?? "").trim(),
+          name: String(liveRow.name ?? "").trim(),
+          category: String(liveRow.category ?? "").trim(),
         } : {}),
-        reference: line.reference ?? "",
+        reference: liveRow.reference ?? "",
         minStock: cleanMin,
-        listPrice: String(line.listPrice ?? "").trim(),
+        listPrice: String(liveRow.listPrice ?? "").trim(),
         cost: resolvedCost,
         p1: normalizedP1,
         p2: normalizedP2,
       });
-      if (!updated) return;
-      const keepExpr = evaluatePurchaseDivision(line.listPrice);
-      applyUpdatedCatalogProduct(line.existing ?? null, updated, {
-        lineKey: line.key,
-        previousCode: line.code,
-        preserveListPrice: keepExpr.isExpression && !keepExpr.error ? String(line.listPrice).trim() : undefined,
-        syncRowAmounts: true,
+      if (!updated) return { ok: false };
+      const keepExpr = evaluatePurchaseDivision(liveRow.listPrice);
+      flushSync(() => {
+        applyUpdatedCatalogProduct(latestExisting, updated, {
+          lineKey: liveRow.key,
+          previousCode: liveRow.code,
+          preserveListPrice: keepExpr.isExpression && !keepExpr.error ? String(liveRow.listPrice).trim() : undefined,
+          syncRowAmounts: true,
+        });
       });
       ue.success(isNewLine ? `Artículo ${updated.code} guardado en el catálogo` : `Cambios guardados en ${updated.code}`, {
         description: isNewLine
           ? "Creado con existencia 0; al subir la factura se sumará la cantidad comprada."
           : "Mínimo, costo y precios actualizados en el catálogo.",
       });
+      return { ok: true };
     } catch (cause) {
-      if (cause?.cancelled) return;
+      if (cause?.cancelled) return { ok: false, cancelled: true };
       ue.error(cause?.message || "No se pudieron guardar los cambios del artículo.");
+      return { ok: false };
     } finally {
-      setSavingCatalogKey(null);
+      if (existingId != null) autoSavingProductIdsRef.current.delete(existingId);
+      setSavingCatalogKey((prev) => (prev === liveRow.key ? null : prev));
+    }
+  };
+  const handleQuickSaveAllDirty = async () => {
+    if (!onQuickSaveProduct || locked) return;
+    const dirtyKeys = pricedLinesRef.current
+      .filter((r) => r.existing && !r.error && !r.changed && r.catalogDirty)
+      .map((r) => r.key);
+    for (const key of dirtyKeys) {
+      const row = pricedLinesRef.current.find((r) => r.key === key);
+      if (!row || !row.existing || !row.catalogDirty || row.error) continue;
+      const res = await handleQuickSaveLine(row);
+      if (res?.cancelled) break;
     }
   };
   const handleQuickSaveEntry = async () => {
@@ -875,7 +1077,13 @@ function PurchaseEntryForm({
       const result = evaluate(line, line.catalogPrices);
       const existing = productsByCode.get(line.code) ?? (line.productId != null ? productsById.get(line.productId) : undefined);
       const benignBump = Boolean(isOperational && !locked && isBenignCatalogVersionBump(line, existing));
-      result.changed = Boolean(isOperational && !benignBump && (catalogChanged(line, existing) || (existing && existing.code !== line.code)));
+      const selfSaving = Boolean(
+        existing &&
+        line.productId === existing.id &&
+        existing.code === line.code &&
+        (autoSavingProductIdsRef.current.has(existing.id) || savedCatalogVersionsRef.current.get(existing.id) === existing.version),
+      );
+      result.changed = Boolean(isOperational && !benignBump && !selfSaving && (catalogChanged(line, existing) || (existing && existing.code !== line.code)));
       result.benignSyncing = benignBump;
       result.canKeepValues = Boolean(
         result.changed && existing && line.productId != null && line.productId === existing.id && existing.code === line.code,
@@ -945,6 +1153,11 @@ function PurchaseEntryForm({
       error: base.error || adjErr,
     };
   }, [lines, formula, rounding, productsByCode, productsById, isOperational, runtimeDatabaseId, locked, invoiceAdjustment]);
+  pricedLinesRef.current = pricedLines;
+  const dirtyExistingLines = useMemo(
+    () => pricedLines.filter((l) => l.existing && !l.error && !l.changed && l.catalogDirty),
+    [pricedLines],
+  );
   useEffect(() => {
     if (!isOperational || locked) return;
     if (entryBenignBump && match) {
@@ -1319,6 +1532,16 @@ function PurchaseEntryForm({
     const newKey = crypto.randomUUID();
     const existingDup = entryDuplicateMatch;
     const resolvedDirectItbis = Boolean(entry.directItbis || entryQtyEval.directItbis || entryListEval.directItbis);
+    const existingMatch = match;
+    const shouldAutoSaveAdded = Boolean(
+      existingMatch &&
+      canSilentAutoSaveCatalog() && (
+        (String(entry.minStock ?? "").trim() !== "" && !sameQuantityAmount(String(entry.minStock).trim(), existingMatch.minStock ?? 0)) ||
+        (resolvedCost && !sameUnitAmount(resolvedCost, existingMatch.costExact ?? existingMatch.cost)) ||
+        (entry.reference.trim() !== String(existingMatch.reference ?? "").trim()) ||
+        (listEval.isExpression && !listEval.error && readRememberedListPrice(runtime?.databaseId, existingMatch)?.expr !== resolvedList)
+      ),
+    );
     // Each receipt line keeps its own unit cost and rounded subtotal.
     setLines(prev => [...prev, {
       key: newKey, ...catalogFields(match), code: runtime ? entry.code : entry.code.trim().toUpperCase(),
@@ -1333,6 +1556,10 @@ function PurchaseEntryForm({
       overrides: {},
     }]);
     setActiveRowKey(newKey);
+    if (shouldAutoSaveAdded) {
+      editedCatalogLineKeysRef.current.add(newKey);
+      scheduleAutoSaveLine(newKey, 0, { notify: true });
+    }
     if (existingDup) {
       const totalAfter = Math.round((existingDup.totalQuantity + (Number(resolvedQty) || 0)) * 100) / 100;
       ue.warning(`Artículo repetido (×${existingDup.count + 1})`, {
@@ -1347,7 +1574,16 @@ function PurchaseEntryForm({
     setProductHighlight(0);
     codeRef.current?.focus();
   };
-  const updateLine = (key, patch) =>
+  const updateLine = (key, patch) => {
+    if (
+      Object.hasOwn(patch, "minStock") ||
+      Object.hasOwn(patch, "listPrice") ||
+      Object.hasOwn(patch, "cost") ||
+      Object.hasOwn(patch, "overrides") ||
+      Object.hasOwn(patch, "reference")
+    ) {
+      editedCatalogLineKeysRef.current.add(key);
+    }
     setLines((prev) =>
       prev.map((l) =>
         l.key === key
@@ -1358,6 +1594,7 @@ function PurchaseEntryForm({
           : l,
       ),
     );
+  };
   const buildHeldPayload = (labelOverride = undefined) => {
     if (!linesRef.current.length) return null;
     const mappedItems = [];
@@ -1566,6 +1803,15 @@ function PurchaseEntryForm({
 
   const holdCurrentPurchase = async (customLabel) => {
     if (!saveHeldPurchase || locked || inFlight.current || holdBusyRef.current || !runtime?.databaseId) return false;
+    clearAllAutoSaveTimers();
+    if (canSilentAutoSaveCatalog({ ignoreOpenModal: true })) {
+      for (const row of pricedLinesRef.current) {
+        if (row.existing && !row.error && !row.changed && row.catalogDirty && editedCatalogLineKeysRef.current.has(row.key)) {
+          enqueueAutoSaveLine(row.key, { notify: false, ignoreOpenModal: true });
+        }
+      }
+      await flushAutoSaveCatalog();
+    }
     await flushHeldAutoSave();
     const payload = buildHeldPayload(typeof customLabel === "string" && customLabel.trim() ? customLabel.trim() : undefined);
     if (!payload) {
@@ -1794,37 +2040,47 @@ function PurchaseEntryForm({
     if (inFlight.current || databaseChanged) return;
     setTried(true);
     if (!retryInput && (!supplier || (runtime && !invoice.trim()) || !lines.length || hasInvalidLine)) return;
-    await flushHeldAutoSave();
-    const liveHold = activeHoldId != null ? heldPurchasesRef.current.find((h) => h.id === activeHoldId) : null;
-    const liveHoldVersion = liveHold ? Math.max(liveHold.version, activeHoldVersionRef.current ?? 0) : null;
-    const input = retryInput ?? {
-      databaseId, supplierId: supplier.id, supplierInvoice: invoice.trim(), date: invoiceDate, formulaId: formula?.id, condition,
-      dueDate: condition === "credito" ? dueDate || null : null,
-      ...(liveHold ? { heldPurchaseId: liveHold.id, heldPurchaseVersion: liveHoldVersion } : {}),
-      ...(adjustmentCents !== 0n ? {
-        adjustment: decimalUnits(adjustmentCents, 2),
-        adjustmentNote: invoiceAdjustmentNote.trim(),
-      } : {}),
-      lines: pricedLines.map(l => {
-        const cleanQty = resolvePurchaseQuantityInput(l.quantity);
-        const cleanCost = resolvePurchaseMoneyInput(l.cost);
-        const cleanMin = l.minStock !== undefined && l.minStock !== null ? String(l.minStock).trim() : "";
-        return {
-          productId: l.productId, productVersion: l.benignSyncing && l.existing ? l.existing.version : l.productVersion, code: l.code, reference: l.reference ?? "", name: l.name, category: l.category,
-          quantity: runtime ? cleanQty : Number(cleanQty),
-          ...(cleanMin !== "" ? { minStock: runtime ? purchaseDecimal(cleanMin) : Number(purchaseDecimal(cleanMin)) } : {}),
-          cost: runtime ? cleanCost : Number(cleanCost),
-          prices: runtime
-            ? { p1: l.prices.p1, p2: l.prices.p2, p3: l.prices.p2 }
-            : { p1: Number(l.prices.p1), p2: Number(l.prices.p2), p3: Number(l.prices.p2) },
-        };
-      }),
-    };
     setError(null);
     inFlight.current = true;
     setSending(true);
+    let input = retryInput;
     try {
-      const listSnapshot = pricedLines.map((l) => ({
+      await flushAutoSaveCatalog();
+      await flushHeldAutoSave();
+      const liveHold = activeHoldId != null ? heldPurchasesRef.current.find((h) => h.id === activeHoldId) : null;
+      const liveHoldVersion = liveHold ? Math.max(liveHold.version, activeHoldVersionRef.current ?? 0) : null;
+      const liveLines = pricedLinesRef.current.length ? pricedLinesRef.current : pricedLines;
+      if (!input) {
+        input = {
+          databaseId, supplierId: supplier.id, supplierInvoice: invoice.trim(), date: invoiceDate, formulaId: formula?.id, condition,
+          dueDate: condition === "credito" ? dueDate || null : null,
+          ...(liveHold ? { heldPurchaseId: liveHold.id, heldPurchaseVersion: liveHoldVersion } : {}),
+          ...(adjustmentCents !== 0n ? {
+            adjustment: decimalUnits(adjustmentCents, 2),
+            adjustmentNote: invoiceAdjustmentNote.trim(),
+          } : {}),
+          lines: liveLines.map(l => {
+            const cleanQty = resolvePurchaseQuantityInput(l.quantity);
+            const cleanCost = resolvePurchaseMoneyInput(l.cost);
+            const cleanMin = l.minStock !== undefined && l.minStock !== null ? String(l.minStock).trim() : "";
+            const freshProd = (l.productId != null ? productsByIdRef.current.get(l.productId) : null) ?? productsByCodeRef.current.get(l.code);
+            const knownSelfVersion = freshProd && savedCatalogVersionsRef.current.get(freshProd.id) === freshProd.version;
+            const safeProductVersion = (l.benignSyncing || knownSelfVersion) && freshProd
+              ? freshProd.version
+              : (freshProd && l.productId === freshProd.id && l.productVersion !== freshProd.version && !l.changed ? freshProd.version : l.productVersion);
+            return {
+              productId: l.productId, productVersion: safeProductVersion, code: l.code, reference: l.reference ?? "", name: l.name, category: l.category,
+              quantity: runtime ? cleanQty : Number(cleanQty),
+              ...(cleanMin !== "" ? { minStock: runtime ? purchaseDecimal(cleanMin) : Number(purchaseDecimal(cleanMin)) } : {}),
+              cost: runtime ? cleanCost : Number(cleanCost),
+              prices: runtime
+                ? { p1: l.prices.p1, p2: l.prices.p2, p3: l.prices.p2 }
+                : { p1: Number(l.prices.p1), p2: Number(l.prices.p2), p3: Number(l.prices.p2) },
+            };
+          }),
+        };
+      }
+      const listSnapshot = liveLines.map((l) => ({
         productId: l.productId ?? l.existing?.id ?? null,
         code: l.code,
         listPrice: String(l.listPrice ?? "").trim(),
@@ -1836,10 +2092,11 @@ function PurchaseEntryForm({
           rememberProductListPrice(runtime?.databaseId, { productId: item.productId, code: item.code }, item.listPrice, item.cost);
         }
       }
+      editedCatalogLineKeysRef.current.clear();
       clearFormAfterHoldOrSubmit(true);
     } catch (cause) {
       setError(cause.message || "No se pudo confirmar la compra.");
-      if (cause.uncertain) setRetryInput(input);
+      if (cause.uncertain && input) setRetryInput(input);
       else if (cause.definitive) setRetryInput(null);
     } finally {
       inFlight.current = false;
@@ -1902,7 +2159,12 @@ function PurchaseEntryForm({
       const isF11 = event.key === "F11" && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey;
       if (isF11 && st.canHold && !st.locked) {
         event.preventDefault();
-        if (!event.repeat) setHeldDialogOpen(true);
+        if (!event.repeat) {
+          if (document.activeElement instanceof HTMLElement && document.activeElement.hasAttribute("data-row-field")) {
+            document.activeElement.blur();
+          }
+          setHeldDialogOpen(true);
+        }
         return;
       }
       const isF9 = event.key === "F9" && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey;
@@ -2955,7 +3217,23 @@ function PurchaseEntryForm({
                           e.currentTarget.focus();
                         }
                       }}
-                      onFocus={() => setActiveRowKey(l.key)}
+                      onFocus={() => {
+                        setActiveRowKey(l.key);
+                        cancelAutoSaveTimer(l.key);
+                      }}
+                      onBlur={(e) => {
+                        const nextTarget = e.relatedTarget;
+                        if (nextTarget instanceof Node && e.currentTarget.contains(nextTarget)) return;
+                        if (
+                          nextTarget instanceof Element &&
+                          nextTarget.closest('.purchase-quick-save-btn, [data-purchase-row-action="true"], [data-purchase-submit="true"]')
+                        ) {
+                          return;
+                        }
+                        if (existing && !l.error && !l.changed && editedCatalogLineKeysRef.current.has(l.key) && canSilentAutoSaveCatalog()) {
+                          scheduleAutoSaveLine(l.key, 0, { notify: true });
+                        }
+                      }}
                       onKeyDown={(e) => {
                         if (e.target !== e.currentTarget) return;
                         if (e.key === "ArrowDown") {
@@ -3221,14 +3499,17 @@ function PurchaseEntryForm({
                                 <button
                                   type="button"
                                   disabled={locked}
-                                  onClick={() =>
+                                  onClick={() => {
                                     updateLine(l.key, {
                                       overrides: {
                                         ...l.overrides,
                                         [key]: sug,
                                       },
-                                    })
-                                  }
+                                    });
+                                    if (existing && !l.error && !l.changed) {
+                                      scheduleAutoSaveLine(l.key, 650, { notify: true });
+                                    }
+                                  }}
                                   title={`Sugerencia ${label}: ${formatUnitMoney(sug)} (clic para copiar)`}
                                   aria-label={`Sugerencia ${label}: ${sug}`}
                                   className="purchase-price-suggestion"
@@ -3312,6 +3593,7 @@ function PurchaseEntryForm({
                               type="button"
                               variant="ghost"
                               size="icon"
+                              data-purchase-row-action="true"
                               disabled={locked}
                               className="h-8 w-8 text-muted-foreground hover:bg-accent hover:text-foreground"
                               onClick={() => handleEditProduct(existing ?? null, {
@@ -3353,6 +3635,7 @@ function PurchaseEntryForm({
                             type="button"
                             variant="ghost"
                             size="icon"
+                            data-purchase-row-action="true"
                             className="h-8 w-8 text-muted-foreground hover:bg-accent hover:text-primary"
                             onClick={() => setLineToRemove({ key: l.key, name: l.name, code: l.code })}
                             aria-label="Quitar"
@@ -3366,6 +3649,27 @@ function PurchaseEntryForm({
                 })}
               </tbody>
             </table>
+          {onQuickSaveProduct && pinLockedForAutoSave && dirtyExistingLines.length > 0 && !locked && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-emerald-500/10 px-3 py-2 text-xs text-emerald-800 dark:text-emerald-300">
+              <span>
+                {dirtyExistingLines.length === 1
+                  ? "1 artículo editado listo para guardar en el catálogo (requiere PIN)."
+                  : `${dirtyExistingLines.length} artículos editados listos para guardar en el catálogo (requiere PIN).`}
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-purchase-row-action="true"
+                disabled={Boolean(savingCatalogKey)}
+                onClick={handleQuickSaveAllDirty}
+                className="h-7 rounded-lg border-emerald-600/40 bg-card px-2.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400"
+              >
+                <Save className="h-3.5 w-3.5" />
+                {"Guardar cambios en catálogo"}
+              </Button>
+            </div>
+          )}
           </div>
         )}
       </fieldset>
@@ -3622,6 +3926,7 @@ function PurchaseEntryForm({
             <Button variant="outline" onClick={restart}>Iniciar otra compra</Button>
           </div>}
           <Button
+            data-purchase-submit="true"
             className="h-12 w-full rounded-xl text-[15px] font-semibold shadow-md shadow-primary/20"
             onClick={submit}
             disabled={sending || databaseChanged || (!retryInput && (hasInvalidLine || !!runtime?.pending || runtime?.connection === "unavailable"))}

@@ -205,6 +205,7 @@ function ReceivablesPage() {
             docAmount: sale.total,
             previousBalance,
             remainingAfter,
+            isReprint: true,
           });
         }}
       />

@@ -13,6 +13,7 @@ import { Button } from "../ui/button.jsx";
 import { PaymentDialog } from "./payment-dialog.jsx";
 import { AccountPaymentsDialog, PaymentReceiptDialog, RecentPaymentReceiptsDialog } from "./account-payments-dialog.jsx";
 import { maybeAutoOpenDrawer } from "../../data/cash-drawer.js";
+import { searchCustomers } from "../../data/customer-search.js";
 import { toast as ue } from "sonner";
 import { useEffect, useMemo, useState } from "react";
 
@@ -83,9 +84,25 @@ function AccountsView({
 
   const hasAnyPayments = useMemo(() => docs.some((d) => (d.payments?.length ?? 0) > 0), [docs]);
 
+  const partyById = useMemo(() => new Map(parties.map((p) => [p.id, p])), [parties]);
   const partyNames = useMemo(() => new Map(parties.map((p) => [p.id, p.name])), [parties]);
   const partyName = (id) => partyNames.get(id) ?? "—";
   const docsById = useMemo(() => new Map(docs.map((d) => [d.id, d])), [docs]);
+
+  const { openPosDebtByParty, paidCountByParty } = useMemo(() => {
+    const debtMap = new Map();
+    const paidMap = new Map();
+    for (let i = 0; i < docs.length; i++) {
+      const d = docs[i];
+      const bal = balanceOf(d);
+      if (bal > 0) {
+        debtMap.set(d.partyId, Math.round(((debtMap.get(d.partyId) ?? 0) + bal) * 100) / 100);
+      } else {
+        paidMap.set(d.partyId, (paidMap.get(d.partyId) ?? 0) + 1);
+      }
+    }
+    return { openPosDebtByParty: debtMap, paidCountByParty: paidMap };
+  }, [docs]);
 
   const { open, aging, totalOpen, overdue } = useMemo(() => {
     const openDocs = docs.filter((d) => balanceOf(d) > 0);
@@ -119,8 +136,17 @@ function AccountsView({
     onExternalPayHandled?.();
   }, [externalPayDocId, docsById, onExternalPayHandled]);
 
+  const trimmedQuery = query.trim();
+  const matchedPartiesForQuery = useMemo(
+    () => (trimmedQuery ? searchCustomers(parties, trimmedQuery, 0) : []),
+    [parties, trimmedQuery],
+  );
+  const matchedPartyIdSet = useMemo(
+    () => (trimmedQuery ? new Set(matchedPartiesForQuery.map((p) => p.id)) : null),
+    [trimmedQuery, matchedPartiesForQuery],
+  );
   const rows = useMemo(() => {
-    const tokens = normalizeSearchText(query).trim().split(/\s+/).filter(Boolean);
+    const tokens = normalizeSearchText(trimmedQuery).split(/\s+/).filter(Boolean);
     const now = new Date();
     const todayDate = documentaryDate(businessTodayIso(now));
     return docs
@@ -134,7 +160,8 @@ function AccountsView({
             : d.dueDate && balanceOf(d) > 0 && agingBucket(d, now, todayDate) === bucket),
       )
       .filter((d) => {
-        if (tokens.length === 0) return true;
+        if (!trimmedQuery) return true;
+        if (matchedPartyIdSet?.has(d.partyId)) return true;
         const party = partyNames.get(d.partyId) ?? "—";
         const haystack = normalizeSearchText(`${d.document || ""} ${d.number || ""} ${d.ncf || ""} ${party} ${d.customerRnc || ""}`);
         return tokens.every((tok) => haystack.includes(tok));
@@ -144,7 +171,38 @@ function AccountsView({
         const kb = b.dueDate ?? b.date ?? "";
         return ka < kb ? -1 : ka > kb ? 1 : a.id - b.id;
       });
-  }, [docs, showPaid, partyId, bucket, query, partyNames]);
+  }, [docs, showPaid, partyId, bucket, trimmedQuery, matchedPartyIdSet, partyNames]);
+
+  const debtFreeMatches = useMemo(() => {
+    if (partyLabel !== "Cliente" || unavailable) return { items: [], total: 0 };
+    if (!trimmedQuery && partyId === "all") return { items: [], total: 0 };
+    const rowPartyIds = new Set(rows.map((d) => d.partyId));
+    let candidates = [];
+    if (partyId !== "all") {
+      const selectedParty = partyById.get(Number(partyId)) ?? parties.find((p) => String(p.id) === partyId);
+      if (selectedParty && (!trimmedQuery || matchedPartyIdSet?.has(selectedParty.id))) {
+        candidates = [selectedParty];
+      }
+    } else {
+      candidates = matchedPartiesForQuery;
+    }
+    const matched = [];
+    for (let i = 0; i < candidates.length; i++) {
+      const c = candidates[i];
+      if (rowPartyIds.has(c.id)) continue;
+      const openPosDebt = openPosDebtByParty.get(c.id) ?? 0;
+      if (openPosDebt > 0) continue;
+      const openingDebt = Math.max(0, Math.round(((c.balance ?? 0) - openPosDebt) * 100) / 100);
+      const paidCount = paidCountByParty.get(c.id) ?? 0;
+      matched.push({
+        party: c,
+        openingDebt,
+        hasOpeningDebt: openingDebt > 0.005,
+        paidCount,
+      });
+    }
+    return { items: matched.slice(0, 15), total: matched.length };
+  }, [partyLabel, unavailable, trimmedQuery, partyId, rows, partyById, parties, matchedPartiesForQuery, matchedPartyIdSet, openPosDebtByParty, paidCountByParty]);
 
   useEffect(() => { setPage(1); }, [query, partyId, bucket, showPaid]);
   const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
@@ -395,12 +453,78 @@ function AccountsView({
         )}
 
         {rows.length === 0 ? (
-          <EmptyState
-            icon={CircleCheck}
-            title={unavailable ? "Conciliación pendiente" : readOnly ? "Sin ventas a crédito registradas" : "Todo al día"}
-            description={unavailable ? "Los históricos se conservan. Todavía no hay un saldo conciliado para mostrar." : readOnly ? "Los saldos de apertura se consultan en Clientes. Esta tabla muestra las ventas a crédito del sistema nuevo." : "No hay documentos pendientes con estos filtros."}
-          />
+          debtFreeMatches.items.length > 0 ? (
+            <div data-testid="cxc-debt-free-results" className="divide-y divide-border border-t border-border">
+              {debtFreeMatches.items.map(({ party, openingDebt, hasOpeningDebt, paidCount }) => {
+                const details = [party.phone, party.rnc && `RNC ${party.rnc}`].filter(Boolean).join(" · ");
+                return (
+                  <div
+                    key={party.id}
+                    data-debt-free-party={party.id}
+                    className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 text-sm"
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span className={cn(
+                        "flex h-8 w-8 shrink-0 items-center justify-center rounded-xl",
+                        hasOpeningDebt
+                          ? "bg-amber-500/10 text-amber-700 dark:text-amber-400"
+                          : "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
+                      )}>
+                        <CircleCheck className="h-4 w-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="truncate font-medium text-foreground">{party.name}</p>
+                        <p className="truncate text-xs text-muted-foreground">
+                          {hasOpeningDebt
+                            ? `${details ? `${details} · ` : ""}Sin facturas pendientes en este POS`
+                            : details || "Sin facturas pendientes"}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      {hasOpeningDebt ? (
+                        <span className="inline-flex items-center rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-0.5 text-xs font-medium text-amber-700 tabular-nums dark:text-amber-400">
+                          {`Saldo de apertura: ${formatMoney(openingDebt)}`}
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center rounded-full border border-emerald-600/40 bg-emerald-500/10 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                          {"Cliente sin deuda"}
+                        </span>
+                      )}
+                      {paidCount > 0 && !showPaid && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-7 rounded-lg px-2.5 text-xs"
+                          onClick={() => {
+                            setBucket("all");
+                            setPartyId(String(party.id));
+                            setShowPaid(true);
+                          }}
+                        >
+                          {`Ver saldadas (${paidCount})`}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+              {debtFreeMatches.total > debtFreeMatches.items.length && (
+                <p className="px-5 py-2 text-xs text-muted-foreground">
+                  {`Mostrando ${debtFreeMatches.items.length} de ${debtFreeMatches.total} clientes sin facturas pendientes. Escribe más letras para precisar.`}
+                </p>
+              )}
+            </div>
+          ) : (
+            <EmptyState
+              icon={CircleCheck}
+              title={unavailable ? "Conciliación pendiente" : readOnly ? "Sin ventas a crédito registradas" : "Todo al día"}
+              description={unavailable ? "Los históricos se conservan. Todavía no hay un saldo conciliado para mostrar." : readOnly ? "Los saldos de apertura se consultan en Clientes. Esta tabla muestra las ventas a crédito del sistema nuevo." : "No hay documentos pendientes con estos filtros."}
+            />
+          )
         ) : (
+          <>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[940px] text-sm">
               <thead>
@@ -638,6 +762,51 @@ function AccountsView({
               </tbody>
             </table>
           </div>
+          {debtFreeMatches.items.length > 0 && (
+            <div data-testid="cxc-debt-free-results" className="border-t border-border bg-muted/25 px-5 py-3">
+              <p className="mb-2 text-xs font-medium text-muted-foreground">
+                {debtFreeMatches.total === 1
+                  ? "Otro cliente coincidente sin facturas pendientes"
+                  : debtFreeMatches.total > debtFreeMatches.items.length
+                    ? `Otros clientes coincidentes sin facturas pendientes (mostrando ${debtFreeMatches.items.length} de ${debtFreeMatches.total})`
+                    : `Otros clientes coincidentes sin facturas pendientes (${debtFreeMatches.total})`}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {debtFreeMatches.items.map(({ party, openingDebt, hasOpeningDebt, paidCount }) => (
+                  <div
+                    key={party.id}
+                    data-debt-free-party={party.id}
+                    className="inline-flex max-w-full flex-wrap items-center gap-2 rounded-xl border border-border bg-card px-3 py-1.5 text-xs"
+                  >
+                    <span className="truncate font-medium text-foreground">{party.name}</span>
+                    {hasOpeningDebt ? (
+                      <span className="shrink-0 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-700 tabular-nums dark:text-amber-400">
+                        {`Saldo apertura: ${formatMoney(openingDebt)}`}
+                      </span>
+                    ) : (
+                      <span className="shrink-0 rounded-full border border-emerald-600/40 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                        {"Cliente sin deuda"}
+                      </span>
+                    )}
+                    {paidCount > 0 && !showPaid && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBucket("all");
+                          setPartyId(String(party.id));
+                          setShowPaid(true);
+                        }}
+                        className="shrink-0 text-[11px] font-medium text-primary hover:underline"
+                      >
+                        {`Ver saldadas (${paidCount})`}
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          </>
         )}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-5 py-3 text-xs text-muted-foreground">
           <span>
@@ -820,6 +989,7 @@ function AccountsView({
             docAmount: doc.amount,
             previousBalance: payment.previousBalance,
             remainingAfter: payment.remainingAfter,
+            isReprint: true,
           });
         }}
       />
@@ -832,7 +1002,7 @@ function AccountsView({
         verb={verb}
         onSelectReceipt={(selected) => {
           setRecentReceiptsOpen(false);
-          setPaymentReceipt(selected);
+          setPaymentReceipt(selected ? { ...selected, isReprint: true } : null);
         }}
       />
       <PaymentReceiptDialog

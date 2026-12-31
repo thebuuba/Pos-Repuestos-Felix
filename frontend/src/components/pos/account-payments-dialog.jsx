@@ -1,6 +1,6 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { APP_BRAND } from "../../lib/brand.js";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { History, Printer, ReceiptText, Search, ShoppingCart } from "lucide-react";
 import { toast as ue } from "sonner";
 import {
@@ -558,7 +558,9 @@ function PaymentReceiptDialogBody({
   onOpenChange,
   onPrinted = null,
 }) {
+  const navigate = useNavigate();
   const isReceivable = receipt?.verb === "Cobrar";
+  const isReprintReceipt = Boolean(receipt?.isReprint);
   const isBatch = Array.isArray(receipt?.items) && receipt.items.length > 1;
   const receiptTitle = isReceivable
     ? (isBatch ? "Recibo de cobro múltiple" : "Recibo de cobro")
@@ -571,11 +573,24 @@ function PaymentReceiptDialogBody({
     ? Math.round(((Number(receipt?.amount) || 0) + centsAdj) * 100) / 100
     : null;
   const [printing, setPrinting] = useState(false);
+  const mountedRef = useRef(true);
+  const printingRef = useRef(false);
+  const printErrorToastIdRef = useRef(null);
   const printBtnRef = useRef(null);
   const salesLinkRef = useRef(null);
   const closeBtnRef = useRef(null);
   const [directPrint, setDirectPrint] = useState(() => isWebDirectPrintActive(printFormat));
   const [webPrinterLabel, setWebPrinterLabel] = useState(() => getActiveWebPrinterLabel());
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (printErrorToastIdRef.current) {
+        ue.dismiss(printErrorToastIdRef.current);
+        printErrorToastIdRef.current = null;
+      }
+    };
+  }, []);
   useEffect(() => {
     const sync = () => {
       setDirectPrint(isWebDirectPrintActive(printFormat));
@@ -584,8 +599,17 @@ function PaymentReceiptDialogBody({
     sync();
     return subscribeWebPrinter(sync);
   }, [printFormat, open]);
+  const finishAfterPaymentPrint = () => {
+    if (!mountedRef.current) return;
+    onPrinted?.(receipt);
+    onOpenChange?.(false);
+    if (isReceivable && !isReprintReceipt) {
+      navigate("/ventas");
+    }
+  };
   const handlePrint = async (forceBrowser = false) => {
-    if (printing || !receipt) return;
+    if (printingRef.current || !receipt) return;
+    printingRef.current = true;
     setPrinting(true);
     try {
       const res = await printPaymentReceipt({
@@ -595,28 +619,41 @@ function PaymentReceiptDialogBody({
         printFormat,
         forceBrowser,
       });
+      if (!mountedRef.current) return;
       if (res.mode === "direct") {
         if (res.ok) {
-          onPrinted?.(receipt);
           ue.success("Recibo enviado a la impresora térmica", {
             description: res.printer || undefined,
           });
+          finishAfterPaymentPrint();
         } else {
+          const toastId = `payment-print-err-${Date.now()}`;
+          printErrorToastIdRef.current = toastId;
           ue.error(res.error || "No se pudo imprimir en la impresora térmica.", {
+            id: toastId,
             action: {
               label: "Imprimir navegador",
-              onClick: () => {
-                onPrinted?.(receipt);
-                printPaymentReceipt({ receipt, business, footer, printFormat, forceBrowser: true });
+              onClick: async () => {
+                if (!mountedRef.current || printingRef.current) return;
+                printingRef.current = true;
+                setPrinting(true);
+                try {
+                  await printPaymentReceipt({ receipt, business, footer, printFormat, forceBrowser: true });
+                  finishAfterPaymentPrint();
+                } finally {
+                  printingRef.current = false;
+                  if (mountedRef.current) setPrinting(false);
+                }
               },
             },
           });
         }
       } else {
-        onPrinted?.(receipt);
+        finishAfterPaymentPrint();
       }
     } finally {
-      setPrinting(false);
+      printingRef.current = false;
+      if (mountedRef.current) setPrinting(false);
     }
   };
 

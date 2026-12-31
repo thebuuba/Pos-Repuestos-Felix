@@ -1,5 +1,5 @@
 // Recovered from the approved Polymet reference; see docs/design/polymet-reference.json.
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { usePosStore } from "../data/pos-context.jsx";
 import { APP_BRAND } from "../lib/brand.js";
@@ -19,6 +19,7 @@ import { PurchaseReturnDialog } from "../components/pos/purchase-return-dialog.j
 import { BarcodeLabelsDialog } from "../components/pos/barcode-labels-dialog.jsx";
 import { ProductFormSheet } from "../components/pos/product-form-sheet.jsx";
 import { PinUnlockBadge, isInlineStockPinCandidate, usePinAuthorization } from "../components/pos/pin-auth-dialog.jsx";
+import { getCachedEditPin } from "../data/pin-session.js";
 import { cents, decimalUnits } from "../../../src/pos/operation-fields.js";
 import { needsRestock } from "../components/pos/inventory-table.jsx";
 import { buildRestockIntelligence, summarizeRestockCounts } from "../data/restock-intelligence.js";
@@ -56,13 +57,18 @@ function PurchasesPage() {
   const isOperational = Boolean(runtime);
   const pinProtected = Boolean(runtime && runtime.isOwner && settings.pinEditActive);
   const { runWithPin, pinDialog } = usePinAuthorization(pinProtected);
+  const productsRef = useRef(products);
+  productsRef.current = products;
   const openEditProduct = saveProduct && (!runtime || runtime.isOwner) ? (product, onUpdated, initialOverrides = null) => {
-    const existingCodes = new Set(products.map((p) => p.code));
+    const latestProduct = product?.id != null
+      ? (productsRef.current.find((p) => p.id === product.id) ?? product)
+      : product;
+    const existingCodes = new Set(productsRef.current.map((p) => p.code));
     setEditDraft({
-      product: product ?? null,
-      id: product?.id ?? crypto.randomUUID(),
-      ...(product ? { version: product.version } : {}),
-      databaseId: product?.databaseId ?? runtime?.databaseId,
+      product: latestProduct ?? null,
+      id: latestProduct?.id ?? crypto.randomUUID(),
+      ...(latestProduct ? { version: latestProduct.version } : {}),
+      databaseId: latestProduct?.databaseId ?? runtime?.databaseId,
       existingCodes,
       categories,
       ...(initialOverrides ? { initialOverrides } : {}),
@@ -70,46 +76,63 @@ function PurchasesPage() {
     setEditCallback(() => onUpdated ?? null);
     setEditSheetOpen(true);
   } : null;
-  const quickSaveProduct = saveProduct && (!runtime || runtime.isOwner) ? async (product, changes) => {
+  const quickSaveProduct = saveProduct && (!runtime || runtime.isOwner) ? async (product, changes, options = {}) => {
     const isCreate = !product;
-    const p1 = String(changes.p1 ?? product?.pricesExact?.p1 ?? product?.prices?.p1 ?? "");
-    const p2 = String(changes.p2 ?? product?.pricesExact?.p2 ?? product?.prices?.p2 ?? p1);
-    const cost = String(changes.cost ?? product?.costExact ?? product?.cost ?? "");
+    if (!isCreate && options?.silentPin && pinProtected && !getCachedEditPin()) {
+      return null;
+    }
+    const latest = !isCreate && product?.id != null
+      ? (productsRef.current.find((p) => p.id === product.id) ?? product)
+      : product;
+    const p1 = String(changes.p1 ?? latest?.pricesExact?.p1 ?? latest?.prices?.p1 ?? "");
+    const p2 = String(changes.p2 ?? latest?.pricesExact?.p2 ?? latest?.prices?.p2 ?? p1);
+    const cost = String(changes.cost ?? latest?.costExact ?? latest?.cost ?? "");
     const minStock = changes.minStock !== undefined && String(changes.minStock).trim() !== ""
       ? Number(changes.minStock)
-      : Number(product?.minStock ?? 0);
-    const reference = changes.reference !== undefined ? String(changes.reference).trim() : (product?.reference ?? "");
-    const code = isCreate ? String(changes.code ?? "").trim() : product.code;
-    const name = isCreate ? String(changes.name ?? "").trim() : product.name;
-    const category = isCreate ? String(changes.category ?? "").trim() : (product.category ?? "");
+      : Number(latest?.minStock ?? 0);
+    const reference = changes.reference !== undefined ? String(changes.reference).trim() : (latest?.reference ?? "");
+    const code = isCreate ? String(changes.code ?? "").trim() : latest.code;
+    const name = changes.name !== undefined && String(changes.name).trim() !== ""
+      ? String(changes.name).trim()
+      : (isCreate ? "" : latest.name);
+    const category = changes.category !== undefined
+      ? String(changes.category).trim()
+      : (isCreate ? "" : (latest.category ?? ""));
     const payload = {
-      databaseId: product?.databaseId ?? runtime?.databaseId,
-      id: isCreate ? crypto.randomUUID() : product.id,
-      ...(isCreate || product.version === undefined ? {} : { version: product.version }),
+      databaseId: latest?.databaseId ?? runtime?.databaseId,
+      id: isCreate ? crypto.randomUUID() : latest.id,
+      ...(isCreate || latest.version === undefined ? {} : { version: latest.version }),
       code,
       reference,
       name,
-      brand: isCreate ? String(changes.brand ?? "").trim() : (product.brand ?? ""),
+      brand: isCreate ? String(changes.brand ?? "").trim() : (latest.brand ?? ""),
       category,
-      location: isCreate ? String(changes.location ?? "").trim() : (product.location ?? ""),
+      location: isCreate ? String(changes.location ?? "").trim() : (latest.location ?? ""),
       cost,
-      stock: isCreate ? 0 : product.stock,
+      stock: isCreate ? 0 : latest.stock,
       minStock,
-      notifyMinStock: isCreate ? true : product.notifyMinStock !== false,
-      taxable: isCreate ? true : product.taxable,
+      notifyMinStock: isCreate ? true : latest.notifyMinStock !== false,
+      taxable: isCreate ? true : latest.taxable,
       prices: { p1: Number(p1), p2: Number(p2), p3: Number(p2) },
       pricesExact: { p1, p2, p3: p2 },
-      altCodes: isCreate ? [] : (product.altCodes ?? []),
+      altCodes: isCreate ? [] : (latest.altCodes ?? []),
     };
+    const silentPin = Boolean(options?.silentPin);
+    const cachedSilentPin = !isCreate && silentPin && pinProtected ? getCachedEditPin() : null;
+    if (!isCreate && silentPin && pinProtected && !cachedSilentPin) {
+      return null;
+    }
     const result = isCreate
       ? await saveProduct(payload)
-      : await runWithPin({
-          title: "Autorizar cambios en artículo",
-          description: `${product.code} · ${product.name}`,
-          retryKey: payload,
-          execute: (authPin) => saveProduct(authPin ? { ...payload, authPin } : payload),
-        });
-    const targetId = isCreate ? (result?.result?.id ?? result?.id) : product.id;
+      : silentPin
+        ? await saveProduct(cachedSilentPin ? { ...payload, authPin: cachedSilentPin } : payload)
+        : await runWithPin({
+            title: "Autorizar cambios en artículo",
+            description: `${latest.code} · ${latest.name}`,
+            retryKey: payload,
+            execute: (authPin) => saveProduct(authPin ? { ...payload, authPin } : payload),
+          });
+    const targetId = isCreate ? (result?.result?.id ?? result?.id) : latest.id;
     const fresh = result?.state?.productos?.find((row) => row.id === targetId);
     const updatedProduct = fresh
       ? {
@@ -128,10 +151,10 @@ function PurchasesPage() {
         }
       : {
           id: targetId,
-          version: isCreate ? 1 : (product.version ?? 0) + 1,
+          version: isCreate ? 1 : (latest.version ?? 0) + 1,
           code,
           reference,
-          altCodes: isCreate ? [] : (product.altCodes ?? []),
+          altCodes: isCreate ? [] : (latest.altCodes ?? []),
           name,
           category,
           minStock,
@@ -297,6 +320,7 @@ function PurchasesPage() {
         onPrintLineBarcode={(line) => setBarcodeItems([toBarcodeEntry(line)])}
         onEditProduct={openEditProduct}
         onQuickSaveProduct={quickSaveProduct}
+        pinProtected={pinProtected}
         onSubmit={async (input) => {
           const result = await registerPurchase(input);
           const purchase = runtime ? result.state.compras.find(row => row.id === result.result.id) : result;

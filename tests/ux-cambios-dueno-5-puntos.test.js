@@ -605,16 +605,17 @@ test('E2E 5 puntos + audio del dueño: Inventario ancho/enteros/iconos, cotejo c
   await page.waitForFunction(() => document.activeElement?.textContent?.includes('Imprimir'));
   if (EVIDENCE_DIR) await page.screenshot({ path: path.join(EVIDENCE_DIR, '08-recibo-foco-flechas-imprimir.png'), animations: 'disabled' });
 
-  // Enter estando en Imprimir imprime el recibo sin cerrar
-  await page.keyboard.press('Enter');
-  await page.waitForFunction(() => window.__printCalled >= 1);
-  assert.equal(await receiptDlg.isVisible(), true, 'Imprimir no cierra el diálogo de recibo');
-
-  // ArrowRight regresa a Nueva venta y Enter cierra e inicia nueva venta
+  // ArrowRight regresa a Nueva venta y ArrowLeft vuelve a Imprimir
   await page.keyboard.press('ArrowRight');
   await page.waitForFunction(() => document.activeElement?.textContent?.includes('Nueva venta'));
+  await page.keyboard.press('ArrowLeft');
+  await page.waitForFunction(() => document.activeElement?.textContent?.includes('Imprimir'));
+
+  // Enter estando en Imprimir imprime el recibo, cierra el diálogo y pasa a Nueva venta
   await page.keyboard.press('Enter');
-  await receiptDlg.waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => window.__printCalled >= 1);
+  await receiptDlg.waitFor({ state: 'hidden', timeout: 5000 });
+  await page.waitForFunction(() => document.activeElement?.matches('[data-sale-search]'));
 
   // =========================================================================
   // PUNTO 5: Ventas en espera enumeradas y tecla numérica selecciona y ejecuta

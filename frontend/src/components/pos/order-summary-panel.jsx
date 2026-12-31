@@ -100,7 +100,7 @@ function OrderSummaryPanel({
     Math.round(totals.total * 100) > 0 &&
     Math.round(change * 100) === 0;
   return (
-    <section ref={summaryRef} data-payment-open={paymentOpen} className="sale-summary flex flex-col overflow-hidden rounded-2xl border border-border bg-card">
+    <section ref={summaryRef} data-payment-open={paymentOpen} className="sale-summary flex flex-col overflow-visible rounded-2xl border border-border bg-card">
       {operational && invoiceSlot ? (
         <div className="sale-summary-invoice">{invoiceSlot}</div>
       ) : !operational ? (
@@ -444,6 +444,24 @@ function OrderSummaryPanel({
                       if (!operational) return;
                       const noMods = !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey;
                       const lower = e.key.toLowerCase();
+                      if (noMods && lower === "c") {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const dispatchOpen = () => {
+                          window.dispatchEvent(new CustomEvent("felix:open-customer-picker"));
+                        };
+                        const trigger = document.querySelector("[data-sale-customer]");
+                        if (trigger instanceof HTMLElement && trigger.offsetParent === null) {
+                          const toggle = document.querySelector(".sale-details-toggle");
+                          if (toggle instanceof HTMLElement && toggle.getAttribute("aria-expanded") !== "true") {
+                            toggle.click();
+                            window.requestAnimationFrame(dispatchOpen);
+                            return;
+                          }
+                        }
+                        dispatchOpen();
+                        return;
+                      }
                       if (noMods && lower === "d" && onDiscountModeChange) {
                         e.preventDefault();
                         e.stopPropagation();

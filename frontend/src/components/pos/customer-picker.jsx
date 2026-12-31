@@ -16,13 +16,7 @@ import {
   DialogTitle,
 } from "../ui/dialog.jsx";
 import { Field, inputClass } from "./form-field.jsx";
-
-function normalize(value) {
-  return String(value || "")
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase();
-}
+import { searchCustomers } from "../../data/customer-search.js";
 
 export function CustomerPicker({
   customers = [],
@@ -35,7 +29,9 @@ export function CustomerPicker({
   const { runtime, saveCustomer } = usePosStore();
   const isOwner = !runtime || runtime.isOwner !== false;
   const boxRef = useRef(null);
+  const triggerRef = useRef(null);
   const searchRef = useRef(null);
+  const optionRefs = useRef([]);
   const nameInputRef = useRef(null);
 
   const [open, setOpen] = useState(false);
@@ -75,6 +71,25 @@ export function CustomerPicker({
   }, [open]);
 
   useEffect(() => {
+    if (disabled) return undefined;
+    const onOpenPicker = () => {
+      setOpen((wasOpen) => {
+        if (!wasOpen) {
+          setQuery("");
+          setHighlight(0);
+        }
+        return true;
+      });
+      window.requestAnimationFrame(() => {
+        searchRef.current?.focus();
+        searchRef.current?.select?.();
+      });
+    };
+    window.addEventListener("felix:open-customer-picker", onOpenPicker);
+    return () => window.removeEventListener("felix:open-customer-picker", onOpenPicker);
+  }, [disabled]);
+
+  useEffect(() => {
     if (createOpen) {
       const raf = window.requestAnimationFrame(() => {
         nameInputRef.current?.focus();
@@ -86,23 +101,19 @@ export function CustomerPicker({
   }, [createOpen]);
 
   const trimmedQuery = query.trim();
-  const filteredCustomers = useMemo(() => {
-    const q = normalize(trimmedQuery);
-    if (!q) return customers.slice(0, 60);
-    const matches = [];
-    for (let i = 0; i < customers.length; i++) {
-      const c = customers[i];
-      if (
-        normalize(c.name).includes(q) ||
-        normalize(c.phone).includes(q) ||
-        normalize(c.rnc).includes(q)
-      ) {
-        matches.push(c);
-        if (matches.length >= 60) break;
-      }
-    }
-    return matches;
-  }, [customers, trimmedQuery]);
+  const filteredCustomers = useMemo(
+    () => searchCustomers(customers, trimmedQuery, 60),
+    [customers, trimmedQuery],
+  );
+
+  useEffect(() => {
+    setHighlight((h) => (filteredCustomers.length === 0 ? 0 : Math.min(h, filteredCustomers.length - 1)));
+  }, [filteredCustomers.length]);
+
+  useEffect(() => {
+    if (!open) return;
+    optionRefs.current[highlight]?.scrollIntoView?.({ block: "nearest" });
+  }, [open, highlight, filteredCustomers.length]);
 
   const selectCustomer = (picked) => {
     setOpen(false);
@@ -180,6 +191,7 @@ export function CustomerPicker({
   return (
     <div ref={boxRef} className="relative">
       <button
+        ref={triggerRef}
         type="button"
         role="combobox"
         aria-label="Cliente"
@@ -230,6 +242,12 @@ export function CustomerPicker({
                 } else if (e.key === "ArrowUp") {
                   e.preventDefault();
                   setHighlight((h) => Math.max(h - 1, 0));
+                } else if (e.key === "Home" && filteredCustomers.length > 0) {
+                  e.preventDefault();
+                  setHighlight(0);
+                } else if (e.key === "End" && filteredCustomers.length > 0) {
+                  e.preventDefault();
+                  setHighlight(filteredCustomers.length - 1);
                 } else if (e.key === "Enter") {
                   e.preventDefault();
                   const picked = filteredCustomers[highlight] ?? filteredCustomers[0];
@@ -238,6 +256,14 @@ export function CustomerPicker({
                 } else if (e.key === "Escape") {
                   e.preventDefault();
                   setOpen(false);
+                  window.requestAnimationFrame(() => {
+                    const received = document.querySelector("[data-sale-received]");
+                    if (received instanceof HTMLElement && received.offsetParent !== null) {
+                      received.focus();
+                    } else {
+                      triggerRef.current?.focus();
+                    }
+                  });
                 }
               }}
               placeholder="Buscar cliente por nombre, tel. o RNC…"
@@ -274,7 +300,7 @@ export function CustomerPicker({
             </button>
           )}
 
-          <ul role="listbox" aria-label="Clientes" className="max-h-60 overflow-y-auto py-1">
+          <ul role="listbox" aria-label="Clientes" className="max-h-[min(15rem,45dvh)] overflow-y-auto py-1">
             {filteredCustomers.length === 0 ? (
               <li className="px-3 py-4 text-center text-xs text-muted-foreground">
                 Sin clientes para “{trimmedQuery}”
@@ -293,10 +319,12 @@ export function CustomerPicker({
                 return (
                   <li key={c.id}>
                     <button
+                      ref={(el) => { optionRefs.current[idx] = el; }}
                       type="button"
                       role="option"
                       aria-label={c.name}
                       aria-selected={isSelected}
+                      data-highlighted={idx === highlight ? "true" : undefined}
                       onMouseDown={(e) => e.preventDefault()}
                       onMouseEnter={() => setHighlight(idx)}
                       onClick={() => selectCustomer(c)}

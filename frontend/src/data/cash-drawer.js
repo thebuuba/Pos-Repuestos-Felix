@@ -42,22 +42,59 @@ export function getActiveWebPrinterLabel() {
  * `pos-printing-receipt` esté activa en `html` y `body` (para navegadores sin `:has()`).
  */
 export function printBrowserDocument() {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return Promise.resolve();
+  }
   const root = document.documentElement;
   const body = document.body;
   root.classList.add('pos-printing-receipt');
   body?.classList.add('pos-printing-receipt');
-  let cleaned = false;
-  const cleanup = () => {
-    if (cleaned) return;
-    cleaned = true;
-    root.classList.remove('pos-printing-receipt');
-    body?.classList.remove('pos-printing-receipt');
-    window.removeEventListener('afterprint', cleanup);
-  };
-  window.addEventListener('afterprint', cleanup, { once: true });
-  window.setTimeout(cleanup, 15000);
-  window.print();
+  return new Promise((resolve) => {
+    let cleaned = false;
+    let printPipelineStarted = false;
+    let postPrintTimer = null;
+    const mql = typeof window.matchMedia === 'function' ? window.matchMedia('print') : null;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      if (postPrintTimer !== null) window.clearTimeout(postPrintTimer);
+      root.classList.remove('pos-printing-receipt');
+      body?.classList.remove('pos-printing-receipt');
+      window.removeEventListener('beforeprint', onBeforePrint);
+      window.removeEventListener('afterprint', cleanup);
+      mql?.removeEventListener?.('change', onMediaChange);
+      resolve();
+    };
+    const onBeforePrint = () => {
+      printPipelineStarted = true;
+      if (postPrintTimer !== null) {
+        window.clearTimeout(postPrintTimer);
+        postPrintTimer = null;
+      }
+    };
+    const onMediaChange = (event) => {
+      if (event.matches) {
+        onBeforePrint();
+      } else if (printPipelineStarted) {
+        cleanup();
+      }
+    };
+    window.addEventListener('beforeprint', onBeforePrint);
+    window.addEventListener('afterprint', cleanup, { once: true });
+    mql?.addEventListener?.('change', onMediaChange);
+    try {
+      window.print();
+    } finally {
+      // Si el navegador entró al flujo real de impresión (disparó beforeprint o print media),
+      // esperamos estrictamente a afterprint/salida de media print para nunca desmontar el ticket antes de tiempo.
+      // Si window.print está simulado en pruebas o el motor no emite beforeprint, resolvemos tras un breve respiro.
+      if (!printPipelineStarted && !mql?.matches) {
+        postPrintTimer = window.setTimeout(() => {
+          if (!printPipelineStarted && !mql?.matches) cleanup();
+        }, 120);
+      }
+    }
+  });
 }
 
 export async function fetchDrawerSettings() {
@@ -172,7 +209,7 @@ export async function printSaleReceipt({
       return { ok: false, mode: 'direct', error: err?.message || 'No se pudo imprimir en la impresora térmica.' };
     }
   }
-  printBrowserDocument();
+  await printBrowserDocument();
   return { ok: true, mode: 'browser' };
 }
 
@@ -201,7 +238,7 @@ export async function printPaymentReceipt({
       return { ok: false, mode: 'direct', error: err?.message || 'No se pudo imprimir el recibo en la impresora térmica.' };
     }
   }
-  printBrowserDocument();
+  await printBrowserDocument();
   return { ok: true, mode: 'browser' };
 }
 

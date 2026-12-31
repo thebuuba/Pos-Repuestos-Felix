@@ -41,9 +41,22 @@ function ReceiptDialogBody({
   const closeAction = onNewSale ?? (() => onOpenChange?.(false));
   const printBtnRef = useRef(null);
   const newSaleBtnRef = useRef(null);
+  const mountedRef = useRef(true);
+  const printingRef = useRef(false);
+  const printErrorToastIdRef = useRef(null);
   const [printing, setPrinting] = useState(false);
   const [directPrint, setDirectPrint] = useState(() => isWebDirectPrintActive(printFormat));
   const [webPrinterLabel, setWebPrinterLabel] = useState(() => getActiveWebPrinterLabel());
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (printErrorToastIdRef.current) {
+        ue.dismiss(printErrorToastIdRef.current);
+        printErrorToastIdRef.current = null;
+      }
+    };
+  }, []);
   useEffect(() => {
     const sync = () => {
       setDirectPrint(isWebDirectPrintActive(printFormat));
@@ -52,8 +65,15 @@ function ReceiptDialogBody({
     sync();
     return subscribeWebPrinter(sync);
   }, [printFormat, open]);
+  const finishAfterSalePrint = () => {
+    if (!mountedRef.current) return;
+    if (!isQuote && !isReprint) {
+      closeAction();
+    }
+  };
   const handlePrint = async (forceBrowser = false) => {
-    if (printing || !sale) return;
+    if (printingRef.current || !sale) return;
+    printingRef.current = true;
     setPrinting(true);
     try {
       const res = await printSaleReceipt({
@@ -65,32 +85,49 @@ function ReceiptDialogBody({
         isReprint,
         forceBrowser,
       });
+      if (!mountedRef.current) return;
       if (res.mode === "direct") {
         if (res.ok) {
           ue.success("Ticket enviado a la impresora térmica", {
             description: res.printer || undefined,
           });
+          finishAfterSalePrint();
         } else {
+          const toastId = `sale-print-err-${Date.now()}`;
+          printErrorToastIdRef.current = toastId;
           ue.error(res.error || "No se pudo imprimir en la impresora térmica.", {
+            id: toastId,
             action: {
               label: "Imprimir navegador",
-              onClick: () => {
-                printSaleReceipt({
-                  sale,
-                  business,
-                  footer,
-                  printFormat,
-                  isQuote,
-                  isReprint,
-                  forceBrowser: true,
-                });
+              onClick: async () => {
+                if (!mountedRef.current || printingRef.current) return;
+                printingRef.current = true;
+                setPrinting(true);
+                try {
+                  await printSaleReceipt({
+                    sale,
+                    business,
+                    footer,
+                    printFormat,
+                    isQuote,
+                    isReprint,
+                    forceBrowser: true,
+                  });
+                  finishAfterSalePrint();
+                } finally {
+                  printingRef.current = false;
+                  if (mountedRef.current) setPrinting(false);
+                }
               },
             },
           });
         }
+      } else {
+        finishAfterSalePrint();
       }
     } finally {
-      setPrinting(false);
+      printingRef.current = false;
+      if (mountedRef.current) setPrinting(false);
     }
   };
   const resolvedTitle = title !== "Venta registrada"

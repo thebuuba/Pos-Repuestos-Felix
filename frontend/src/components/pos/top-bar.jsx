@@ -16,6 +16,7 @@ import { NotificationsCenter } from "./notifications-center.jsx";
 import { formatMoney, formatNumber } from "../../lib/format.js";
 import { resolveBrand } from "../../lib/brand.js";
 import { countMatchingProducts, searchTopProducts } from "../../data/product-search.js";
+import { searchCustomers } from "../../data/customer-search.js";
 import { EXTRA_MODULES, MODULE_SHORTCUTS, hasOpenModal, isTouchMobile } from "../../data/keyboard-shortcuts.js";
 
 var dateFormatter = new Intl.DateTimeFormat("es-DO", {
@@ -115,6 +116,10 @@ function TopBar({ onBrandClick } = {}) {
     };
   }, [searchOpen]);
 
+  const nonCashCustomers = useMemo(
+    () => customers.filter((c) => !c.isCashCustomer),
+    [customers],
+  );
   const buildSearchResults = (raw) => {
     const q = raw.trim().toLowerCase();
     if (!q) return [];
@@ -123,14 +128,10 @@ function TopBar({ onBrandClick } = {}) {
       const sub = [p.code, p.reference && `Ref. ${p.reference}`, `Exist. ${formatNumber(p.stock)}`, `Mín. ${formatNumber(p.minStock ?? 0)}`, formatMoney(p.prices.p1)].filter(Boolean).join(" · ");
       items.push({ kind: "Producto", icon: Box, title: p.name, subtitle: sub, to: `/inventario?buscar=${encodeURIComponent(p.code)}` });
     }
-    let count = 0;
-    for (const c of customers) {
-      if (c.isCashCustomer) continue;
-      if (c.name.toLowerCase().includes(q) || (c.rnc || "").toLowerCase().includes(q) || (c.phone || "").toLowerCase().includes(q)) {
-        items.push({ kind: "Cliente", icon: Users, title: c.name, subtitle: c.rnc ? `RNC ${c.rnc}` : c.phone || "Cliente", to: `/clientes?buscar=${encodeURIComponent(c.name)}` });
-        if (++count >= 3) break;
-      }
+    for (const c of searchCustomers(nonCashCustomers, raw, 3)) {
+      items.push({ kind: "Cliente", icon: Users, title: c.name, subtitle: c.rnc ? `RNC ${c.rnc}` : c.phone || "Cliente", to: `/clientes?buscar=${encodeURIComponent(c.name)}` });
     }
+    let count = 0;
     if (isOwner) {
       count = 0;
       for (const s of suppliers) {
@@ -180,6 +181,18 @@ function TopBar({ onBrandClick } = {}) {
     optionRefs.current[highlight]?.scrollIntoView?.({ block: "nearest" });
   }, [highlight, searchOpen]);
 
+  const isModuleSearchJumpRoute = pathname === "/cuentas-por-cobrar" || pathname === "/inventario";
+  const focusModuleSearch = () => {
+    const inputs = Array.from(document.querySelectorAll('[data-shortcut-search="true"]'))
+      .filter((el) => el instanceof HTMLElement && !el.disabled && el.offsetParent !== null);
+    const target = inputs[inputs.length - 1];
+    if (!target) return false;
+    setSearchOpen(false);
+    target.focus();
+    if (typeof target.select === "function") target.select();
+    return true;
+  };
+
   const handleSync = () => {
     if (runtime) {
       runtime.reload().catch(() => {});
@@ -208,6 +221,21 @@ function TopBar({ onBrandClick } = {}) {
             }}
             onClick={() => setSearchOpen(true)}
             onKeyDown={(e) => {
+              if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && isModuleSearchJumpRoute) {
+                if (focusModuleSearch()) {
+                  e.preventDefault();
+                }
+                return;
+              }
+              if (
+                e.key !== 'ArrowDown' &&
+                e.key !== 'ArrowUp' &&
+                e.key !== 'Home' &&
+                e.key !== 'End' &&
+                e.key !== 'Enter'
+              ) {
+                return;
+              }
               const immediate = searchQuery === deferredSearchQuery ? searchResults : buildSearchResults(searchQuery);
               if (e.key === 'ArrowDown') {
                 if (immediate.length > 0) {
@@ -227,8 +255,9 @@ function TopBar({ onBrandClick } = {}) {
               } else if (e.key === 'End' && searchOpen && immediate.length > 0) {
                 e.preventDefault();
                 setHighlight(immediate.length - 1);
-              } else if (e.key === 'Enter') {
-                const chosen = immediate[highlight] ?? immediate[0];
+              } else if (e.key === 'Enter' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
+                const hasQuery = Boolean(searchQuery.trim());
+                const chosen = hasQuery ? (immediate[highlight] ?? immediate[0]) : null;
                 if (chosen) {
                   e.preventDefault();
                   navigate(chosen.to);
@@ -236,6 +265,8 @@ function TopBar({ onBrandClick } = {}) {
                   setHighlight(0);
                   setSearchOpen(false);
                   searchRef.current?.blur();
+                } else if (!hasQuery && isModuleSearchJumpRoute && focusModuleSearch()) {
+                  e.preventDefault();
                 }
               }
             }}

@@ -245,16 +245,17 @@ test('E2E 6 puntos: búsqueda ABRO, ajustar existencia limpia, Compras sin colum
   await receiptDlg.waitFor({ state: 'hidden' });
   assert.equal(await toastBtn.isVisible(), true, 'Si se cierra sin imprimir, la alerta debe seguir visible');
 
-  // Abrir de nuevo y pulsar Imprimir -> la alerta se cierra automáticamente
+  // Abrir de nuevo y pulsar Imprimir -> la alerta se cierra, el cuadro de recibo se cierra y pasa a Nueva venta
   await toastBtn.click();
   await receiptDlg.getByText('Recibo de cobro').waitFor();
   await receiptDlg.getByRole('button', { name: 'Imprimir', exact: true }).click();
   await toastBtn.waitFor({ state: 'hidden', timeout: 5000 });
+  await receiptDlg.waitFor({ state: 'hidden', timeout: 5000 });
   assert.ok((await page.evaluate(() => window.__printCalled)) >= 1, 'Debe haber invocado impresión');
-  await receiptDlg.getByRole('button', { name: 'Cerrar' }).click();
-  await receiptDlg.waitFor({ state: 'hidden' });
+  await page.waitForURL((u) => u.pathname === '/ventas', { timeout: 5000 });
 
-  // Probar botón "Recibos recientes" en Cuentas x cobrar (la factura ya está saldada y oculta en tabla principal)
+  // Volver a Cuentas x cobrar y probar botón "Recibos recientes" (la factura ya está saldada y oculta en tabla principal)
+  await page.goto(`${baseUrl}/cuentas-por-cobrar`, { waitUntil: 'networkidle' });
   await page.getByRole('button', { name: 'Recibos recientes' }).click();
   const recentDlg = page.getByRole('dialog');
   await recentDlg.getByText('Recibos recientes').waitFor();

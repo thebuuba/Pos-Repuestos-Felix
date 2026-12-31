@@ -610,7 +610,30 @@ export function OperationalPointOfSalePage() {
       }
       if (st.locked) return;
 
+      const openCustomerPickerOverlay = () => {
+        const dispatchOpen = () => {
+          window.dispatchEvent(new CustomEvent("felix:open-customer-picker"));
+        };
+        const trigger = document.querySelector("[data-sale-customer]");
+        if (trigger instanceof HTMLElement && trigger.offsetParent === null) {
+          const toggle = document.querySelector(".sale-details-toggle");
+          if (toggle instanceof HTMLElement && toggle.getAttribute("aria-expanded") !== "true") {
+            toggle.click();
+            window.requestAnimationFrame(dispatchOpen);
+            return;
+          }
+        }
+        dispatchOpen();
+      };
       const lowerKey = event.key.length === 1 ? event.key.toLowerCase() : "";
+      if (nonEditable && noMods && !event.repeat && lowerKey === "c" && !hasOpenMenuOrListbox() && summaryOpenRef.current) {
+        const inPaymentArea = event.target instanceof Element && Boolean(event.target.closest(".sale-payment-content, .sale-summary"));
+        if (inPaymentArea) {
+          event.preventDefault();
+          openCustomerPickerOverlay();
+          return;
+        }
+      }
       if (nonEditable && noMods && !event.repeat && (lowerKey === "e" || lowerKey === "t" || lowerKey === "b" || lowerKey === "h") &&
           !hasOpenMenuOrListbox() && st.lines.length > 0) {
         const inPaymentArea = event.target instanceof Element && Boolean(event.target.closest(".sale-payment-content, .sale-summary"));
@@ -717,13 +740,7 @@ export function OperationalPointOfSalePage() {
           event.preventDefault();
           if (event.repeat) return;
           if (!summaryOpenRef.current) setSummaryOpen(true);
-          window.requestAnimationFrame(() => {
-            const trigger = document.querySelector("[data-sale-customer]");
-            if (trigger instanceof HTMLElement) {
-              trigger.focus();
-              trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
-            }
-          });
+          window.requestAnimationFrame(openCustomerPickerOverlay);
           return;
         }
         if (event.code === "KeyB") {
@@ -984,8 +1001,28 @@ export function OperationalPointOfSalePage() {
                     if (id === cashCustomer?.id) {
                       setCondition("contado");
                       setComprobante("B02");
+                      if (!isTouchMobile()) {
+                        window.requestAnimationFrame(() => {
+                          if (items.length > 0) {
+                            const nextTarget = paymentMethod === "efectivo" ? "[data-sale-received]" : ".sale-checkout-btn";
+                            focusFirstSelector(nextTarget, { select: nextTarget === "[data-sale-received]" });
+                          } else {
+                            focusFirstSelector("[data-sale-search]");
+                          }
+                        });
+                      }
                     } else if (picked && picked.allowsCredit === false) {
                       setCondition("contado");
+                      if (!isTouchMobile()) {
+                        window.requestAnimationFrame(() => {
+                          if (items.length > 0) {
+                            const nextTarget = paymentMethod === "efectivo" ? "[data-sale-received]" : ".sale-checkout-btn";
+                            focusFirstSelector(nextTarget, { select: nextTarget === "[data-sale-received]" });
+                          } else {
+                            focusFirstSelector("[data-sale-search]");
+                          }
+                        });
+                      }
                     } else {
                       setCondition("credito");
                       if (!isTouchMobile()) {
