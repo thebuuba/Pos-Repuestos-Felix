@@ -691,7 +691,7 @@ export async function writeSyncOperation(pool, envelope, databaseLabel, actor, {
   const createdMovements = [];
   const createdWorkshopItems = [];
   return writeOperation(pool, method, path, executionBody, operationId, databaseLabel, actor, {
-    occurredAt, allowNcf: false, requestType: `sync:${actorId}:${method} ${path}`, fingerprintPayload: envelope, versionOnly: receiptOnly,
+    occurredAt, allowNcf: false, allowHeldVersionDrift: true, requestType: `sync:${actorId}:${method} ${path}`, fingerprintPayload: envelope, versionOnly: receiptOnly,
     createdMovements, createdWorkshopItems,
     async beforeExecute(client) {
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`sync:${actorId}:${deviceId}`]);

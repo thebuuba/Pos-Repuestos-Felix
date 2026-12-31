@@ -1694,7 +1694,8 @@ function PurchaseEntryForm({
       holdBusyRef.current ||
       !runtime?.databaseId ||
       runtime?.pending ||
-      runtime?.connection === "unavailable"
+      runtime?.connection === "unavailable" ||
+      runtime?.desktop?.connection === "conflict"
     ) {
       return undefined;
     }
@@ -1736,6 +1737,7 @@ function PurchaseEntryForm({
 
     let cancelled = false;
     setHoldSyncState("saving");
+    const autoSaveDelayMs = typeof window !== "undefined" && window.__FELIX_DESKTOP__ ? 1200 : 700;
     autoSaveTimerRef.current = window.setTimeout(() => {
       autoSaveTimerRef.current = null;
       if (cancelled || locked || sending || inFlight.current || holdBusyRef.current) return;
@@ -1769,7 +1771,7 @@ function PurchaseEntryForm({
           autoSavePromiseRef.current = null;
         });
       autoSavePromiseRef.current = run;
-    }, 350);
+    }, autoSaveDelayMs);
 
     return () => {
       cancelled = true;

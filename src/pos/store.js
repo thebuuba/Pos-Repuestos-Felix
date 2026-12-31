@@ -1526,7 +1526,7 @@ export async function readCashClosureDetail(pool, closureId, { role = 'dueno' } 
     client.release();
   }
 }
-async function sale(client, body, occurredAt, allowNcf = true, actor = null, customerCreditPolicy = null) {
+async function sale(client, body, occurredAt, allowNcf = true, actor = null, customerCreditPolicy = null, context = {}) {
   const turn = await lockCash(client, body.cajaId, undefined, occurredAt);
   if (body.condicion === 'Credito' ? body.metodoPago !== 'credito' : !['efectivo','tarjeta','transferencia','cheque'].includes(body.metodoPago)) fail('Selecciona un método de pago válido para la venta.');
   const paymentReference = text(body.referenciaPago ?? '', 'la referencia de pago', false).slice(0, 200);
@@ -1651,7 +1651,7 @@ async function sale(client, body, occurredAt, allowNcf = true, actor = null, cus
     const holdId = id(body.esperaId, 'la venta en espera');
     const holdRow = (await client.query('SELECT id, activo, version FROM public.ventas_espera WHERE id=$1 FOR UPDATE', [holdId])).rows[0];
     if (!holdRow || !holdRow.activo) fail('Esta venta en espera ya fue facturada o retirada en otro equipo.', 409);
-    if (body.versionEspera !== undefined && body.versionEspera !== null && Number(holdRow.version) !== id(body.versionEspera, 'la versión de la venta en espera')) {
+    if (!context.allowHeldVersionDrift && body.versionEspera !== undefined && body.versionEspera !== null && Number(holdRow.version) !== id(body.versionEspera, 'la versión de la venta en espera')) {
       fail('Esta venta en espera cambió en otro equipo. Actualiza antes de facturarla.', 409);
     }
     await client.query(
@@ -1705,7 +1705,7 @@ async function sale(client, body, occurredAt, allowNcf = true, actor = null, cus
     ...(initialPaymentId ? { initialPaymentId } : {}),
   };
 }
-async function purchase(client, body, occurredAt) {
+async function purchase(client, body, occurredAt, context = {}) {
   const supplier = (await client.query('SELECT * FROM suplidores WHERE id=$1 AND activo FOR SHARE', [id(body.suplidorId)])).rows[0];
   if (!supplier) fail('Selecciona un suplidor activo.');
   const invoice = text(body.numero, 'la factura del suplidor');
@@ -1759,7 +1759,7 @@ async function purchase(client, body, occurredAt) {
     const holdId = id(body.esperaCompraId, 'la compra en espera');
     const holdRow = (await client.query('SELECT id, activo, version FROM public.compras_espera WHERE id=$1 FOR UPDATE', [holdId])).rows[0];
     if (!holdRow || !holdRow.activo) fail('Esta compra en espera ya fue registrada o retirada en otro equipo.', 409);
-    if (body.versionEsperaCompra !== undefined && body.versionEsperaCompra !== null && Number(holdRow.version) !== id(body.versionEsperaCompra, 'la versión de la compra en espera')) {
+    if (!context.allowHeldVersionDrift && body.versionEsperaCompra !== undefined && body.versionEsperaCompra !== null && Number(holdRow.version) !== id(body.versionEsperaCompra, 'la versión de la compra en espera')) {
       fail('Esta compra en espera cambió en otro equipo. Actualiza antes de registrarla.', 409);
     }
     await client.query(
@@ -2082,8 +2082,8 @@ async function execute(client, method, path, body, actor, occurredAt, context) {
   if (heldPurchaseMatch && (heldPurchaseMatch[1] ? ['PUT', 'DELETE'].includes(method) : method === 'POST'))
     return heldPurchaseOperation(client, method, heldPurchaseMatch[1] ? id(Number(heldPurchaseMatch[1])) : null, body, actor, occurredAt);
   if (method === 'PUT' && path === '/api/configuracion') return settingsOperation(client, body, actor);
-  if (method === 'POST' && path === '/api/ventas') return sale(client, body, occurredAt, context.allowNcf !== false, actor, context.customerCreditPolicy ?? null);
-  if (method === 'POST' && path === '/api/compras') return purchase(client, body, occurredAt);
+  if (method === 'POST' && path === '/api/ventas') return sale(client, body, occurredAt, context.allowNcf !== false, actor, context.customerCreditPolicy ?? null, context);
+  if (method === 'POST' && path === '/api/compras') return purchase(client, body, occurredAt, context);
   if (method === 'POST' && path === '/api/restore') return restore(client, body, context);
   fail('Ruta de operación no encontrada.', 404);
 }

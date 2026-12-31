@@ -197,3 +197,146 @@ test('Compra en espera eliminada en otro equipo se auto-omite en DELETE y puede 
   assert.equal(engine.ledger.archives()[1].singleConflict, true);
   assert.equal((await readSnapshot(cloud, 'Prueba')).state.caja.summary.expected, 70);
 });
+
+test('Conflicto 409 en venta/compra en espera se auto-resuelve sin trancar ventas reales, destraba conflictos preexistentes y sigue bloqueando doble facturación', { timeout: 120_000 }, async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'felix-desktop-hold409-'));
+  const database = await temporaryPostgres();
+  const cloud = new pg.Pool({ connectionString: database.connectionString });
+  let engine;
+  t.after(async () => { await engine?.close(); await cloud.end(); await database.stop(); await rm(directory, { recursive: true, force: true }); });
+  await migrateDatabase(cloud);
+
+  const actor = { id: randomUUID(), name: 'Caja Dell', role: 'dueno' };
+  const remote = (path, options) => path === '/api/sync/bootstrap' ? readSyncBootstrap(cloud, 'Prueba') : writeSyncOperation(cloud, options.body, 'Prueba', actor);
+
+  const init = await readSnapshot(cloud, 'Prueba');
+  const databaseId = init.databaseId;
+  const prod = await writeOperation(cloud, 'POST', '/api/productos', {
+    databaseId, codigo: 'ESP-100', nombre: 'Bujía prueba espera', costo: '50', precio1: '100', precio2: '90', precio3: '80', stock: '20', gravado: false,
+  }, randomUUID(), 'Prueba', actor);
+  const cash = await writeOperation(cloud, 'POST', '/api/caja/abrir', { databaseId, monto: '1000' }, randomUUID(), 'Prueba', actor);
+  const hold1 = await writeOperation(cloud, 'POST', '/api/espera', {
+    databaseId, etiqueta: 'Cliente Pedro', comprobante: 'B02', condicion: 'contado', metodoPago: 'efectivo',
+    items: [{ productoId: prod.result.id, nivelPrecio: 'p1', cantidad: 1 }],
+  }, randomUUID(), 'Prueba', actor);
+  const hold2 = await writeOperation(cloud, 'POST', '/api/espera', {
+    databaseId, etiqueta: 'Cliente Luis', comprobante: 'B02', condicion: 'contado', metodoPago: 'efectivo',
+    items: [{ productoId: prod.result.id, nivelPrecio: 'p1', cantidad: 1 }],
+  }, randomUUID(), 'Prueba', actor);
+  const hold3 = await writeOperation(cloud, 'POST', '/api/espera', {
+    databaseId, etiqueta: 'Cliente Doble', comprobante: 'B02', condicion: 'contado', metodoPago: 'efectivo',
+    items: [{ productoId: prod.result.id, nivelPrecio: 'p1', cantidad: 1 }],
+  }, randomUUID(), 'Prueba', actor);
+
+  engine = new DesktopEngine(new DesktopLedger(directory));
+  await engine.adopt(await remote('/api/sync/bootstrap'));
+  const localSnap = await engine.snapshot();
+  const cashCustomerId = localSnap.state.clientes.find(c => c.esContado).id;
+  const cfgVer = localSnap.state.configuracion.version;
+  const prodVer = localSnap.state.productos.find(p => p.id === prod.result.id).version;
+
+  // Escenario 1: Otro equipo edita hold1 (v1 -> v2) mientras Desktop intercala:
+  // PUT hold1 (v1->v2), Venta independiente ($200), PUT hold1 (v2->v3, misma v2 numérica que la web!), y Venta facturando hold1 ($100, versionEspera=3).
+  await writeOperation(cloud, 'PUT', `/api/espera/${hold1.result.id}`, {
+    databaseId, version: 1, etiqueta: 'Cliente Pedro (web)', comprobante: 'B02', condicion: 'contado', metodoPago: 'efectivo',
+    items: [{ productoId: prod.result.id, nivelPrecio: 'p1', cantidad: 2 }],
+  }, randomUUID(), 'Prueba', actor);
+
+  await engine.write('PUT', `/api/espera/${hold1.result.id}`, {
+    databaseId, version: 1, etiqueta: 'Cliente Pedro', comprobante: 'B02', condicion: 'contado', metodoPago: 'efectivo',
+    items: [{ productoId: prod.result.id, nivelPrecio: 'p1', cantidad: 1 }],
+  }, randomUUID(), actor);
+  await engine.write('POST', '/api/ventas', {
+    databaseId, cajaId: cash.result.id, clienteId: cashCustomerId, versionConfiguracion: cfgVer,
+    condicion: 'Contado', tipoComprobante: 'B02', metodoPago: 'efectivo',
+    items: [{ productoId: prod.result.id, versionProducto: prodVer, nivelPrecio: 'precio1', cantidad: '2' }],
+  }, randomUUID(), actor);
+  await engine.write('PUT', `/api/espera/${hold1.result.id}`, {
+    databaseId, version: 2, etiqueta: 'Cliente Pedro edit 2 (no debe pisar web)', comprobante: 'B02', condicion: 'contado', metodoPago: 'efectivo',
+    items: [{ productoId: prod.result.id, nivelPrecio: 'p1', cantidad: 1 }],
+  }, randomUUID(), actor);
+  const afterSale1 = await engine.snapshot();
+  const prodVer2 = afterSale1.state.productos.find(p => p.id === prod.result.id).version;
+  await engine.write('POST', '/api/ventas', {
+    databaseId, cajaId: cash.result.id, clienteId: cashCustomerId, versionConfiguracion: cfgVer,
+    condicion: 'Contado', tipoComprobante: 'B02', metodoPago: 'efectivo',
+    esperaId: hold1.result.id, versionEspera: 3,
+    items: [{ productoId: prod.result.id, versionProducto: prodVer2, nivelPrecio: 'precio1', cantidad: '1' }],
+  }, randomUUID(), actor);
+
+  const st1 = await engine.synchronize(remote, actor);
+  assert.equal(st1.pending, 0, `PUT 409 de venta en espera debe auto-resolverse y dejar sincronizar ambas ventas reales: ${JSON.stringify(st1)}`);
+  assert.equal(st1.connection, 'online');
+  const archives1 = engine.ledger.archives();
+  assert.equal(archives1.length, 2, 'Los 2 PUT obsoletos de hold1 deben quedar archivados en auditoría');
+  assert.ok(archives1.every(a => a.autoResolvedReason === 'hold_version_conflict'));
+  const cloudAfter1 = await readSnapshot(cloud, 'Prueba');
+  assert.equal(cloudAfter1.state.facturas.length, 2, 'Ambas ventas reales deben quedar confirmadas en el servidor');
+  assert.equal(cloudAfter1.state.caja.summary.expected, 1300);
+  assert.equal(cloudAfter1.state.productos.find(p => p.id === prod.result.id).stock, 17);
+  assert.equal(cloudAfter1.state.ventasEspera.some(h => h.id === hold1.result.id), false, 'hold1 debe quedar cerrada tras facturarse');
+
+  // Escenario 2: Conflicto 409 preexistente en pos.sqlite (como una PC que ya estaba trancada antes de actualizar)
+  // con wire congelado en el borrador y en la venta posterior -> debe destrabarse solo en sincronización normal (sin retryConflicts).
+  await writeOperation(cloud, 'PUT', `/api/espera/${hold2.result.id}`, {
+    databaseId, version: 1, etiqueta: 'Cliente Luis (editado en web)', comprobante: 'B02', condicion: 'contado', metodoPago: 'efectivo',
+    items: [{ productoId: prod.result.id, nivelPrecio: 'p1', cantidad: 1 }],
+  }, randomUUID(), 'Prueba', actor);
+
+  const preSnap = await engine.snapshot();
+  const prodVer3 = preSnap.state.productos.find(p => p.id === prod.result.id).version;
+  await engine.write('PUT', `/api/espera/${hold2.result.id}`, {
+    databaseId, version: 1, etiqueta: 'Cliente Luis offline', comprobante: 'B02', condicion: 'contado', metodoPago: 'efectivo',
+    items: [{ productoId: prod.result.id, nivelPrecio: 'p1', cantidad: 1 }],
+  }, randomUUID(), actor);
+  await engine.write('POST', '/api/ventas', {
+    databaseId, cajaId: cash.result.id, clienteId: cashCustomerId, versionConfiguracion: cfgVer,
+    condicion: 'Contado', tipoComprobante: 'B02', metodoPago: 'efectivo',
+    items: [{ productoId: prod.result.id, versionProducto: prodVer3, nivelPrecio: 'precio1', cantidad: '1' }],
+  }, randomUUID(), actor);
+
+  // Simular estado legacy preexistente: primera operación ya marcada en status='conflict' con el mensaje 409 y wire congelado en ambas.
+  const stuckOps = engine.ledger.pending();
+  assert.equal(stuckOps.length, 2);
+  const frozenWire0 = engine.mappedEnvelope(stuckOps[0]);
+  const frozenWire1 = engine.mappedEnvelope(stuckOps[1]);
+  engine.ledger.wire(stuckOps[0].operation_id, frozenWire0);
+  engine.ledger.wire(stuckOps[1].operation_id, frozenWire1);
+  engine.ledger.conflict(stuckOps[0].operation_id, 'Esta venta en espera cambió en otro equipo. Actualiza antes de modificarla.');
+
+  const st2 = await engine.synchronize(remote, actor);
+  assert.equal(st2.pending, 0, `Un conflicto 409 preexistente de venta en espera debe destrabarse solo y sincronizar la venta pendiente: ${JSON.stringify(st2)}`);
+  assert.equal(st2.connection, 'online');
+  const cloudAfter2 = await readSnapshot(cloud, 'Prueba');
+  assert.equal(cloudAfter2.state.facturas.length, 3);
+  assert.equal(cloudAfter2.state.caja.summary.expected, 1400);
+  // Además la versión editada en la web de hold2 NO fue pisada
+  assert.equal(cloudAfter2.state.ventasEspera.find(h => h.id === hold2.result.id)?.etiqueta, 'Cliente Luis (editado en web)');
+
+  // Escenario 3: Integridad contra doble facturación — si otro equipo YA FACTURÓ hold3 (activo=false),
+  // una venta offline que intenta facturar el mismo hold3 SÍ debe marcar conflicto 409 y NO duplicar la factura.
+  const beforeDup = await readSnapshot(cloud, 'Prueba');
+  const cloudProdVer = beforeDup.state.productos.find(p => p.id === prod.result.id).version;
+  await writeOperation(cloud, 'POST', '/api/ventas', {
+    databaseId, cajaId: cash.result.id, clienteId: cashCustomerId, versionConfiguracion: beforeDup.state.configuracion.version,
+    condicion: 'Contado', tipoComprobante: 'B02', metodoPago: 'efectivo',
+    esperaId: hold3.result.id, versionEspera: 1,
+    items: [{ productoId: prod.result.id, versionProducto: cloudProdVer, nivelPrecio: 'precio1', cantidad: '1' }],
+  }, randomUUID(), 'Prueba', actor);
+
+  const localBeforeDup = await engine.snapshot();
+  const localProdVerDup = localBeforeDup.state.productos.find(p => p.id === prod.result.id).version;
+  await engine.write('POST', '/api/ventas', {
+    databaseId, cajaId: cash.result.id, clienteId: cashCustomerId, versionConfiguracion: cfgVer,
+    condicion: 'Contado', tipoComprobante: 'B02', metodoPago: 'efectivo',
+    esperaId: hold3.result.id, versionEspera: 1,
+    items: [{ productoId: prod.result.id, versionProducto: localProdVerDup, nivelPrecio: 'precio1', cantidad: '1' }],
+  }, randomUUID(), actor);
+
+  const st3 = await engine.synchronize(remote, actor);
+  assert.equal(st3.connection, 'conflict', 'Facturar offline una venta en espera ya facturada en otro equipo SÍ debe marcar conflicto para evitar doble factura');
+  assert.equal(st3.pending, 1);
+  assert.match(st3.conflict || '', /ya fue facturada o retirada/i);
+  const cloudAfter3 = await readSnapshot(cloud, 'Prueba');
+  assert.equal(cloudAfter3.state.facturas.length, 4, 'No debe duplicarse la factura de hold3');
+});

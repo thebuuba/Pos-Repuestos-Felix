@@ -371,7 +371,7 @@ export class DesktopEngine {
     }
     const expected = structuredClone(record.expected);
     if (expected.cashHead?.id !== null && expected.cashHead?.id !== undefined) expected.cashHead.id = map('turnos_caja', expected.cashHead.id);
-    const sequence = this.ledger.database.prepare("SELECT count(*) AS count FROM operations WHERE sequence>? AND sequence<=? AND json_extract(record,'$.actor.id')=? AND json_extract(record,'$.body.databaseId')=?")
+    const sequence = this.ledger.database.prepare("SELECT count(*) AS count FROM operations WHERE sequence>? AND sequence<=? AND status<>'archived' AND json_extract(record,'$.actor.id')=? AND json_extract(record,'$.body.databaseId')=?")
       .get(this.ledger.get('streamStart') || 0, operation.sequence, record.actor.id, body.databaseId).count;
     return { deviceId: this.ledger.get('deviceId'), sequence, operationId: record.operationId,
       method: record.method, path, body, occurredAt: record.occurredAt, expected };
@@ -391,25 +391,51 @@ export class DesktopEngine {
     };
     try {
       const queue = await this.serial(() => { actor = { ...assertActor() }; return this.ledger.pending(); });
-      for (const operation of queue) {
-        const envelope = await this.serial(() => {
+      const isHoldDraftOp = (method, path) =>
+        (method === 'PUT' || method === 'DELETE') &&
+        (/^\/api\/compras-espera\/[1-9]\d*$/.test(path) || /^\/api\/espera\/[1-9]\d*$/.test(path));
+      const isHoldDraftConflictError = (status, message) => {
+        if (status === 404) return true;
+        if (status !== 409) return false;
+        const textMsg = String(message || '');
+        return /^Esta (?:venta|compra) en espera (?:cambió|ya fue)/i.test(textMsg) ||
+          /^Uno o más artículos (?:de la venta|vinculados a la compra) en espera/i.test(textMsg);
+      };
+      for (const queuedOp of queue) {
+        const current = await this.serial(() => {
           assertActor();
+          // Releer siempre desde SQLite para reflejar wire=NULL/deviceId tras auto-resoluciones previas.
+          const operation = this.ledger.operation(queuedOp.operation_id);
+          if (!operation || (operation.status !== 'pending' && operation.status !== 'conflict')) return null;
           if (operation.record.actor.id !== actor.id) throw failure('Inicia sesión con la cuenta que registró las operaciones pendientes.', 401);
-          if (operation.status === 'conflict' && !retryConflicts) throw failure(operation.error || 'Revisa la operación pendiente antes de continuar.');
+          const canAutoRetryHoldConflict = operation.status === 'conflict' &&
+            isHoldDraftOp(operation.record.method, operation.record.path) &&
+            isHoldDraftConflictError(409, operation.error);
+          if (operation.status === 'conflict' && !retryConflicts && !canAutoRetryHoldConflict) {
+            throw failure(operation.error || 'Revisa la operación pendiente antes de continuar.');
+          }
           const envelope = this.mappedEnvelope(operation);
           // Freeze bytes before sending: an unknown outcome always retries the same envelope.
           this.ledger.wire(operation.operation_id, envelope);
-          return envelope;
+          return { operation, envelope };
         });
+        if (!current) continue;
+        const { operation, envelope } = current;
         let reply;
         try { reply = await remote('/api/sync/operations', { method: 'POST', body: envelope, key: envelope.operationId, receiptOnly: true, backupVersion: inferWireBackupVersion(envelope) }); }
         catch (error) {
-          const isHoldPath = /^\/api\/compras-espera\/[1-9]\d*$/.test(envelope.path) || /^\/api\/espera\/[1-9]\d*$/.test(envelope.path);
-          if (error.status === 404 && isHoldPath && (envelope.method === 'DELETE' || envelope.method === 'PUT')) {
+          const isHoldDraft = isHoldDraftOp(envelope.method, envelope.path);
+          if (isHoldDraft && isHoldDraftConflictError(error.status, error.message)) {
             await this.serial(() => {
               assertActor();
               this.ledger.transaction(() => {
-                if (envelope.method === 'DELETE') {
+                const reason = error.status === 404 ? 'hold_already_closed' : 'hold_version_conflict';
+                const laterSameHold = this.ledger.pending().filter((row) =>
+                  row.sequence > operation.sequence &&
+                  row.record?.path === operation.record.path &&
+                  isHoldDraftOp(row.record?.method, row.record?.path),
+                );
+                if (error.status === 404 && envelope.method === 'DELETE') {
                   this.ledger.database.prepare("UPDATE operations SET status='synced',receipt=?,error=NULL WHERE operation_id=?")
                     .run(JSON.stringify({ operationId: envelope.operationId, deviceId: envelope.deviceId, sequence: envelope.sequence, skippedStaleDelete: true }), operation.operation_id);
                 } else {
@@ -422,10 +448,25 @@ export class DesktopEngine {
                     operationIds: [operation.operation_id],
                     operations: [operation],
                     singleConflict: true,
-                    autoResolvedReason: 'hold_already_closed',
+                    autoResolvedReason: reason,
                   };
                   this.ledger.database.prepare('INSERT INTO reconciliation_archives VALUES(?,?)').run(archiveRecord.id, JSON.stringify(archiveRecord));
                   this.ledger.database.prepare("UPDATE operations SET status='archived',error=NULL WHERE operation_id=?").run(operation.operation_id);
+                }
+                for (const stale of laterSameHold) {
+                  const staleArchive = {
+                    id: randomUUID(),
+                    date: new Date().toISOString(),
+                    actorId: actor.id,
+                    deviceId: this.ledger.get('deviceId'),
+                    databaseId: this.ledger.get('databaseId'),
+                    operationIds: [stale.operation_id],
+                    operations: [stale],
+                    singleConflict: true,
+                    autoResolvedReason: reason,
+                  };
+                  this.ledger.database.prepare('INSERT INTO reconciliation_archives VALUES(?,?)').run(staleArchive.id, JSON.stringify(staleArchive));
+                  this.ledger.database.prepare("UPDATE operations SET status='archived',wire=NULL,error=NULL WHERE operation_id=?").run(stale.operation_id);
                 }
                 this.ledger.database.prepare("UPDATE operations SET wire=NULL WHERE sequence>? AND status IN ('pending','conflict')")
                   .run(operation.sequence);
