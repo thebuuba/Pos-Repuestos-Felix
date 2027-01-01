@@ -1924,18 +1924,6 @@ label {
   grid-template-columns: minmax(0, 1fr) minmax(260px, 340px);
   align-items: center;
 }
-@media (min-width: 1560px) {
-  .purchase-workspace-grid {
-    gap: 24px;
-    grid-template-columns: minmax(0, 1fr) 310px;
-  }
-  .purchase-summary-card {
-    grid-template-columns: minmax(0, 1fr);
-    align-items: stretch;
-    position: sticky;
-    top: 96px;
-  }
-}
 @media (max-width: 899px) {
   .purchase-summary-card {
     grid-template-columns: minmax(0, 1fr);
