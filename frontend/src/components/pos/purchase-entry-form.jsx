@@ -93,15 +93,17 @@ function productCatalogSnapshot(product) {
 }
 function snapshotsEqual(a, b) {
   if (!a || !b) return false;
+  const eqUnit = (x, y) => (x === y) || (String(x ?? "").trim() !== "" && String(y ?? "").trim() !== "" && sameUnitAmount(x, y));
+  const eqQty = (x, y) => (x === y) || (String(x ?? "").trim() !== "" && String(y ?? "").trim() !== "" && sameQuantityAmount(x, y));
   return (
     a.code === b.code &&
     a.reference === b.reference &&
     a.name === b.name &&
-    a.cost === b.cost &&
-    a.p1 === b.p1 &&
-    a.p2 === b.p2 &&
-    a.p3 === b.p3 &&
-    (a.minStock ?? "") === (b.minStock ?? "")
+    eqUnit(a.cost, b.cost) &&
+    eqUnit(a.p1, b.p1) &&
+    eqUnit(a.p2, b.p2) &&
+    eqUnit(a.p3, b.p3) &&
+    eqQty(a.minStock ?? "", b.minStock ?? "")
   );
 }
 function catalogFields(product) {
@@ -171,16 +173,8 @@ function normalizeHeldListPriceDraft(raw) {
   const parsed = evaluatePurchaseMoneyExpression(trimmed);
   if (parsed.isExpression) {
     if (parsed.error) return "";
-    if (trimmed.startsWith("*")) {
-      const compact = trimmed.replace(/\s+/g, "");
-      return compact.length <= 40 ? compact : normalizeHeldMoneyDraft(parsed.exactValue);
-    }
     if (parsed.operator === "/" && parsed.numerator !== undefined && parsed.divisor !== undefined) {
       const compact = `${parsed.numerator}/${parsed.divisor}`;
-      return compact.length <= 40 ? compact : normalizeHeldMoneyDraft(parsed.exactValue);
-    }
-    if (parsed.operator === "*" && parsed.left !== undefined && parsed.right !== undefined) {
-      const compact = `${parsed.left}*${parsed.right}`;
       return compact.length <= 40 ? compact : normalizeHeldMoneyDraft(parsed.exactValue);
     }
     return normalizeHeldMoneyDraft(parsed.exactValue);
@@ -304,6 +298,8 @@ function PurchaseEntryForm({
   const [lineToRemove, setLineToRemove] = useState(null);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
   const [revertingStock, setRevertingStock] = useState(false);
+  const revertingStockRef = useRef(false);
+  revertingStockRef.current = revertingStock;
   const [paperTotal, setPaperTotal] = useState(() => savedDraft?.paperTotal ?? "");
   const [invoiceAdjustment, setInvoiceAdjustment] = useState(() => savedDraft?.invoiceAdjustment ?? "");
   const [invoiceAdjustmentNote, setInvoiceAdjustmentNote] = useState(() => savedDraft?.invoiceAdjustmentNote ?? "");
@@ -474,6 +470,8 @@ function PurchaseEntryForm({
   const [pinSessionTick, setPinSessionTick] = useState(0);
   const autoSaveCatalogRef = useRef(Promise.resolve());
   const autoSaveTimersRef = useRef(new Map());
+  const autoSaveRetryCountRef = useRef(new Map());
+  const pendingRetryRef = useRef(new Map());
   const editedCatalogLineKeysRef = useRef(new Set());
   const lineEditSeqRef = useRef(new Map());
   const autoSavingProductIdsRef = useRef(new Set());
@@ -512,9 +510,11 @@ function PurchaseEntryForm({
       return next;
     });
   };
+  const hasStuckPending = Boolean(runtime?.pending && runtime?.inFlightOperationId !== runtime.pending.id);
   const canSilentAutoSaveCatalog = ({ ignoreOpenModal = false, ignoreHoldBusy = false } = {}) => {
-    if (!onQuickSaveProduct || lockedRef.current || inFlight.current || (!ignoreHoldBusy && holdBusyRef.current)) return false;
-    if (runtimeRef.current?.pending || runtimeRef.current?.connection === "unavailable") return false;
+    if (!onQuickSaveProduct || lockedRef.current || inFlight.current || revertingStockRef.current || (!ignoreHoldBusy && holdBusyRef.current)) return false;
+    const rt = runtimeRef.current;
+    if ((rt?.pending && rt?.inFlightOperationId !== rt.pending.id) || rt?.connection === "unavailable") return false;
     if (!ignoreOpenModal && hasOpenModal()) return false;
     if (pinProtectedRef.current && !getCachedEditPin()) return false;
     return true;
@@ -537,6 +537,7 @@ function PurchaseEntryForm({
   const clearLineCatalogStatus = (lineKey) => {
     if (!lineKey) return;
     cancelAutoSaveTimer(lineKey);
+    autoSaveRetryCountRef.current.delete(lineKey);
     editedCatalogLineKeysRef.current.delete(lineKey);
     lineEditSeqRef.current.delete(lineKey);
     updateKeySet(setSavedCatalogKeys, lineKey, false);
@@ -544,11 +545,28 @@ function PurchaseEntryForm({
   };
   const clearAllCatalogStatuses = () => {
     clearAllAutoSaveTimers();
+    autoSaveRetryCountRef.current.clear();
+    pendingRetryRef.current.clear();
     editedCatalogLineKeysRef.current.clear();
     lineEditSeqRef.current.clear();
     setSavedCatalogKeys((prev) => (prev.size === 0 ? prev : new Set()));
     setFailedCatalogKeys((prev) => (prev.size === 0 ? prev : new Set()));
   };
+  const productFromRawRow = (fresh, fallbackMin = 0) => ({
+    id: fresh.id,
+    version: fresh.version,
+    code: fresh.codigo,
+    reference: fresh.referencia ?? "",
+    altCodes: fresh.codigosAlternativos ?? [],
+    name: fresh.nombre,
+    category: fresh.categoria ?? "",
+    stock: fresh.stock,
+    minStock: fresh.stockMinimo ?? fallbackMin,
+    cost: fresh.costo,
+    costExact: fresh.costoExacto ?? String(fresh.costo),
+    pricesExact: fresh.preciosExactos,
+    prices: { p1: fresh.precio1, p2: fresh.precio2, p3: fresh.precio3 },
+  });
   const flushAutoSaveCatalog = async () => {
     clearAllAutoSaveTimers();
     await autoSaveCatalogRef.current.catch(() => {});
@@ -661,7 +679,11 @@ function PurchaseEntryForm({
       if (!canSilentAutoSaveCatalog({ ignoreOpenModal, ignoreHoldBusy })) return;
       const row = pricedLinesRef.current.find((r) => r.key === lineKey);
       if (!row || row.error || row.changed || !row.needsAutoSave) return;
-      if (!editedCatalogLineKeysRef.current.has(lineKey)) return;
+      if (pendingRetryRef.current.has(lineKey)) return;
+      const shouldSave = row.existing
+        ? (row.stockDirty || editedCatalogLineKeysRef.current.has(lineKey))
+        : editedCatalogLineKeysRef.current.has(lineKey);
+      if (!shouldSave) return;
       const isNewLine = !row.existing;
       if (isNewLine && (!String(row.code ?? "").trim() || !String(row.name ?? "").trim())) return;
       const startSeq = lineEditSeqRef.current.get(lineKey) || 0;
@@ -691,6 +713,7 @@ function PurchaseEntryForm({
         const updated = await onQuickSaveProduct(
           latestExisting,
           {
+            fromPurchase: true,
             ...(isNewLine ? {
               code: String(row.code ?? "").trim(),
               name: String(row.name ?? "").trim(),
@@ -710,6 +733,7 @@ function PurchaseEntryForm({
           { silentPin: true },
         );
         if (!updated) return;
+        autoSaveRetryCountRef.current.delete(lineKey);
         const keepExpr = evaluatePurchaseDivision(rawList);
         flushSync(() => {
           applyUpdatedCatalogProduct(latestExisting, updated, {
@@ -723,6 +747,9 @@ function PurchaseEntryForm({
             syncRowAmounts: false,
           });
         });
+        if ((lineEditSeqRef.current.get(lineKey) || 0) !== startSeq && !autoSaveTimersRef.current.has(lineKey)) {
+          scheduleAutoSaveLine(lineKey, 350, { notify: false, ignoreOpenModal, ignoreHoldBusy });
+        }
         if (notify) {
           ue.success(`Guardado en catálogo · ${updated.code}`, {
             id: "purchase-catalog-autosave",
@@ -733,6 +760,31 @@ function PurchaseEntryForm({
       } catch (cause) {
         if (cause?.cancelled) return;
         if (cause?.code !== "PIN_REQUIRED" && cause?.code !== "PIN_INVALID") {
+          if (cause?.uncertain && cause?.operationId) {
+            // Nunca generar una nueva clave de idempotencia sobre una operación incierta:
+            // pos-client.js reintentará la misma operación (evita duplicar deltaStock tras 503 o corte de red).
+            pendingRetryRef.current.set(lineKey, {
+              operationId: cause.operationId,
+              retry: typeof cause.retry === "function" ? cause.retry : null,
+              targetQtyUnits,
+              startSeq,
+              rawList,
+              product: latestExisting,
+              previousCode: row.code,
+              fallbackMin: cleanMin,
+              ignoreOpenModal,
+              ignoreHoldBusy,
+            });
+            updateKeySet(setPendingCatalogSaveKeys, lineKey, true);
+            return;
+          }
+          const isContention = /Otra caja está usando estos datos/i.test(cause?.message || "");
+          const retries = autoSaveRetryCountRef.current.get(lineKey) || 0;
+          if (isContention && retries < 1 && canSilentAutoSaveCatalog({ ignoreOpenModal, ignoreHoldBusy })) {
+            autoSaveRetryCountRef.current.set(lineKey, retries + 1);
+            scheduleAutoSaveLine(lineKey, 900, { notify, ignoreOpenModal, ignoreHoldBusy });
+            return;
+          }
           updateKeySet(setFailedCatalogKeys, lineKey, true);
           ue.warning(`Pendiente de guardar · ${row.code}`, {
             id: "purchase-catalog-autosave",
@@ -780,6 +832,7 @@ function PurchaseEntryForm({
       const updated = await onQuickSaveProduct(
         latestExisting,
         {
+          fromPurchase: true,
           deltaStock: decimalUnits(-appliedUnits, 2),
           adjustmentReason: reason,
         },
@@ -826,6 +879,53 @@ function PurchaseEntryForm({
     if (!onQuickSaveProduct || !line || line.error || locked) return { ok: false };
     cancelAutoSaveTimer(line.key);
     await flushAutoSaveCatalog();
+    const pendingRetry = pendingRetryRef.current.get(line.key);
+    if (pendingRetry?.retry) {
+      setSavingCatalogKey(line.key);
+      try {
+        const res = await pendingRetry.retry();
+        const targetId = pendingRetry.product?.id ?? res?.result?.id;
+        const fresh = res?.state?.productos?.find((p) =>
+          targetId != null ? p.id === targetId : p.codigo === String(pendingRetry.previousCode ?? "").trim(),
+        );
+        pendingRetryRef.current.delete(line.key);
+        autoSaveRetryCountRef.current.delete(line.key);
+        updateKeySet(setPendingCatalogSaveKeys, line.key, false);
+        if (fresh) {
+          const updated = productFromRawRow(fresh, pendingRetry.fallbackMin);
+          const keepExpr = evaluatePurchaseDivision(pendingRetry.rawList);
+          flushSync(() => {
+            applyUpdatedCatalogProduct(pendingRetry.product, updated, {
+              lineKey: line.key,
+              expectedEditSeq: pendingRetry.startSeq,
+              markSaved: true,
+              appliedStockQty: decimalUnits(pendingRetry.targetQtyUnits, 2),
+              previousCode: pendingRetry.previousCode,
+              preserveListPrice: keepExpr.isExpression && !keepExpr.error ? pendingRetry.rawList : undefined,
+              preserveUserDraft: true,
+              syncRowAmounts: false,
+            });
+          });
+          if ((lineEditSeqRef.current.get(line.key) || 0) !== pendingRetry.startSeq && canSilentAutoSaveCatalog()) {
+            scheduleAutoSaveLine(line.key, 350, { notify: false });
+          }
+          ue.success(`Guardado en ${updated.code}`, {
+            description: "Existencia y precios confirmados sin duplicar.",
+          });
+        }
+        return { ok: true };
+      } catch (cause) {
+        if (cause?.definitive) {
+          pendingRetryRef.current.delete(line.key);
+          updateKeySet(setPendingCatalogSaveKeys, line.key, false);
+          updateKeySet(setFailedCatalogKeys, line.key, true);
+        }
+        ue.error(cause?.message || "No se pudo confirmar la operación pendiente.");
+        return { ok: false };
+      } finally {
+        setSavingCatalogKey((prev) => (prev === line.key ? null : prev));
+      }
+    }
     const liveRow = pricedLinesRef.current.find((r) => r.key === line.key) ?? line;
     if (liveRow.error) return { ok: false };
     const isNewLine = !liveRow.existing;
@@ -853,6 +953,7 @@ function PurchaseEntryForm({
         ? purchaseDecimal(String(liveRow.prices.p2).trim())
         : liveRow.prices?.p2;
       const updated = await onQuickSaveProduct(latestExisting, {
+        fromPurchase: true,
         ...(isNewLine ? {
           code: String(liveRow.code ?? "").trim(),
           name: String(liveRow.name ?? "").trim(),
@@ -916,6 +1017,7 @@ function PurchaseEntryForm({
         ? purchaseDecimal(String(entry.minStock).trim())
         : String(match.minStock ?? 0);
       const updated = await onQuickSaveProduct(match, {
+        fromPurchase: true,
         reference: entry.reference ?? "",
         minStock: cleanMin,
         listPrice: String(entry.listPrice ?? "").trim(),
@@ -1124,12 +1226,15 @@ function PurchaseEntryForm({
     }
     linesRef.current = next;
     setLines(next);
-    if (targetKey && canSilentAutoSaveCatalog({ ignoreOpenModal: true })) {
+    if (targetKey) {
       editedCatalogLineKeysRef.current.add(targetKey);
       lineEditSeqRef.current.set(targetKey, (lineEditSeqRef.current.get(targetKey) || 0) + 1);
+      autoSaveRetryCountRef.current.delete(targetKey);
       updateKeySet(setSavedCatalogKeys, targetKey, false);
       updateKeySet(setFailedCatalogKeys, targetKey, false);
-      scheduleAutoSaveLine(targetKey, 0, { notify: false, ignoreOpenModal: true });
+      if (canSilentAutoSaveCatalog({ ignoreOpenModal: true })) {
+        scheduleAutoSaveLine(targetKey, 0, { notify: false, ignoreOpenModal: true });
+      }
     }
     return true;
   };
@@ -1690,10 +1795,9 @@ function PurchaseEntryForm({
     const existingDup = entryDuplicateMatch;
     const resolvedDirectItbis = Boolean(entry.directItbis || entryQtyEval.directItbis || entryListEval.directItbis);
     const existingMatch = match;
-    const shouldAutoSaveAdded = Boolean(existingMatch && canSilentAutoSaveCatalog());
     // Each receipt line keeps its own unit cost and rounded subtotal.
     setLines(prev => [...prev, {
-      key: newKey, ...catalogFields(match), code: runtime ? entry.code : entry.code.trim().toUpperCase(),
+      key: newKey, ...catalogFields(match), code: runtime ? (existingMatch ? entry.code : entry.code.trim()) : entry.code.trim().toUpperCase(),
       reference: entry.reference.trim(),
       name: entry.name.trim(), category: entry.category, quantity: resolvedQty,
       appliedStockQty: "0",
@@ -1706,10 +1810,12 @@ function PurchaseEntryForm({
       overrides: {},
     }]);
     setActiveRowKey(newKey);
-    if (shouldAutoSaveAdded) {
+    if (existingMatch) {
       editedCatalogLineKeysRef.current.add(newKey);
       lineEditSeqRef.current.set(newKey, 1);
-      scheduleAutoSaveLine(newKey, 0, { notify: false });
+      if (canSilentAutoSaveCatalog()) {
+        scheduleAutoSaveLine(newKey, 0, { notify: false });
+      }
     }
     if (existingDup) {
       const totalAfter = Math.round((existingDup.totalQuantity + (Number(resolvedQty) || 0)) * 100) / 100;
@@ -1736,6 +1842,7 @@ function PurchaseEntryForm({
     if (touchesSyncedField && !options.skipAutoSave) {
       editedCatalogLineKeysRef.current.add(key);
       lineEditSeqRef.current.set(key, (lineEditSeqRef.current.get(key) || 0) + 1);
+      autoSaveRetryCountRef.current.delete(key);
       updateKeySet(setSavedCatalogKeys, key, false);
       updateKeySet(setFailedCatalogKeys, key, false);
     }
@@ -1835,6 +1942,118 @@ function PurchaseEntryForm({
     clearPurchaseDraft(runtime?.databaseId);
   };
 
+  const catalogAutoSaveBusy = Boolean(
+    savingCatalogKey !== null ||
+    pendingCatalogSaveKeys.size > 0 ||
+    pendingRetryRef.current.size > 0 ||
+    revertingStock ||
+    pricedLines.some((l) => !l.error && !l.changed && l.units !== undefined && l.appliedUnits > l.units)
+  );
+
+  // Sincronizar resultados recuperados automáticamente por pos-client.js (misma Idempotency-Key)
+  // para actualizar appliedStockQty una sola vez y evitar duplicar deltaStock.
+  const justResolvedKeysRef = useRef(new Set());
+  useEffect(() => {
+    const res = runtime?.resolution;
+    if (!res?.operationId || pendingRetryRef.current.size === 0) return;
+    for (const [lineKey, entry] of pendingRetryRef.current.entries()) {
+      if (entry.operationId !== res.operationId) continue;
+      pendingRetryRef.current.delete(lineKey);
+      updateKeySet(setPendingCatalogSaveKeys, lineKey, false);
+      if (res.error) {
+        updateKeySet(setFailedCatalogKeys, lineKey, true);
+        ue.warning(`Pendiente de guardar · ${entry.previousCode}`, {
+          id: "purchase-catalog-autosave",
+          duration: 4200,
+          description: res.error,
+        });
+        continue;
+      }
+      autoSaveRetryCountRef.current.delete(lineKey);
+      const targetId = entry.product?.id ?? res.snapshot?.result?.id;
+      const fresh = res.snapshot?.state?.productos?.find((p) =>
+        targetId != null ? p.id === targetId : p.codigo === String(entry.previousCode ?? "").trim(),
+      );
+      if (fresh) {
+        justResolvedKeysRef.current.add(lineKey);
+        const updated = productFromRawRow(fresh, entry.fallbackMin);
+        const keepExpr = evaluatePurchaseDivision(entry.rawList);
+        applyUpdatedCatalogProduct(entry.product, updated, {
+          lineKey,
+          expectedEditSeq: entry.startSeq,
+          markSaved: true,
+          appliedStockQty: decimalUnits(entry.targetQtyUnits, 2),
+          previousCode: entry.previousCode,
+          preserveListPrice: keepExpr.isExpression && !keepExpr.error ? entry.rawList : undefined,
+          preserveUserDraft: true,
+          syncRowAmounts: false,
+        });
+        if ((lineEditSeqRef.current.get(lineKey) || 0) !== entry.startSeq && !autoSaveTimersRef.current.has(lineKey)) {
+          scheduleAutoSaveLine(lineKey, 350, {
+            notify: false,
+            ignoreOpenModal: entry.ignoreOpenModal,
+            ignoreHoldBusy: entry.ignoreHoldBusy,
+          });
+        }
+      }
+    }
+  }, [runtime?.resolution]);
+
+  // Si pos-client.js detuvo la recuperación automática, mostrar el botón de reintento en la fila.
+  useEffect(() => {
+    const issue = runtime?.recoveryIssue;
+    if (!issue?.operationId || pendingRetryRef.current.size === 0) return;
+    for (const [lineKey, entry] of pendingRetryRef.current.entries()) {
+      if (entry.operationId !== issue.operationId) continue;
+      updateKeySet(setPendingCatalogSaveKeys, lineKey, false);
+      updateKeySet(setFailedCatalogKeys, lineKey, true);
+    }
+  }, [runtime?.recoveryIssue]);
+
+  // Limpiar reintentos fallidos al reconectar o cambiar de compra en espera.
+  useEffect(() => {
+    lastFailedAutoSaveRef.current = null;
+    if (runtime?.connection === "connected") {
+      autoSaveRetryCountRef.current.clear();
+      setFailedCatalogKeys((prev) => (prev.size === 0 ? prev : new Set()));
+    }
+  }, [activeHoldId, runtime?.connection]);
+
+  // Watchdog: retoma líneas pendientes de autoguardado tras desbloquear PIN,
+  // reconectar o completar una edición hecha mientras otro guardado estaba en vuelo.
+  useEffect(() => {
+    const skipThisCycle = justResolvedKeysRef.current;
+    justResolvedKeysRef.current = new Set();
+    if (!canSilentAutoSaveCatalog()) return undefined;
+    for (const l of pricedLines) {
+      if (l.error || l.changed || !l.needsAutoSave) continue;
+      if (skipThisCycle.has(l.key)) continue;
+      if (savingCatalogKey === l.key) continue;
+      if (failedCatalogKeys.has(l.key)) continue;
+      if (pendingRetryRef.current.has(l.key)) continue;
+      if (autoSaveTimersRef.current.has(l.key)) continue;
+      const shouldSave = l.existing
+        ? (l.stockDirty || editedCatalogLineKeysRef.current.has(l.key))
+        : editedCatalogLineKeysRef.current.has(l.key);
+      if (!shouldSave) continue;
+      scheduleAutoSaveLine(l.key, 150, { notify: false });
+    }
+    return undefined;
+  }, [
+    pricedLines,
+    savingCatalogKey,
+    pendingCatalogSaveKeys,
+    failedCatalogKeys,
+    pinSessionTick,
+    revertingStock,
+    runtime?.connection,
+    runtime?.pending,
+    runtime?.inFlightOperationId,
+    runtime?.resolution,
+    locked,
+    holdBusy,
+  ]);
+
   // Guardado automático inmediato en compras en espera: al agregar o editar artículos
   // en una compra retomada, se graba al instante antes de presionar F11.
   useEffect(() => {
@@ -1852,6 +2071,8 @@ function PurchaseEntryForm({
       sending ||
       inFlight.current ||
       holdBusyRef.current ||
+      catalogAutoSaveBusy ||
+      runtime?.busy ||
       !runtime?.databaseId ||
       runtime?.pending ||
       runtime?.connection === "unavailable" ||
@@ -1958,8 +2179,10 @@ function PurchaseEntryForm({
     locked,
     sending,
     holdBusy,
+    catalogAutoSaveBusy,
     runtime?.databaseId,
     runtime?.pending,
+    runtime?.busy,
     runtime?.connection,
   ]);
 
@@ -1968,7 +2191,10 @@ function PurchaseEntryForm({
     clearAllAutoSaveTimers();
     if (canSilentAutoSaveCatalog({ ignoreOpenModal: true })) {
       for (const row of pricedLinesRef.current) {
-        if (!row.error && !row.changed && row.needsAutoSave && editedCatalogLineKeysRef.current.has(row.key)) {
+        const shouldSave = row.existing
+          ? (row.stockDirty || editedCatalogLineKeysRef.current.has(row.key))
+          : editedCatalogLineKeysRef.current.has(row.key);
+        if (!row.error && !row.changed && row.needsAutoSave && shouldSave) {
           enqueueAutoSaveLine(row.key, { notify: false, ignoreOpenModal: true });
         }
       }
@@ -2224,14 +2450,19 @@ function PurchaseEntryForm({
             const cleanCost = resolvePurchaseMoneyInput(l.cost);
             const cleanMin = l.minStock !== undefined && l.minStock !== null ? String(l.minStock).trim() : "";
             const freshProd = (l.productId != null ? productsByIdRef.current.get(l.productId) : null) ?? productsByCodeRef.current.get(l.code);
+            const appliedRaw = appliedStockUnitsOf(l);
+            const resolvedProductId = l.productId ?? (freshProd && (appliedRaw > 0n || savedCatalogVersionsRef.current.has(freshProd.id)) ? freshProd.id : null);
             const knownSelfVersion = freshProd && savedCatalogVersionsRef.current.get(freshProd.id) === freshProd.version;
-            const safeProductVersion = (l.benignSyncing || knownSelfVersion) && freshProd
-              ? freshProd.version
-              : (freshProd && l.productId === freshProd.id && l.productVersion !== freshProd.version && !l.changed ? freshProd.version : l.productVersion);
-            const appliedUnits = l.existing ? appliedStockUnitsOf(l) : 0n;
+            const safeProductVersion = resolvedProductId === null
+              ? null
+              : (freshProd && (l.productId == null || l.benignSyncing || knownSelfVersion || (l.productId === freshProd.id && !l.changed))
+                  ? freshProd.version
+                  : l.productVersion);
+            const appliedUnits = (l.existing || resolvedProductId != null) ? appliedRaw : 0n;
             const appliedStr = appliedUnits > 0n ? decimalUnits(appliedUnits, 2) : "0";
+            const resolvedCode = resolvedProductId === null ? String(l.code ?? "").trim() : l.code;
             return {
-              productId: l.productId, productVersion: safeProductVersion, code: l.code, reference: l.reference ?? "", name: l.name, category: l.category,
+              productId: resolvedProductId, productVersion: safeProductVersion, code: resolvedCode, reference: l.reference ?? "", name: l.name, category: l.category,
               quantity: runtime ? cleanQty : Number(cleanQty),
               ...(appliedUnits > 0n ? { appliedStockQty: appliedStr } : {}),
               ...(cleanMin !== "" ? { minStock: runtime ? purchaseDecimal(cleanMin) : Number(purchaseDecimal(cleanMin)) } : {}),
@@ -2266,7 +2497,7 @@ function PurchaseEntryForm({
       setSending(false);
     }
   };
-  const submitDisabled = sending || databaseChanged || (!retryInput && (hasInvalidLine || !!runtime?.pending || runtime?.connection === "unavailable"));
+  const submitDisabled = sending || databaseChanged || (!retryInput && (hasInvalidLine || hasStuckPending || runtime?.connection === "unavailable"));
   submitRef.current = { submit, submitDisabled, locked, linesCount: lines.length, canHold: Boolean(saveHeldPurchase) };
   typeSearchRef.current = {
     locked,
@@ -4129,7 +4360,7 @@ function PurchaseEntryForm({
             data-purchase-submit="true"
             className="h-12 w-full rounded-xl text-[15px] font-semibold shadow-md shadow-primary/20"
             onClick={submit}
-            disabled={sending || databaseChanged || (!retryInput && (hasInvalidLine || !!runtime?.pending || runtime?.connection === "unavailable"))}
+            disabled={sending || databaseChanged || (!retryInput && (hasInvalidLine || hasStuckPending || runtime?.connection === "unavailable"))}
           >
             <Upload />
             {sending ? "Confirmando compra…" : retryInput ? "Reintentar compra" : "Subir factura al inventario"}
@@ -4224,8 +4455,9 @@ function PurchaseEntryForm({
         })()}
         confirmLabel={revertingStock ? "Revirtiendo…" : "Quitar"}
         onConfirm={async () => {
-          if (!lineToRemove || revertingStock) return;
+          if (!lineToRemove || revertingStockRef.current) return;
           const targetKey = lineToRemove.key;
+          revertingStockRef.current = true;
           setRevertingStock(true);
           try {
             const res = await revertLineAdvancedStock(targetKey, "Reversión línea retirada de compra");
@@ -4234,6 +4466,7 @@ function PurchaseEntryForm({
             setLines((prev) => prev.filter((x) => x.key !== targetKey));
             setLineToRemove(null);
           } finally {
+            revertingStockRef.current = false;
             setRevertingStock(false);
           }
         }}
@@ -4247,7 +4480,8 @@ function PurchaseEntryForm({
         description="Los artículos con existencia adelantada volverán a su existencia anterior en el inventario antes de limpiar el borrador."
         confirmLabel={revertingStock ? "Revirtiendo…" : "Descartar y revertir"}
         onConfirm={async () => {
-          if (revertingStock) return;
+          if (revertingStockRef.current) return;
+          revertingStockRef.current = true;
           setRevertingStock(true);
           try {
             clearAllAutoSaveTimers();
@@ -4270,6 +4504,7 @@ function PurchaseEntryForm({
               setClearConfirmOpen(false);
             }
           } finally {
+            revertingStockRef.current = false;
             setRevertingStock(false);
           }
         }}

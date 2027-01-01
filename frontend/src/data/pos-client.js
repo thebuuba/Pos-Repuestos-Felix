@@ -980,6 +980,7 @@ export function createPosClient() {
   let active = 0, issued = 0, latestConfirmed = 0, etag = null, disposed = false;
   let lastConfirmedSync = null;
   let reading = null;
+  let writeQueue = Promise.resolve();
   let skipInitialCache = typeof performance !== 'undefined' &&
     performance.getEntriesByType?.('navigation')?.[0]?.type === 'reload';
   let operationError = null;
@@ -1000,6 +1001,13 @@ export function createPosClient() {
     if (packet.method === 'POST' && packet.path === '/api/ventas') return true;
     // Background draft auto-saves (held sales/purchases) recover automatically so they never strand the POS.
     if (packet.method === 'PUT' && /^\/api\/(?:espera|compras-espera)\/\d+$/.test(packet.path)) return true;
+    // Background purchase catalog auto-saves (adelantoCompra) are idempotent and safe to recover automatically.
+    if ((packet.method === 'PUT' && /^\/api\/productos\/\d+$/.test(packet.path)) ||
+        (packet.method === 'POST' && packet.path === '/api/productos')) {
+      try {
+        if (JSON.parse(packet.body)?.adelantoCompra === true) return true;
+      } catch { /* ignore malformed body */ }
+    }
     return false;
   }
 
@@ -1375,8 +1383,11 @@ export function createPosClient() {
           throw cause;
         }
         if (received && received.status !== 200 && ![408, 429].includes(received.status) && received.status < 500) {
-          stopped.add(sending.id);
-          set({ recoveryIssue: { operationId: sending.id, message: cause.message } });
+          const transientContention = received.status === 409 && isAutoRecoverable(sending) && /Otra caja está usando estos datos/i.test(cause?.message || '');
+          if (!transientContention) {
+            stopped.add(sending.id);
+            set({ recoveryIssue: { operationId: sending.id, message: cause.message } });
+          }
         }
         throw uncertainError(cause, sending, remember);
       } finally {
@@ -1387,10 +1398,10 @@ export function createPosClient() {
   }
 
   function writeOperation({ method, path, payload, databaseId }) {
-    return working(async () => {
-      const { resource } = checkTarget(method, path);
+    const { resource } = checkTarget(method, path);
+    checkPayload(method, resource, payload);
+    const executeWrite = () => working(async () => {
       checkGeneration(databaseId);
-      checkPayload(method, resource, payload);
       const body = JSON.stringify({ ...payload, databaseId });
       let packet;
       try {
@@ -1419,6 +1430,9 @@ export function createPosClient() {
         if (state.inFlightOperationId === packet.id) set({ inFlightOperationId: null });
       }
     });
+    const run = writeQueue.then(executeWrite, executeWrite);
+    writeQueue = run.catch(() => {});
+    return run;
   }
 
   function retryPending() {

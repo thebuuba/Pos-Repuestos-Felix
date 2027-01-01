@@ -358,6 +358,10 @@ export function SaleDraftProvider({ children }) {
   // Checkout still waits for the shared journal; an already-sent sale stays locked.
   const locked = sending || holdBusy || !!failure?.retry;
 
+  useEffect(() => {
+    lastFailedAutoSaveRef.current = null;
+  }, [activeHoldId, runtime?.connection]);
+
   // Guardado automático inmediato en ventas en espera: cuando un cliente en espera está activo
   // en el carrito y se agrega/modifica un artículo o dato, se graba de inmediato sin esperar a F11.
   useEffect(() => {
@@ -376,6 +380,7 @@ export function SaleDraftProvider({ children }) {
       inFlight.current ||
       receipt ||
       holdBusyRef.current ||
+      runtime?.busy ||
       !runtime?.databaseId ||
       runtime?.pending ||
       runtime?.connection === "unavailable" ||
@@ -503,6 +508,7 @@ export function SaleDraftProvider({ children }) {
     holdBusy,
     runtime?.databaseId,
     runtime?.pending,
+    runtime?.busy,
     runtime?.connection,
     saveHeldSale,
   ]);

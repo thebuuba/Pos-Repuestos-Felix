@@ -548,3 +548,194 @@ test('E2E 6 nuevos puntos del dueño (v1.2.88): tecla C→Cliente con flechas, b
 
   assert.deepEqual(pageErrors, [], `Errores de página inesperados: ${pageErrors.join('; ')}`);
 });
+
+test('E2E v1.2.93 estrés autoguardado Compras: entrada rápida, edición en vuelo, venta concurrente, reducción antes de subir y recuperación ante 503', { timeout: 180_000 }, async (t) => {
+  const assetsDir = await mkdtemp(path.join(tmpdir(), 'felix-v1293-'));
+  let db, admin, pool, server, browser;
+  t.after(async () => {
+    await browser?.close();
+    if (server?.listening) await new Promise((resolve, reject) => server.close((e) => (e ? reject(e) : resolve())));
+    await Promise.all([pool?.end(), admin?.end()]);
+    await db?.stop();
+    await rm(assetsDir, { recursive: true, force: true });
+  });
+
+  await buildOperational(assetsDir);
+  db = await temporaryPostgres();
+  admin = new pg.Pool({ connectionString: db.connectionString });
+  await migrateDatabase(admin);
+  pool = new pg.Pool({ connectionString: db.connectionString, options: '-c role=pos_app' });
+  const initial = await readSnapshot(pool, 'Pruebas v1.2.93');
+  const owner = { id: randomUUID(), name: 'Dueño', role: 'dueno' };
+  const write = (urlPath, payload) =>
+    writeOperation(pool, 'POST', urlPath, { databaseId: initial.databaseId, ...payload }, randomUUID(), 'Pruebas v1.2.93', owner);
+
+  const formula = await write('/api/formulas', {
+    nombre: 'Fórmula Estrés',
+    factorCosto: '1.10',
+    recargo1: '35',
+    recargo2: '20',
+    recargo3: '20',
+  });
+  await write('/api/suplidores', { nombre: '01 SUPLIDOR ESTRES', formulaId: formula.result.id });
+  const turn = await write('/api/caja/abrir', { monto: '1000' });
+
+  const seedProducts = [
+    { codigo: 'STR-1', nombre: 'Repuesto Rápido Uno', costo: '100.0000', precio1: '180.00', precio2: '150.00', precio3: '150.00', stock: '10' },
+    { codigo: 'STR-2', nombre: 'Repuesto Rápido Dos', costo: '120.0000', precio1: '200.00', precio2: '170.00', precio3: '170.00', stock: '10' },
+    { codigo: 'STR-3', nombre: 'Repuesto Rápido Tres', costo: '140.0000', precio1: '230.00', precio2: '190.00', precio3: '190.00', stock: '10' },
+    { codigo: 'STR-4', nombre: 'Repuesto Rápido Cuatro', costo: '160.0000', precio1: '260.00', precio2: '220.00', precio3: '220.00', stock: '10' },
+    { codigo: 'STR-5', nombre: 'Repuesto Venta Concurrente', costo: '200.0000', precio1: '320.00', precio2: '270.00', precio3: '270.00', stock: '10' },
+    { codigo: 'STR-6', nombre: 'Repuesto Reducción Submit', costo: '90.0000', precio1: '160.00', precio2: '130.00', precio3: '130.00', stock: '10' },
+    { codigo: 'STR-7', nombre: 'Repuesto Recupera 503', costo: '110.0000', precio1: '190.00', precio2: '155.00', precio3: '155.00', stock: '10' },
+  ];
+  for (const p of seedProducts) {
+    await write('/api/productos', { ...p, stockMinimo: '2', gravado: false });
+  }
+
+  server = await createApp(pool, {
+    assetsDirectory: pathToFileURL(assetsDir + path.sep),
+    hosting: hostingConfig({}),
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  browser = await chromium.launch({ channel: BROWSER_CHANNEL, headless: true });
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 800 },
+    locale: 'es-DO',
+    timezoneId: 'America/Santo_Domingo',
+    reducedMotion: 'reduce',
+  });
+  const page = await context.newPage();
+  const pageErrors = [];
+  const pendingErrors = [];
+  page.on('pageerror', (err) => pageErrors.push(err.message));
+  page.on('console', (msg) => {
+    if (/Resuelve la solicitud pendiente/i.test(msg.text())) pendingErrors.push(msg.text());
+  });
+
+  let putDelayMs = 250;
+  let fail503Next = false;
+  let saw503 = false;
+  const putPayloads = [];
+  await page.route('**/api/productos/*', async (route) => {
+    if (route.request().method() !== 'PUT') return route.continue();
+    const payload = route.request().postDataJSON();
+    putPayloads.push(payload);
+    if (fail503Next && payload?.adelantoCompra === true) {
+      fail503Next = false;
+      saw503 = true;
+      return route.fulfill({ status: 503, json: { error: 'Servicio temporalmente no disponible.' } });
+    }
+    if (putDelayMs > 0) await new Promise((r) => setTimeout(r, putDelayMs));
+    return route.continue();
+  });
+
+  const addExisting = async (main, code, qty) => {
+    const codeInput = main.getByLabel('Código', { exact: true });
+    await codeInput.fill(code);
+    await codeInput.press('Enter');
+    await main.getByLabel('Cantidad', { exact: true }).fill(String(qty));
+    await main.getByRole('button', { name: 'Agregar', exact: true }).click();
+  };
+
+  await page.goto(`${baseUrl}/compras`, { waitUntil: 'networkidle' });
+  const main = page.getByRole('main');
+  await main.getByRole('combobox', { name: 'Suplidor', exact: true }).click();
+  await page.getByRole('option', { name: /01 SUPLIDOR ESTRES/ }).click();
+  await main.getByLabel('No. factura del suplidor').fill('FAC-STRESS-93');
+
+  // CASO A: Entrada rápida de 4 artículos seguidos con latencia de 250 ms en PUT /api/productos/*
+  await addExisting(main, 'STR-1', 2);
+  await addExisting(main, 'STR-2', 3);
+  await addExisting(main, 'STR-3', 4);
+  await addExisting(main, 'STR-4', 5);
+
+  for (const code of ['STR-1', 'STR-2', 'STR-3', 'STR-4']) {
+    const row = main.locator('table.purchase-lines-table tbody tr', { hasText: code });
+    await row.locator('[data-catalog-save-state="saved"]').waitFor({ state: 'visible', timeout: 10000 });
+  }
+  assert.equal(await page.getByText(/Resuelve la solicitud pendiente/i).count(), 0, 'No debe aparecer bloqueo de solicitud pendiente en entrada rápida');
+  let snap = await readSnapshot(pool, 'Pruebas v1.2.93');
+  assert.equal(snap.state.productos.find((p) => p.codigo === 'STR-1').stock, 12);
+  assert.equal(snap.state.productos.find((p) => p.codigo === 'STR-2').stock, 13);
+  assert.equal(snap.state.productos.find((p) => p.codigo === 'STR-3').stock, 14);
+  assert.equal(snap.state.productos.find((p) => p.codigo === 'STR-4').stock, 15);
+
+  // CASO B: Editar P/Mayor y Detalle mientras el autoguardado inicial sigue en vuelo (400 ms)
+  putDelayMs = 400;
+  await addExisting(main, 'STR-5', 6);
+  const str5Row = main.locator('table.purchase-lines-table tbody tr', { hasText: 'STR-5' });
+  await str5Row.waitFor();
+  await str5Row.getByLabel('P/Mayor', { exact: true }).fill('295');
+  await str5Row.getByLabel('Detalle', { exact: true }).fill('355');
+  await str5Row.locator('[data-catalog-save-state="saved"]').waitFor({ state: 'visible', timeout: 10000 });
+  snap = await readSnapshot(pool, 'Pruebas v1.2.93');
+  const str5AfterInFlight = snap.state.productos.find((p) => p.codigo === 'STR-5');
+  assert.equal(str5AfterInFlight.stock, 16, 'Edición en vuelo no debe duplicar stock');
+  assert.equal(str5AfterInFlight.precio2, 295, 'P/Mayor editado durante guardado en vuelo debe persistirse');
+  assert.equal(str5AfterInFlight.precio1, 355, 'Detalle editado durante guardado en vuelo debe persistirse');
+
+  // CASO C: Venta concurrente en otro equipo (sin polling en Compras) + edición de precio (deltaStock 0.00)
+  putDelayMs = 0;
+  const cashCustomerId = snap.state.clientes.find((c) => c.esContado).id;
+  await write('/api/ventas', {
+    cajaId: turn.result.id,
+    clienteId: cashCustomerId,
+    condicion: 'Contado',
+    metodoPago: 'efectivo',
+    tipoComprobante: 'B02',
+    versionConfiguracion: snap.state.configuracion.version,
+    items: [{ productoId: str5AfterInFlight.id, versionProducto: str5AfterInFlight.version, nivelPrecio: 'precio1', cantidad: '1' }],
+  });
+  await str5Row.getByLabel('Detalle', { exact: true }).fill('365');
+  await str5Row.locator('[data-catalog-save-state="saved"]').waitFor({ state: 'visible', timeout: 10000 });
+  snap = await readSnapshot(pool, 'Pruebas v1.2.93');
+  const str5AfterConcurrent = snap.state.productos.find((p) => p.codigo === 'STR-5');
+  assert.equal(str5AfterConcurrent.stock, 15, 'Edición de solo precio con venta concurrente no debe sobrescribir stock (16 - 1 = 15)');
+  assert.equal(str5AfterConcurrent.precio1, 365, 'Detalle 365 debe guardarse aunque el producto cambiara de versión');
+  assert.ok(putPayloads.some((p) => p.codigo === 'STR-5' && p.deltaStock === '0.00' && p.adelantoCompra === true),
+    'Edición de solo precio desde Compras debe enviar deltaStock 0.00 y adelantoCompra true');
+
+  // CASO E: Caída transitoria 503 en autoguardado con adelantoCompra: true se autorrecupera sin bloquear
+  fail503Next = true;
+  await addExisting(main, 'STR-7', 3);
+  const str7Row = main.locator('table.purchase-lines-table tbody tr', { hasText: 'STR-7' });
+  await str7Row.locator('[data-catalog-save-state="saved"]').waitFor({ state: 'visible', timeout: 12000 });
+  assert.equal(saw503, true, 'La prueba debe haber simulado un 503 real');
+  snap = await readSnapshot(pool, 'Pruebas v1.2.93');
+  assert.equal(snap.state.productos.find((p) => p.codigo === 'STR-7').stock, 13, 'STR-7 debe quedar en stock 13 tras recuperarse del 503');
+
+  // CASO D: Reducir cantidad (6 -> 4) e inmediatamente pulsar "Subir factura al inventario" antes del debounce de 750 ms
+  await addExisting(main, 'STR-6', 6);
+  const str6Row = main.locator('table.purchase-lines-table tbody tr', { hasText: 'STR-6' });
+  await str6Row.locator('[data-catalog-save-state="saved"]').waitFor({ state: 'visible', timeout: 10000 });
+  await str6Row.getByLabel('Cantidad de la línea').fill('4');
+  await main.getByRole('button', { name: 'Subir factura al inventario' }).click();
+  await page.getByText(/Compra FAC-STRESS-93 subida al inventario/).waitFor({ timeout: 10000 });
+
+  const finalSnap = await readSnapshot(pool, 'Pruebas v1.2.93');
+  assert.equal(finalSnap.state.productos.find((p) => p.codigo === 'STR-1').stock, 12);
+  assert.equal(finalSnap.state.productos.find((p) => p.codigo === 'STR-2').stock, 13);
+  assert.equal(finalSnap.state.productos.find((p) => p.codigo === 'STR-3').stock, 14);
+  assert.equal(finalSnap.state.productos.find((p) => p.codigo === 'STR-4').stock, 15);
+  assert.equal(finalSnap.state.productos.find((p) => p.codigo === 'STR-5').stock, 15);
+  assert.equal(finalSnap.state.productos.find((p) => p.codigo === 'STR-6').stock, 14, 'Stock de STR-6 tras bajar 6 -> 4 al subir factura debe ser exacto (10 + 4 = 14)');
+  assert.equal(finalSnap.state.productos.find((p) => p.codigo === 'STR-7').stock, 13);
+
+  // Verificar integridad completa de respaldo/restauración
+  const backupData = await readSnapshot(pool, 'Pruebas v1.2.93', true);
+  const restoreRes = await writeOperation(
+    pool,
+    'POST',
+    '/api/restore',
+    { databaseId: finalSnap.databaseId, revision: finalSnap.revision, backup: backupData },
+    randomUUID(),
+    'Pruebas v1.2.93',
+    owner,
+  );
+  assert.equal(restoreRes.state.productos.find((p) => p.codigo === 'STR-6').stock, 14);
+  assert.deepEqual(pendingErrors, [], `No deben ocurrir errores de solicitud pendiente: ${pendingErrors.join('; ')}`);
+  assert.deepEqual(pageErrors, [], `Errores de página inesperados: ${pageErrors.join('; ')}`);
+});

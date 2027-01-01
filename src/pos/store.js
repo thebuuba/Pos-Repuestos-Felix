@@ -1767,7 +1767,6 @@ async function purchase(client, body, occurredAt, context = {}) {
     const quantity = quantityUnits(item.cantidad, 'la cantidad', 0.01);
     const hasStockAdvance = Object.hasOwn(item, 'stockAdelantado') && item.stockAdelantado !== undefined && item.stockAdelantado !== null && item.stockAdelantado !== '';
     const stockAdvance = hasStockAdvance ? quantityUnits(item.stockAdelantado, 'la existencia adelantada') : 0n;
-    if (stockAdvance > quantity) fail('La existencia adelantada no puede superar la cantidad de la línea.');
     const cost = costUnits(item.costo, 'el costo');
     const hasReference = Object.hasOwn(item, 'referencia') && item.referencia !== undefined && item.referencia !== null;
     const reference = hasReference ? text(item.referencia, 'la referencia', false) : '';
@@ -1794,14 +1793,21 @@ async function purchase(client, body, occurredAt, context = {}) {
   const stocks = new Map(products.map(p => [p.codigo, quantityUnits(p.stock, 'las existencias')]));
   for (const line of lines) {
     const product = byCode.get(line.code);
+    if (!product && line.stockAdvance > 0n)
+      fail('Un artículo nuevo no puede incluir existencia adelantada previa.');
     if (line.expected === null && product && !product.activo)
       fail(`El código «${line.code}» pertenece a un artículo inactivo. Revisa esa línea en Inventario.`, 409);
     if ((line.expected === null && product) || (line.expected &&
-        (!product?.activo || number(product.id) !== line.expected.id || number(product.version) !== line.expected.version))) {
+        (!product?.activo || number(product.id) !== line.expected.id ||
+         (line.stockAdvance === 0n && number(product.version) !== line.expected.version)))) {
       fail(`El artículo «${line.code}» cambió. Revisa sus datos actuales antes de confirmar la compra.`, 409);
     }
-    const stock = (stocks.get(line.code) ?? 0n) + (line.quantity - line.stockAdvance);
-    stocks.set(line.code, quantityUnits(quantityText(stock), 'las existencias'));
+    const prevStock = stocks.get(line.code) ?? 0n;
+    const nextStock = prevStock + (line.quantity - line.stockAdvance);
+    if (nextStock < 0n) {
+      fail(`No se puede reducir la existencia adelantada de «${line.code}» porque ya se vendieron unidades (existencia actual: ${quantityText(prevStock)}).`, 409);
+    }
+    stocks.set(line.code, quantityUnits(quantityText(nextStock), 'las existencias'));
   }
   let closedHoldPurchaseId = null;
   if (body.esperaCompraId !== undefined && body.esperaCompraId !== null) {
@@ -1850,14 +1856,21 @@ async function purchase(client, body, occurredAt, context = {}) {
         VALUES($1,$2,$3,$4::date,$5,$6,$7,COALESCE($8::timestamptz,clock_timestamp())) RETURNING id`,
         [supplier.id, supplier.nombre, invoice, purchaseDate, money(total), condition, dueDate, occurredAt ?? null])).rows[0];
   for (const line of lines) {
+    const existingProduct = byCode.get(line.code);
     const netStockDelta = line.quantity - line.stockAdvance;
-    const product = (await client.query(`INSERT INTO productos(codigo,nombre,costo,precio1,precio2,precio3,stock,referencia,stock_minimo)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
-      ON CONFLICT (codigo) DO UPDATE SET nombre=EXCLUDED.nombre,costo=EXCLUDED.costo,precio1=EXCLUDED.precio1,precio2=EXCLUDED.precio2,precio3=EXCLUDED.precio3,
-      stock=productos.stock+EXCLUDED.stock,
-      referencia=CASE WHEN $10::boolean THEN EXCLUDED.referencia ELSE productos.referencia END,
-      stock_minimo=CASE WHEN $11::boolean THEN EXCLUDED.stock_minimo ELSE productos.stock_minimo END,
-      activo=true,version=productos.version+1,actualizado_en=now() RETURNING id,stock`, [line.code, line.name, ...line.amounts, quantityText(netStockDelta), line.reference, line.minStock, line.hasReference, line.hasMinStock])).rows[0];
+    const product = existingProduct
+      ? (await client.query(`UPDATE productos SET nombre=$2,costo=$3,precio1=$4,precio2=$5,precio3=$6,
+          stock=productos.stock+$7,
+          referencia=CASE WHEN $8::boolean THEN $9 ELSE productos.referencia END,
+          stock_minimo=CASE WHEN $10::boolean THEN $11 ELSE productos.stock_minimo END,
+          activo=true,version=productos.version+1,actualizado_en=now()
+          WHERE id=$1 RETURNING id,stock`, [existingProduct.id, line.name, ...line.amounts, quantityText(netStockDelta), line.hasReference, line.reference, line.hasMinStock, line.minStock])).rows[0]
+      : (await client.query(`INSERT INTO productos(codigo,nombre,costo,precio1,precio2,precio3,stock,referencia,stock_minimo)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
+          RETURNING id,stock`, [line.code, line.name, ...line.amounts, quantityText(netStockDelta), line.reference, line.minStock])).rows[0];
+    if (!existingProduct) {
+      byCode.set(line.code, { id: product.id, activo: true, version: 1, codigo: line.code, stock: product.stock });
+    }
     const detail = (await client.query(`INSERT INTO compra_detalles(compra_id,producto_id,codigo,nombre,cantidad,costo,precio1,precio2,precio3,total)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`, [header.id, product.id, line.code, line.name, quantityText(line.quantity), ...line.amounts, money(line.total)])).rows[0];
     const finalStock = quantityUnits(product.stock, 'las existencias');

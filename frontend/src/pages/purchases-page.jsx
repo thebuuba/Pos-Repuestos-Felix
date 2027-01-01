@@ -20,7 +20,7 @@ import { BarcodeLabelsDialog } from "../components/pos/barcode-labels-dialog.jsx
 import { ProductFormSheet } from "../components/pos/product-form-sheet.jsx";
 import { PinUnlockBadge, isInlineStockPinCandidate, usePinAuthorization } from "../components/pos/pin-auth-dialog.jsx";
 import { getCachedEditPin } from "../data/pin-session.js";
-import { cents, decimalUnits } from "../../../src/pos/operation-fields.js";
+import { cents, costUnits, decimalUnits, quantityUnits, signedQuantityUnits } from "../../../src/pos/operation-fields.js";
 import { needsRestock } from "../components/pos/inventory-table.jsx";
 import { buildRestockIntelligence, summarizeRestockCounts } from "../data/restock-intelligence.js";
 import { rememberProductListPrice } from "../data/purchase-list-price-cache.js";
@@ -84,12 +84,25 @@ function PurchasesPage() {
     const latest = !isCreate && product?.id != null
       ? (productsRef.current.find((p) => p.id === product.id) ?? product)
       : product;
-    const p1 = String(changes.p1 ?? latest?.pricesExact?.p1 ?? latest?.prices?.p1 ?? "");
-    const p2 = String(changes.p2 ?? latest?.pricesExact?.p2 ?? latest?.prices?.p2 ?? p1);
-    const cost = String(changes.cost ?? latest?.costExact ?? latest?.cost ?? "");
-    const minStock = changes.minStock !== undefined && String(changes.minStock).trim() !== ""
-      ? Number(changes.minStock)
-      : Number(latest?.minStock ?? 0);
+    const normalizeUnit = (value, fallback, label) => {
+      const candidate = value !== undefined && value !== null && String(value).trim() !== ""
+        ? String(value).trim()
+        : String(fallback ?? "").trim();
+      if (!candidate) return "";
+      try { return decimalUnits(costUnits(candidate, label), 4); }
+      catch { return candidate; }
+    };
+    const normalizeQty = (value, fallback, label) => {
+      const candidate = value !== undefined && value !== null && String(value).trim() !== ""
+        ? String(value).trim()
+        : String(fallback ?? "0").trim();
+      try { return Number(decimalUnits(quantityUnits(candidate, label), 2)); }
+      catch { return Number(fallback ?? 0) || 0; }
+    };
+    const p1 = normalizeUnit(changes.p1, latest?.pricesExact?.p1 ?? latest?.prices?.p1, "el precio 1");
+    const p2 = normalizeUnit(changes.p2, latest?.pricesExact?.p2 ?? latest?.prices?.p2 ?? p1, "el precio 2");
+    const cost = normalizeUnit(changes.cost, latest?.costExact ?? latest?.cost, "el costo");
+    const minStock = normalizeQty(changes.minStock, latest?.minStock ?? 0, "la existencia mínima");
     const reference = changes.reference !== undefined ? String(changes.reference).trim() : (latest?.reference ?? "");
     const code = isCreate ? String(changes.code ?? "").trim() : latest.code;
     const name = changes.name !== undefined && String(changes.name).trim() !== ""
@@ -98,9 +111,21 @@ function PurchasesPage() {
     const category = changes.category !== undefined
       ? String(changes.category).trim()
       : (isCreate ? "" : (latest.category ?? ""));
-    const hasDeltaStock = !isCreate && changes.deltaStock !== undefined && changes.deltaStock !== null && String(changes.deltaStock).trim() !== '' && Number(changes.deltaStock) !== 0;
-    const initialStock = isCreate && changes.initialStock !== undefined && changes.initialStock !== null && String(changes.initialStock).trim() !== ''
-      ? Number(changes.initialStock)
+    const fromPurchase = Boolean(changes.fromPurchase);
+    const rawDelta = !isCreate && changes.deltaStock !== undefined && changes.deltaStock !== null && String(changes.deltaStock).trim() !== ""
+      ? String(changes.deltaStock).trim()
+      : null;
+    const deltaStockUnits = rawDelta !== null ? (() => {
+      try { return signedQuantityUnits(rawDelta, "el cambio de existencia"); }
+      catch { return null; }
+    })() : null;
+    const hasNonZeroDelta = deltaStockUnits !== null ? deltaStockUnits !== 0n : (rawDelta !== null && Number(rawDelta) !== 0);
+    const usePurchaseAdvance = !isCreate && (fromPurchase || hasNonZeroDelta);
+    const deltaStockStr = usePurchaseAdvance
+      ? (deltaStockUnits !== null ? decimalUnits(deltaStockUnits, 2) : (rawDelta ?? "0.00"))
+      : null;
+    const initialStock = isCreate
+      ? normalizeQty(changes.initialStock, 0, "la existencia inicial")
       : 0;
     const payload = {
       databaseId: latest?.databaseId ?? runtime?.databaseId,
@@ -113,13 +138,18 @@ function PurchasesPage() {
       category,
       location: isCreate ? String(changes.location ?? "").trim() : (latest.location ?? ""),
       cost,
-      ...(hasDeltaStock
+      ...(usePurchaseAdvance
         ? {
-            deltaStock: String(changes.deltaStock).trim(),
+            deltaStock: deltaStockStr,
             purchaseAdvance: true,
-            adjustmentReason: changes.adjustmentReason || (Number(changes.deltaStock) > 0 ? "Adelanto compra en curso" : "Reversión adelanto compra en curso"),
+            ...(hasNonZeroDelta ? {
+              adjustmentReason: changes.adjustmentReason || (Number(deltaStockStr) > 0 ? "Adelanto compra en curso" : "Reversión adelanto compra en curso"),
+            } : {}),
           }
-        : { stock: isCreate ? initialStock : latest.stock }),
+        : {
+            stock: isCreate ? initialStock : latest.stock,
+            ...(isCreate && fromPurchase ? { purchaseAdvance: true } : {}),
+          }),
       minStock,
       notifyMinStock: isCreate ? true : latest.notifyMinStock !== false,
       taxable: isCreate ? true : latest.taxable,
@@ -168,7 +198,7 @@ function PurchasesPage() {
           altCodes: isCreate ? [] : (latest.altCodes ?? []),
           name,
           category,
-          stock: isCreate ? initialStock : (hasDeltaStock ? Number(((Number(latest.stock) || 0) + Number(changes.deltaStock)).toFixed(2)) : latest.stock),
+          stock: isCreate ? initialStock : (usePurchaseAdvance ? Number(((Number(latest.stock) || 0) + Number(deltaStockStr)).toFixed(2)) : latest.stock),
           minStock,
           cost: Number(cost),
           costExact: cost,
