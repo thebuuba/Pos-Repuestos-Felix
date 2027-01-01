@@ -288,25 +288,28 @@ test('E2E 6 nuevos puntos del dueño (v1.2.88): tecla C→Cliente con flechas, b
   await page.waitForFunction(() => document.activeElement?.matches('[data-shortcut-search="true"]'));
 
   // =========================================================================
-  // PUNTO 3: En Cuentas por cobrar, buscar cliente sin deuda lo muestra y dice "Cliente sin deuda"
+  // PUNTO 3: En Cuentas por cobrar, buscar cliente sin deuda lo muestra en la tabla normal (no aparte debajo) y dice "Cliente sin deuda"
   // =========================================================================
   const cxcSearch = page.locator('main [data-shortcut-search="true"]');
   await cxcSearch.fill('rodriges ana');
-  const debtFreeBox = page.locator('[data-testid="cxc-debt-free-results"]');
-  await debtFreeBox.waitFor({ state: 'visible' });
-  const anaText = await debtFreeBox.innerText();
-  assert.match(anaText, /Ana María Rodríguez/, `Debe mostrar el cliente buscado: ${anaText}`);
+  const anaRow = page.locator('table tbody tr[data-debt-free-party]', { hasText: 'Ana María Rodríguez' });
+  await anaRow.waitFor({ state: 'visible' });
+  assert.equal(await page.locator('[data-testid="cxc-debt-free-results"]').count(), 0, 'No debe haber un recuadro separado debajo para clientes sin deuda');
+  const anaText = await anaRow.innerText();
+  assert.match(anaText, /Ana María Rodríguez/, `Debe mostrar el cliente buscado dentro de la tabla normal: ${anaText}`);
   assert.match(anaText, /Cliente sin deuda/, `Debe indicar explícitamente "Cliente sin deuda": ${anaText}`);
   if (EVIDENCE_DIR) await page.screenshot({ path: path.join(EVIDENCE_DIR, '02-cxc-cliente-sin-deuda-1280.png'), animations: 'disabled' });
 
-  // Buscar "Carlos": muestra factura pendiente de Carlos Mecánica Express Y además a Carlos Limpio Taller como "Cliente sin deuda"
+  // Buscar "Carlos": muestra factura pendiente de Carlos Mecánica Express Y a Carlos Limpio Taller como "Cliente sin deuda" en la MISMA tabla normal
   await cxcSearch.fill('Carlos');
-  await page.locator('table tbody tr', { hasText: 'Carlos Mecánica Express' }).waitFor();
-  await debtFreeBox.waitFor({ state: 'visible' });
-  const carlosMixedText = await debtFreeBox.innerText();
-  assert.match(carlosMixedText, /Carlos Limpio Taller/, `Debe listar también al Carlos sin deuda: ${carlosMixedText}`);
-  assert.match(carlosMixedText, /Cliente sin deuda/);
-  assert.ok(!carlosMixedText.includes('Carlos Mecánica Express'), 'No debe marcar como sin deuda al Carlos que sí tiene factura pendiente');
+  const carlosDebtRow = page.locator('table tbody tr', { hasText: 'Carlos Mecánica Express' });
+  const carlosFreeRow = page.locator('table tbody tr[data-debt-free-party]', { hasText: 'Carlos Limpio Taller' });
+  await carlosDebtRow.waitFor({ state: 'visible' });
+  await carlosFreeRow.waitFor({ state: 'visible' });
+  assert.equal(await page.locator('[data-testid="cxc-debt-free-results"]').count(), 0, 'No debe haber sección aparte debajo de la tabla');
+  const carlosFreeText = await carlosFreeRow.innerText();
+  assert.match(carlosFreeText, /Cliente sin deuda/);
+  assert.equal(await page.locator('table tbody tr[data-debt-free-party]', { hasText: 'Carlos Mecánica Express' }).count(), 0, 'No debe marcar como sin deuda al Carlos que sí tiene factura pendiente');
   if (EVIDENCE_DIR) await page.screenshot({ path: path.join(EVIDENCE_DIR, '03-cxc-mixto-con-y-sin-deuda-1280.png'), animations: 'disabled' });
 
   // =========================================================================
@@ -375,28 +378,38 @@ test('E2E 6 nuevos puntos del dueño (v1.2.88): tecla C→Cliente con flechas, b
   const pRow = main.locator('table.purchase-lines-table tbody tr').first();
   await pRow.waitFor();
 
-  // Esperar guardado automático tras agregar la línea con cambios -> BD ya refleja Mínimo=9 y Costo=120 sin sumar stock todavía
-  await page.waitForTimeout(350);
+  // Esperar guardado automático tras agregar la línea con cambios -> muestra señal "Guardado" (sin botón manual) y persiste en BD
+  assert.equal(await pRow.locator('.purchase-quick-save-btn').count(), 0, 'No debe mostrar botón manual de guardar en artículo existente');
+  await pRow.locator('[data-catalog-save-state="saved"]').waitFor({ state: 'visible', timeout: 5000 });
   const snapAfterAdd = await readSnapshot(pool, 'Pruebas v1.2.88');
   const txAfterAdd = snapAfterAdd.state.productos.find((p) => p.codigo === 'TX-2289');
   assert.equal(txAfterAdd.stock, 5, 'El auto-guardado de cambios NO debe sumar el stock antes de subir la factura');
   assert.equal(txAfterAdd.stockMinimo, 9, 'El mínimo cambiado al agregar debe guardarse en el catálogo');
   assert.equal(txAfterAdd.costo, 120, 'El costo cambiado al agregar debe guardarse en el catálogo');
 
-  // Ahora editar P/Mayor (140 -> 165) y Detalle (180 -> 215) en la fila y pulsar Enter en Detalle (sale de la fila) sin tocar el botón disquete
+  // Ahora editar P/Mayor (140 -> 165) y Detalle (180 -> 215) en la fila SIN salir de la fila ni tocar botón:
+  // debe autoguardarse tras el debounce y encender la señal "Guardado" al lado
   await pRow.getByLabel('P/Mayor', { exact: true }).fill('165');
   await pRow.getByLabel('Detalle', { exact: true }).fill('215');
-  await pRow.getByLabel('Detalle', { exact: true }).press('Enter');
+  assert.equal(await pRow.locator('.purchase-quick-save-btn').count(), 0, 'No debe aparecer botón manual al editar artículo existente');
+  const savedBadge = pRow.locator('[data-catalog-save-state="saved"]');
+  await savedBadge.waitFor({ state: 'visible', timeout: 5000 });
+  assert.match(await savedBadge.innerText(), /Guardado/);
+  if (EVIDENCE_DIR) await page.screenshot({ path: path.join(EVIDENCE_DIR, '07-compras-autoguardado-guardado-1280.png'), animations: 'disabled' });
 
-  // Confirmar que el foco volvió a Código y que los nuevos precios quedaron persistidos en PostgreSQL automáticamente
-  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Código');
-  await page.waitForTimeout(350);
   const snapAfterRowEdit = await readSnapshot(pool, 'Pruebas v1.2.88');
   const txAfterRowEdit = snapAfterRowEdit.state.productos.find((p) => p.codigo === 'TX-2289');
   assert.equal(txAfterRowEdit.stock, 5, 'El stock sigue intacto hasta subir la factura');
   assert.equal(txAfterRowEdit.precio2, 165, 'P/Mayor editado en la fila debe guardarse automáticamente en el catálogo');
   assert.equal(txAfterRowEdit.precio1, 215, 'Detalle editado en la fila debe guardarse automáticamente en el catálogo');
   assert.equal(snapAfterRowEdit.state.compras.length, 0, 'La factura aún no se ha subido');
+
+  // Comprobar en Punto de venta (/ventas) que TX-2289 ya refleja de una vez el precio nuevo (215) y está listo para vender
+  await page.goto(`${baseUrl}/ventas`, { waitUntil: 'networkidle' });
+  await page.locator('[data-sale-search]').fill('TX-2289');
+  const txSaleResult = page.locator('.sale-search-result', { hasText: 'TX-2289' }).first();
+  await txSaleResult.waitFor({ state: 'visible' });
+  assert.match(await txSaleResult.innerText(), /215/, 'Ventas debe mostrar de inmediato el precio Detalle 215 recién guardado desde Compras');
 
   // Comprobar en Inventario (Catálogo de artículos) que los cambios ya aparecen actualizados
   await page.goto(`${baseUrl}/inventario`, { waitUntil: 'networkidle' });
@@ -408,8 +421,24 @@ test('E2E 6 nuevos puntos del dueño (v1.2.88): tecla C→Cliente con flechas, b
   assert.match(txInvText, /\b165\b/, `Inventario debe mostrar P/Mayor 165: ${txInvText}`);
   assert.match(txInvText, /\b215\b/, `Inventario debe mostrar Detalle 215: ${txInvText}`);
 
-  // Volver a Compras (el borrador sigue vivo) y subir la factura final -> sin conflicto de versión, suma +6 exactamente una vez (5 -> 11)
+  // Volver a Compras (el borrador sigue vivo), probar captura 13" (1093×640) con señal Guardado y subir factura final
+  await page.setViewportSize({ width: 1093, height: 640 });
   await page.goto(`${baseUrl}/compras`, { waitUntil: 'networkidle' });
+  const pRow1093 = page.locator('table.purchase-lines-table tbody tr').first();
+  await pRow1093.waitFor();
+  await pRow1093.getByLabel('Detalle', { exact: true }).fill('220');
+  await pRow1093.locator('[data-catalog-save-state="saved"]').waitFor({ state: 'visible', timeout: 5000 });
+  const compras1093Metrics = await page.evaluate(() => {
+    const scrollBox = document.querySelector('.purchase-lines-scroll');
+    return {
+      pageOverflow: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - window.innerWidth,
+      tableOverflow: scrollBox ? scrollBox.scrollWidth - scrollBox.clientWidth : 0,
+    };
+  });
+  assert.ok(compras1093Metrics.pageOverflow <= 0, `Compras 1093×640 con señal Guardado sin desbordamiento de página: ${compras1093Metrics.pageOverflow}px`);
+  assert.ok(compras1093Metrics.tableOverflow <= 0, `Compras 1093×640 con señal Guardado sin recorte horizontal interno de iconos: ${compras1093Metrics.tableOverflow}px`);
+  if (EVIDENCE_DIR) await page.screenshot({ path: path.join(EVIDENCE_DIR, '08-compras-guardado-1093x640-light.png'), animations: 'disabled' });
+
   await page.getByRole('button', { name: 'Subir factura al inventario' }).click();
   await page.getByText(/Compra FAC-AUTO-88 subida al inventario/).waitFor();
   const snapFinal = await readSnapshot(pool, 'Pruebas v1.2.88');
@@ -418,7 +447,7 @@ test('E2E 6 nuevos puntos del dueño (v1.2.88): tecla C→Cliente con flechas, b
   assert.equal(txFinal.stockMinimo, 9);
   assert.equal(txFinal.costo, 120);
   assert.equal(txFinal.precio2, 165);
-  assert.equal(txFinal.precio1, 215);
+  assert.equal(txFinal.precio1, 220);
 
   // =========================================================================
   // AUDITORÍA VISUAL 13 PULGADAS (1093×640 claro y oscuro) + MÓVIL (390×844)
@@ -426,7 +455,7 @@ test('E2E 6 nuevos puntos del dueño (v1.2.88): tecla C→Cliente con flechas, b
   await page.setViewportSize({ width: 1093, height: 640 });
   await page.goto(`${baseUrl}/cuentas-por-cobrar`, { waitUntil: 'networkidle' });
   await page.locator('main [data-shortcut-search="true"]').fill('Ana');
-  await page.locator('[data-testid="cxc-debt-free-results"]').waitFor();
+  await page.locator('table tbody tr[data-debt-free-party]', { hasText: 'Ana María Rodríguez' }).waitFor();
   const cxc1093Overflow = await page.evaluate(() => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - window.innerWidth);
   assert.ok(cxc1093Overflow <= 0, `CxC 1093×640 sin desbordamiento: ${cxc1093Overflow}px`);
   if (EVIDENCE_DIR) await page.screenshot({ path: path.join(EVIDENCE_DIR, '04-cxc-sin-deuda-1093x640-light.png'), animations: 'disabled' });
@@ -460,7 +489,7 @@ test('E2E 6 nuevos puntos del dueño (v1.2.88): tecla C→Cliente con flechas, b
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${baseUrl}/cuentas-por-cobrar`, { waitUntil: 'networkidle' });
   await page.locator('main [data-shortcut-search="true"]').fill('Ana');
-  await page.locator('[data-testid="cxc-debt-free-results"]').waitFor();
+  await page.locator('table tbody tr[data-debt-free-party]', { hasText: 'Ana María Rodríguez' }).waitFor();
   const mobileOverflow = await page.evaluate(() => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - window.innerWidth);
   assert.ok(mobileOverflow <= 0, `CxC móvil 390×844 sin desbordamiento: ${mobileOverflow}px`);
 

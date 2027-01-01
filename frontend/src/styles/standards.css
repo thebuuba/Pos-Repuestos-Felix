@@ -2163,6 +2163,9 @@ label {
   .purchase-col-price {
     min-width: 82px;
   }
+  .purchase-price-cell {
+    min-width: 82px;
+  }
   .purchase-lines-table th,
   .purchase-lines-table td {
     padding-left: 4px;
@@ -2179,6 +2182,78 @@ label {
   .purchase-price-suggestion {
     font-size: 10px;
     padding: 0 5px;
+  }
+  .purchase-catalog-status {
+    height: 26px;
+    padding-left: 6px;
+    padding-right: 6px;
+    font-size: 10.5px;
+  }
+  .purchase-row-icon-btn {
+    width: 28px;
+    height: 28px;
+  }
+}
+@media (min-width: 1024px) and (max-width: 1220px) {
+  .purchase-col-article {
+    min-width: 144px;
+  }
+  .purchase-list-search {
+    min-width: 96px;
+    max-width: 144px;
+  }
+  .purchase-col-qty {
+    width: 46px;
+    min-width: 44px;
+    padding-left: 4px;
+    padding-right: 4px;
+  }
+  .purchase-col-min {
+    width: 44px;
+    min-width: 42px;
+    padding-left: 4px;
+    padding-right: 4px;
+  }
+  .purchase-col-money {
+    width: 72px;
+    min-width: 68px;
+    padding-left: 5px;
+    padding-right: 5px;
+  }
+  .purchase-col-price {
+    min-width: 72px;
+    padding-left: 5px;
+    padding-right: 5px;
+  }
+  .purchase-price-cell {
+    min-width: 72px;
+  }
+  .purchase-lines-table th,
+  .purchase-lines-table td {
+    padding-left: 3px;
+    padding-right: 3px;
+  }
+  .purchase-lines-table th:first-child,
+  .purchase-lines-table td:first-child {
+    padding-left: 8px;
+  }
+  .purchase-lines-table th:last-child,
+  .purchase-lines-table td:last-child {
+    padding-right: 6px;
+  }
+  .purchase-price-suggestion {
+    font-size: 9.5px;
+    padding: 0 4px;
+  }
+  .purchase-catalog-status {
+    height: 24px;
+    padding-left: 5px;
+    padding-right: 5px;
+    font-size: 10px;
+  }
+  .purchase-row-icon-btn {
+    width: 26px;
+    height: 26px;
   }
 }
 .purchase-subtotal-cell {

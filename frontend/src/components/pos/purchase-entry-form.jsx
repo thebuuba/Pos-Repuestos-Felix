@@ -456,10 +456,14 @@ function PurchaseEntryForm({
   }, []);
   const editableEntryProduct = match ?? altCodeOwner ?? null;
   const [savingCatalogKey, setSavingCatalogKey] = useState(null);
+  const [pendingCatalogSaveKeys, setPendingCatalogSaveKeys] = useState(() => new Set());
+  const [savedCatalogKeys, setSavedCatalogKeys] = useState(() => new Set());
+  const [failedCatalogKeys, setFailedCatalogKeys] = useState(() => new Set());
   const [pinSessionTick, setPinSessionTick] = useState(0);
   const autoSaveCatalogRef = useRef(Promise.resolve());
   const autoSaveTimersRef = useRef(new Map());
   const editedCatalogLineKeysRef = useRef(new Set());
+  const lineEditSeqRef = useRef(new Map());
   const autoSavingProductIdsRef = useRef(new Set());
   const savedCatalogVersionsRef = useRef(new Map());
   const pricedLinesRef = useRef([]);
@@ -485,6 +489,17 @@ function PurchaseEntryForm({
   }, []);
   const pinLockedForAutoSave = Boolean(pinProtected && !getCachedEditPin());
   void pinSessionTick;
+  const updateKeySet = (setter, key, present) => {
+    if (!key) return;
+    setter((prev) => {
+      const has = prev.has(key);
+      if (present ? has : !has) return prev;
+      const next = new Set(prev);
+      if (present) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  };
   const canSilentAutoSaveCatalog = ({ ignoreOpenModal = false, ignoreHoldBusy = false } = {}) => {
     if (!onQuickSaveProduct || lockedRef.current || inFlight.current || (!ignoreHoldBusy && holdBusyRef.current)) return false;
     if (runtimeRef.current?.pending || runtimeRef.current?.connection === "unavailable") return false;
@@ -498,12 +513,29 @@ function PurchaseEntryForm({
       window.clearTimeout(timer);
       autoSaveTimersRef.current.delete(lineKey);
     }
+    updateKeySet(setPendingCatalogSaveKeys, lineKey, false);
   };
   const clearAllAutoSaveTimers = () => {
     for (const timer of autoSaveTimersRef.current.values()) {
       window.clearTimeout(timer);
     }
     autoSaveTimersRef.current.clear();
+    setPendingCatalogSaveKeys((prev) => (prev.size === 0 ? prev : new Set()));
+  };
+  const clearLineCatalogStatus = (lineKey) => {
+    if (!lineKey) return;
+    cancelAutoSaveTimer(lineKey);
+    editedCatalogLineKeysRef.current.delete(lineKey);
+    lineEditSeqRef.current.delete(lineKey);
+    updateKeySet(setSavedCatalogKeys, lineKey, false);
+    updateKeySet(setFailedCatalogKeys, lineKey, false);
+  };
+  const clearAllCatalogStatuses = () => {
+    clearAllAutoSaveTimers();
+    editedCatalogLineKeysRef.current.clear();
+    lineEditSeqRef.current.clear();
+    setSavedCatalogKeys((prev) => (prev.size === 0 ? prev : new Set()));
+    setFailedCatalogKeys((prev) => (prev.size === 0 ? prev : new Set()));
   };
   const flushAutoSaveCatalog = async () => {
     clearAllAutoSaveTimers();
@@ -514,8 +546,16 @@ function PurchaseEntryForm({
     if (updated.id != null && updated.version != null) {
       savedCatalogVersionsRef.current.set(updated.id, updated.version);
     }
-    if (options.lineKey) {
+    const seqMatches =
+      !options.lineKey ||
+      options.expectedEditSeq === undefined ||
+      (lineEditSeqRef.current.get(options.lineKey) || 0) === options.expectedEditSeq;
+    if (options.lineKey && seqMatches) {
       editedCatalogLineKeysRef.current.delete(options.lineKey);
+      updateKeySet(setFailedCatalogKeys, options.lineKey, false);
+      if (options.markSaved !== false) {
+        updateKeySet(setSavedCatalogKeys, options.lineKey, true);
+      }
     }
     const nextCatalog = catalogFields(updated);
     const prevCode = String(options.previousCode ?? product?.code ?? "").trim();
@@ -600,7 +640,7 @@ function PurchaseEntryForm({
     });
     setError(null);
   };
-  const enqueueAutoSaveLine = (lineKey, { notify = true, ignoreOpenModal = false, ignoreHoldBusy = false } = {}) => {
+  const enqueueAutoSaveLine = (lineKey, { notify = false, ignoreOpenModal = false, ignoreHoldBusy = false } = {}) => {
     if (!lineKey) return Promise.resolve();
     cancelAutoSaveTimer(lineKey);
     const run = autoSaveCatalogRef.current.catch(() => {}).then(async () => {
@@ -608,6 +648,7 @@ function PurchaseEntryForm({
       const row = pricedLinesRef.current.find((r) => r.key === lineKey);
       if (!row || !row.existing || row.error || row.changed || !row.catalogDirty) return;
       if (!editedCatalogLineKeysRef.current.has(lineKey)) return;
+      const startSeq = lineEditSeqRef.current.get(lineKey) || 0;
       const latestExisting =
         productsByIdRef.current.get(row.existing.id) ??
         productsByCodeRef.current.get(row.code) ??
@@ -645,6 +686,8 @@ function PurchaseEntryForm({
         flushSync(() => {
           applyUpdatedCatalogProduct(latestExisting, updated, {
             lineKey,
+            expectedEditSeq: startSeq,
+            markSaved: true,
             previousCode: row.code,
             preserveListPrice: keepExpr.isExpression && !keepExpr.error ? rawList : undefined,
             preserveUserDraft: true,
@@ -661,10 +704,11 @@ function PurchaseEntryForm({
       } catch (cause) {
         if (cause?.cancelled) return;
         if (cause?.code !== "PIN_REQUIRED" && cause?.code !== "PIN_INVALID") {
+          updateKeySet(setFailedCatalogKeys, lineKey, true);
           ue.warning(`Pendiente de guardar en catálogo · ${row.code}`, {
             id: "purchase-catalog-autosave",
             duration: 3200,
-            description: cause?.message || "Usa el botón Guardar de la fila o sube la factura.",
+            description: cause?.message || "Reintenta con el botón de la fila o sube la factura.",
           });
         }
       } finally {
@@ -678,8 +722,10 @@ function PurchaseEntryForm({
   const scheduleAutoSaveLine = (lineKey, delayMs = 0, options = {}) => {
     if (!lineKey || !canSilentAutoSaveCatalog(options)) return;
     cancelAutoSaveTimer(lineKey);
+    updateKeySet(setPendingCatalogSaveKeys, lineKey, true);
     const timer = window.setTimeout(() => {
       autoSaveTimersRef.current.delete(lineKey);
+      updateKeySet(setPendingCatalogSaveKeys, lineKey, false);
       enqueueAutoSaveLine(lineKey, options);
     }, delayMs);
     autoSaveTimersRef.current.set(lineKey, timer);
@@ -746,6 +792,7 @@ function PurchaseEntryForm({
       flushSync(() => {
         applyUpdatedCatalogProduct(latestExisting, updated, {
           lineKey: liveRow.key,
+          markSaved: true,
           previousCode: liveRow.code,
           preserveListPrice: keepExpr.isExpression && !keepExpr.error ? String(liveRow.listPrice).trim() : undefined,
           syncRowAmounts: true,
@@ -1271,6 +1318,9 @@ function PurchaseEntryForm({
     if (!group || group.keys.length < 2 || !group.allSameCost || locked) return;
     const keySet = new Set(group.keys);
     const keepKey = group.keys[0];
+    for (const k of group.keys) {
+      if (k !== keepKey) clearLineCatalogStatus(k);
+    }
     setLines((prev) => {
       let sumQtyUnits = 0n;
       for (const l of prev) {
@@ -1558,7 +1608,8 @@ function PurchaseEntryForm({
     setActiveRowKey(newKey);
     if (shouldAutoSaveAdded) {
       editedCatalogLineKeysRef.current.add(newKey);
-      scheduleAutoSaveLine(newKey, 0, { notify: true });
+      lineEditSeqRef.current.set(newKey, 1);
+      scheduleAutoSaveLine(newKey, 0, { notify: false });
     }
     if (existingDup) {
       const totalAfter = Math.round((existingDup.totalQuantity + (Number(resolvedQty) || 0)) * 100) / 100;
@@ -1574,15 +1625,18 @@ function PurchaseEntryForm({
     setProductHighlight(0);
     codeRef.current?.focus();
   };
-  const updateLine = (key, patch) => {
-    if (
+  const updateLine = (key, patch, options = {}) => {
+    const touchesCatalog =
       Object.hasOwn(patch, "minStock") ||
       Object.hasOwn(patch, "listPrice") ||
       Object.hasOwn(patch, "cost") ||
       Object.hasOwn(patch, "overrides") ||
-      Object.hasOwn(patch, "reference")
-    ) {
+      Object.hasOwn(patch, "reference");
+    if (touchesCatalog && !options.skipAutoSave) {
       editedCatalogLineKeysRef.current.add(key);
+      lineEditSeqRef.current.set(key, (lineEditSeqRef.current.get(key) || 0) + 1);
+      updateKeySet(setSavedCatalogKeys, key, false);
+      updateKeySet(setFailedCatalogKeys, key, false);
     }
     setLines((prev) =>
       prev.map((l) =>
@@ -1594,6 +1648,17 @@ function PurchaseEntryForm({
           : l,
       ),
     );
+    if (touchesCatalog && !options.skipAutoSave) {
+      const currentLine = linesRef.current.find((l) => l.key === key);
+      const hasExisting = Boolean(
+        currentLine &&
+        (productsByCodeRef.current.get(currentLine.code) ??
+          (currentLine.productId != null ? productsByIdRef.current.get(currentLine.productId) : undefined)),
+      );
+      if (hasExisting && canSilentAutoSaveCatalog()) {
+        scheduleAutoSaveLine(key, 750, { notify: false });
+      }
+    }
   };
   const buildHeldPayload = (labelOverride = undefined) => {
     if (!linesRef.current.length) return null;
@@ -1649,6 +1714,7 @@ function PurchaseEntryForm({
   };
   const clearFormAfterHoldOrSubmit = (keepSupplier = false) => {
     const today = businessTodayIso();
+    clearAllCatalogStatuses();
     setLines([]);
     setEntry(EMPTY_ENTRY);
     setListFilter("");
@@ -1951,6 +2017,7 @@ function PurchaseEntryForm({
     setInvoiceAdjustment(entryHold.invoiceAdjustment || "");
     setInvoiceAdjustmentNote(entryHold.invoiceAdjustmentNote || "");
     setEntry(EMPTY_ENTRY);
+    clearAllCatalogStatuses();
     linesRef.current = restoredLines;
     setLines(restoredLines);
     setListFilter("");
@@ -2206,6 +2273,7 @@ function PurchaseEntryForm({
     setDueDate(defaultDueDate(null, today));
     setDueDateManual(false);
     setEntry(EMPTY_ENTRY);
+    clearAllCatalogStatuses();
     setLines([]);
     setListFilter("");
     setOnlyDuplicates(false);
@@ -2840,7 +2908,7 @@ function PurchaseEntryForm({
               <Plus />
               {"Agregar"}
             </Button>
-            {onQuickSaveProduct && match && !entryError && (() => {
+            {onQuickSaveProduct && pinLockedForAutoSave && match && !entryError && (() => {
               const cleanMin = entry.minStock !== undefined && String(entry.minStock).trim() !== "" ? String(entry.minStock).trim() : "";
               const resolvedEntryCost = (() => { try { return entry.cost ? resolvePurchaseMoneyInput(entry.cost) : ""; } catch { return ""; } })();
               const savedPkg = readRememberedListPrice(runtime?.databaseId, match);
@@ -3221,7 +3289,6 @@ function PurchaseEntryForm({
                       }}
                       onFocus={() => {
                         setActiveRowKey(l.key);
-                        cancelAutoSaveTimer(l.key);
                       }}
                       onBlur={(e) => {
                         const nextTarget = e.relatedTarget;
@@ -3233,7 +3300,7 @@ function PurchaseEntryForm({
                           return;
                         }
                         if (existing && !l.error && !l.changed && editedCatalogLineKeysRef.current.has(l.key) && canSilentAutoSaveCatalog()) {
-                          scheduleAutoSaveLine(l.key, 0, { notify: true });
+                          scheduleAutoSaveLine(l.key, 0, { notify: false });
                         }
                       }}
                       onKeyDown={(e) => {
@@ -3323,10 +3390,11 @@ function PurchaseEntryForm({
                             </p>
                             <div className="flex flex-wrap gap-1.5 pt-0.5">
                               <Button variant="outline" size="sm" onClick={() => {
+                                clearLineCatalogStatus(l.key);
                                 updateLine(l.key, { ...catalogFields(existing), code: existing.code, reference: existing.reference ?? "", name: existing.name, category: existing.category,
                                   minStock: formatMinStockDraft(existing.minStock),
                                   listPrice: resolveProductListPrice(existing, formula, runtime?.databaseId).listPrice, listPriceAuto: true,
-                                  cost: cleanPurchaseDecimal(existing.costExact ?? String(existing.cost)), costManual: false, overrides: {} });
+                                  cost: cleanPurchaseDecimal(existing.costExact ?? String(existing.cost)), costManual: false, overrides: {} }, { skipAutoSave: true });
                                 setError(null);
                               }}>Usar datos actuales</Button>
                               {l.canKeepValues && (
@@ -3508,9 +3576,6 @@ function PurchaseEntryForm({
                                         [key]: sug,
                                       },
                                     });
-                                    if (existing && !l.error && !l.changed) {
-                                      scheduleAutoSaveLine(l.key, 650, { notify: true });
-                                    }
                                   }}
                                   title={`Sugerencia ${label}: ${formatUnitMoney(sug)} (clic para copiar)`}
                                   aria-label={`Sugerencia ${label}: ${sug}`}
@@ -3572,24 +3637,49 @@ function PurchaseEntryForm({
                           {l.subtotal === undefined ? "—" : formatMoney(l.subtotal)}
                         </div>
                       </td>
-                      <td className="px-1.5 py-1.5">
-                        <div className="inline-flex items-center gap-0.5">
-                          {onQuickSaveProduct && !l.error && ((existing && l.catalogDirty) || (!existing && l.code?.trim() && l.name?.trim())) && (
+                      <td className="px-1.5 py-1.5 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-0.5">
+                          {existing && !l.error && !l.changed && (savingCatalogKey === l.key || (pendingCatalogSaveKeys.has(l.key) && l.catalogDirty)) ? (
+                            <span
+                              role="status"
+                              data-catalog-save-state="saving"
+                              className="purchase-catalog-status inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-lg border border-border bg-muted/60 px-2 text-[11px] font-medium text-muted-foreground"
+                              title="Guardando cambios del producto en el catálogo…"
+                            >
+                              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+                              <span>{"Guardando…"}</span>
+                            </span>
+                          ) : existing && !l.error && !l.changed && !l.catalogDirty && savedCatalogKeys.has(l.key) ? (
+                            <span
+                              role="status"
+                              data-catalog-save-state="saved"
+                              className="purchase-catalog-status inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-600/35 bg-emerald-500/10 px-2 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400"
+                              title="Cambios guardados en el catálogo de artículos y disponibles para la venta"
+                            >
+                              <CircleCheck className="h-3.5 w-3.5 shrink-0" />
+                              <span>{"Guardado"}</span>
+                            </span>
+                          ) : onQuickSaveProduct && !l.error && (
+                            (existing && !l.changed && l.catalogDirty && (pinLockedForAutoSave || failedCatalogKeys.has(l.key) || runtime?.connection === "unavailable")) ||
+                            (!existing && l.code?.trim() && l.name?.trim())
+                          ) ? (
                             <Button
                               type="button"
                               variant="ghost"
                               size="icon"
                               disabled={locked || Boolean(savingCatalogKey)}
-                              className="purchase-quick-save-btn h-8 w-8 text-emerald-700 dark:text-emerald-400"
+                              className="purchase-quick-save-btn purchase-row-icon-btn h-8 w-8 text-emerald-700 dark:text-emerald-400"
                               onClick={() => handleQuickSaveLine(l)}
                               aria-label={existing ? `Guardar cambios del artículo ${existing.code}` : `Guardar artículo nuevo ${l.code}`}
                               title={existing
-                                ? "Guardar cambios de este artículo en el catálogo ahora (sin subir todavía la factura)"
+                                ? (failedCatalogKeys.has(l.key)
+                                  ? "Reintentar guardar los cambios de este artículo en el catálogo"
+                                  : "Autorizar con PIN y guardar cambios de este artículo en el catálogo")
                                 : "Guardar artículo nuevo en el catálogo ahora con existencia 0 (la factura sumará la cantidad al subirla)"}
                             >
                               <Save className="h-4 w-4" />
                             </Button>
-                          )}
+                          ) : null}
                           {onEditProduct && (existing || l.code?.trim()) && (
                             <Button
                               type="button"
@@ -3597,7 +3687,7 @@ function PurchaseEntryForm({
                               size="icon"
                               data-purchase-row-action="true"
                               disabled={locked}
-                              className="h-8 w-8 text-muted-foreground hover:bg-accent hover:text-foreground"
+                              className="purchase-row-icon-btn h-8 w-8 text-muted-foreground hover:bg-accent hover:text-foreground"
                               onClick={() => handleEditProduct(existing ?? null, {
                                 ...(!existing ? {
                                   code: l.code ?? "",
@@ -3625,7 +3715,7 @@ function PurchaseEntryForm({
                               type="button"
                               variant="ghost"
                               size="icon"
-                              className="h-8 w-8 text-muted-foreground hover:bg-accent hover:text-foreground"
+                              className="purchase-row-icon-btn h-8 w-8 text-muted-foreground hover:bg-accent hover:text-foreground"
                               onClick={() => onPrintLineBarcode(l)}
                               aria-label={`Etiqueta de ${l.code}`}
                               title="Imprimir etiqueta individual"
@@ -3638,7 +3728,7 @@ function PurchaseEntryForm({
                             variant="ghost"
                             size="icon"
                             data-purchase-row-action="true"
-                            className="h-8 w-8 text-muted-foreground hover:bg-accent hover:text-primary"
+                            className="purchase-row-icon-btn h-8 w-8 text-muted-foreground hover:bg-accent hover:text-primary"
                             onClick={() => setLineToRemove({ key: l.key, name: l.name, code: l.code })}
                             aria-label="Quitar"
                           >
@@ -4019,6 +4109,7 @@ function PurchaseEntryForm({
         confirmLabel="Quitar"
         onConfirm={() => {
           if (!lineToRemove) return;
+          clearLineCatalogStatus(lineToRemove.key);
           setLines((prev) => prev.filter((x) => x.key !== lineToRemove.key));
         }}
       />

@@ -173,9 +173,9 @@ function AccountsView({
       });
   }, [docs, showPaid, partyId, bucket, trimmedQuery, matchedPartyIdSet, partyNames]);
 
-  const debtFreeMatches = useMemo(() => {
-    if (partyLabel !== "Cliente" || unavailable) return { items: [], total: 0 };
-    if (!trimmedQuery && partyId === "all") return { items: [], total: 0 };
+  const debtFreeRows = useMemo(() => {
+    if (partyLabel !== "Cliente" || unavailable) return [];
+    if (!trimmedQuery && partyId === "all") return [];
     const rowPartyIds = new Set(rows.map((d) => d.partyId));
     let candidates = [];
     if (partyId !== "all") {
@@ -195,27 +195,39 @@ function AccountsView({
       const openingDebt = Math.max(0, Math.round(((c.balance ?? 0) - openPosDebt) * 100) / 100);
       const paidCount = paidCountByParty.get(c.id) ?? 0;
       matched.push({
+        kind: "debtFree",
         party: c,
         openingDebt,
         hasOpeningDebt: openingDebt > 0.005,
         paidCount,
       });
     }
-    return { items: matched.slice(0, 15), total: matched.length };
+    return matched;
   }, [partyLabel, unavailable, trimmedQuery, partyId, rows, partyById, parties, matchedPartiesForQuery, matchedPartyIdSet, openPosDebtByParty, paidCountByParty]);
 
+  const tableRows = useMemo(() => {
+    const list = rows.map((doc) => ({ kind: "doc", doc }));
+    for (let i = 0; i < debtFreeRows.length; i++) list.push(debtFreeRows[i]);
+    return list;
+  }, [rows, debtFreeRows]);
+
   useEffect(() => { setPage(1); }, [query, partyId, bucket, showPaid]);
-  const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(tableRows.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
-  const visibleRows = useMemo(
-    () => rows.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE),
-    [rows, safePage],
+  const visibleTableRows = useMemo(
+    () => tableRows.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE),
+    [tableRows, safePage],
   );
   const filteredBalance = useMemo(() => rows.reduce((s, d) => s + balanceOf(d), 0), [rows]);
+  const debtFreeOnlyCount = useMemo(
+    () => debtFreeRows.filter((r) => !r.hasOpeningDebt).length,
+    [debtFreeRows],
+  );
+  const openingOnlyCount = debtFreeRows.length - debtFreeOnlyCount;
 
   const selectableVisible = useMemo(
-    () => visibleRows.filter((d) => balanceOf(d) > 0),
-    [visibleRows],
+    () => visibleTableRows.filter((item) => item.kind === "doc" && balanceOf(item.doc) > 0).map((item) => item.doc),
+    [visibleTableRows],
   );
   const allVisibleSelected = selectableVisible.length > 0 && selectableVisible.every((d) => selectedIds.has(d.id));
   const someVisibleSelected = selectableVisible.some((d) => selectedIds.has(d.id));
@@ -452,79 +464,13 @@ function AccountsView({
           </div>
         )}
 
-        {rows.length === 0 ? (
-          debtFreeMatches.items.length > 0 ? (
-            <div data-testid="cxc-debt-free-results" className="divide-y divide-border border-t border-border">
-              {debtFreeMatches.items.map(({ party, openingDebt, hasOpeningDebt, paidCount }) => {
-                const details = [party.phone, party.rnc && `RNC ${party.rnc}`].filter(Boolean).join(" · ");
-                return (
-                  <div
-                    key={party.id}
-                    data-debt-free-party={party.id}
-                    className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 text-sm"
-                  >
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <span className={cn(
-                        "flex h-8 w-8 shrink-0 items-center justify-center rounded-xl",
-                        hasOpeningDebt
-                          ? "bg-amber-500/10 text-amber-700 dark:text-amber-400"
-                          : "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
-                      )}>
-                        <CircleCheck className="h-4 w-4" />
-                      </span>
-                      <div className="min-w-0">
-                        <p className="truncate font-medium text-foreground">{party.name}</p>
-                        <p className="truncate text-xs text-muted-foreground">
-                          {hasOpeningDebt
-                            ? `${details ? `${details} · ` : ""}Sin facturas pendientes en este POS`
-                            : details || "Sin facturas pendientes"}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex shrink-0 flex-wrap items-center gap-2">
-                      {hasOpeningDebt ? (
-                        <span className="inline-flex items-center rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-0.5 text-xs font-medium text-amber-700 tabular-nums dark:text-amber-400">
-                          {`Saldo de apertura: ${formatMoney(openingDebt)}`}
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center rounded-full border border-emerald-600/40 bg-emerald-500/10 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                          {"Cliente sin deuda"}
-                        </span>
-                      )}
-                      {paidCount > 0 && !showPaid && (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          className="h-7 rounded-lg px-2.5 text-xs"
-                          onClick={() => {
-                            setBucket("all");
-                            setPartyId(String(party.id));
-                            setShowPaid(true);
-                          }}
-                        >
-                          {`Ver saldadas (${paidCount})`}
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-              {debtFreeMatches.total > debtFreeMatches.items.length && (
-                <p className="px-5 py-2 text-xs text-muted-foreground">
-                  {`Mostrando ${debtFreeMatches.items.length} de ${debtFreeMatches.total} clientes sin facturas pendientes. Escribe más letras para precisar.`}
-                </p>
-              )}
-            </div>
-          ) : (
-            <EmptyState
-              icon={CircleCheck}
-              title={unavailable ? "Conciliación pendiente" : readOnly ? "Sin ventas a crédito registradas" : "Todo al día"}
-              description={unavailable ? "Los históricos se conservan. Todavía no hay un saldo conciliado para mostrar." : readOnly ? "Los saldos de apertura se consultan en Clientes. Esta tabla muestra las ventas a crédito del sistema nuevo." : "No hay documentos pendientes con estos filtros."}
-            />
-          )
+        {tableRows.length === 0 ? (
+          <EmptyState
+            icon={CircleCheck}
+            title={unavailable ? "Conciliación pendiente" : readOnly ? "Sin ventas a crédito registradas" : "Todo al día"}
+            description={unavailable ? "Los históricos se conservan. Todavía no hay un saldo conciliado para mostrar." : readOnly ? "Los saldos de apertura se consultan en Clientes. Esta tabla muestra las ventas a crédito del sistema nuevo." : "No hay documentos pendientes con estos filtros."}
+          />
         ) : (
-          <>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[940px] text-sm">
               <thead>
@@ -573,7 +519,79 @@ function AccountsView({
                 </tr>
               </thead>
               <tbody>
-                {visibleRows.map((d) => {
+                {visibleTableRows.map((entry) => {
+                  if (entry.kind === "debtFree") {
+                    const { party, openingDebt, hasOpeningDebt, paidCount } = entry;
+                    const details = [party.phone, party.rnc && `RNC ${party.rnc}`].filter(Boolean).join(" · ");
+                    return (
+                      <tr
+                        key={`debt-free-${party.id}`}
+                        data-debt-free-party={party.id}
+                        className="border-b border-border last:border-0 hover:bg-muted/30"
+                      >
+                        {canMultiSelect && (
+                          <td className="w-12 py-1.5 pl-4 pr-2 text-center align-middle">
+                            <div className="flex items-center justify-center">
+                              <span className="inline-block h-[18px] w-[18px]" />
+                            </div>
+                          </td>
+                        )}
+                        <td className={cn("py-1.5 align-middle", canMultiSelect ? "px-2" : "px-5")}>
+                          <p className="font-medium text-muted-foreground">{"Sin facturas"}</p>
+                          {details && (
+                            <p className="truncate text-xs text-muted-foreground">{details}</p>
+                          )}
+                        </td>
+                        <td className="max-w-[220px] truncate px-3 py-1.5 font-medium text-foreground">
+                          {party.name}
+                        </td>
+                        <td className="px-3 py-1.5 text-muted-foreground">
+                          {"—"}
+                        </td>
+                        <td className="px-3 py-1.5">
+                          {hasOpeningDebt ? (
+                            <span className="inline-flex items-center rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-400">
+                              {"Saldo de apertura"}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-600/40 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                              <CircleCheck className="h-3 w-3 shrink-0" />
+                              <span>{"Cliente sin deuda"}</span>
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-3 py-1.5 text-right tabular-nums text-muted-foreground">
+                          {formatMoney(hasOpeningDebt ? openingDebt : 0)}
+                        </td>
+                        <td className="px-3 py-1.5 text-right tabular-nums text-muted-foreground">
+                          {formatMoney(0)}
+                        </td>
+                        <td className="px-3 py-1.5 text-right font-semibold tabular-nums">
+                          {formatMoney(hasOpeningDebt ? openingDebt : 0)}
+                        </td>
+                        <td className="px-5 py-1.5 text-right">
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            {paidCount > 0 && !showPaid && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="h-7 rounded-lg px-2.5 text-xs"
+                                onClick={() => {
+                                  setBucket("all");
+                                  setPartyId(String(party.id));
+                                  setShowPaid(true);
+                                }}
+                              >
+                                {`Ver saldadas (${paidCount})`}
+                              </Button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  }
+                  const d = entry.doc;
                   const bal = balanceOf(d);
                   const pendingDays = bal > 0 && (showPendingDays || verb === "Pagar") ? daysSinceIssued(d, renderNow, renderToday) : null;
                   const days = d.dueDate ? daysOverdue(d, renderNow, renderToday) : 0;
@@ -762,56 +780,17 @@ function AccountsView({
               </tbody>
             </table>
           </div>
-          {debtFreeMatches.items.length > 0 && (
-            <div data-testid="cxc-debt-free-results" className="border-t border-border bg-muted/25 px-5 py-3">
-              <p className="mb-2 text-xs font-medium text-muted-foreground">
-                {debtFreeMatches.total === 1
-                  ? "Otro cliente coincidente sin facturas pendientes"
-                  : debtFreeMatches.total > debtFreeMatches.items.length
-                    ? `Otros clientes coincidentes sin facturas pendientes (mostrando ${debtFreeMatches.items.length} de ${debtFreeMatches.total})`
-                    : `Otros clientes coincidentes sin facturas pendientes (${debtFreeMatches.total})`}
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {debtFreeMatches.items.map(({ party, openingDebt, hasOpeningDebt, paidCount }) => (
-                  <div
-                    key={party.id}
-                    data-debt-free-party={party.id}
-                    className="inline-flex max-w-full flex-wrap items-center gap-2 rounded-xl border border-border bg-card px-3 py-1.5 text-xs"
-                  >
-                    <span className="truncate font-medium text-foreground">{party.name}</span>
-                    {hasOpeningDebt ? (
-                      <span className="shrink-0 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-700 tabular-nums dark:text-amber-400">
-                        {`Saldo apertura: ${formatMoney(openingDebt)}`}
-                      </span>
-                    ) : (
-                      <span className="shrink-0 rounded-full border border-emerald-600/40 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
-                        {"Cliente sin deuda"}
-                      </span>
-                    )}
-                    {paidCount > 0 && !showPaid && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setBucket("all");
-                          setPartyId(String(party.id));
-                          setShowPaid(true);
-                        }}
-                        className="shrink-0 text-[11px] font-medium text-primary hover:underline"
-                      >
-                        {`Ver saldadas (${paidCount})`}
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-          </>
         )}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-5 py-3 text-xs text-muted-foreground">
           <span>
             {rows.length}
-            {" documentos"}
+            {rows.length === 1 ? " documento" : " documentos"}
+            {debtFreeOnlyCount > 0
+              ? ` · ${debtFreeOnlyCount} ${debtFreeOnlyCount === 1 ? "cliente sin deuda" : "clientes sin deuda"}`
+              : ""}
+            {openingOnlyCount > 0
+              ? ` · ${openingOnlyCount} ${openingOnlyCount === 1 ? "saldo de apertura" : "saldos de apertura"}`
+              : ""}
             {totalPages > 1 ? ` · Página ${safePage} de ${totalPages}` : ""}
           </span>
           <div className="flex items-center gap-3">

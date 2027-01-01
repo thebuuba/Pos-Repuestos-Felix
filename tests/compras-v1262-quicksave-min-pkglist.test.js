@@ -132,23 +132,22 @@ test('E2E v1.2.62 Compras 13": guardado rápido antes de facturar, Cantidad->Mí
   await page.keyboard.press('Enter');
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Mínimo de la línea');
 
-  // Editar P/Mayor y Detalle en la fila y capturar evidencia visual a 13" (claro y oscuro) con el botón Guardar activo
+  // Editar P/Mayor y Detalle en la fila sin tocar ningún botón: debe guardarse automáticamente y mostrar la señal "Guardado"
   await row.getByLabel('P/Mayor', { exact: true }).fill('18.00');
   await row.getByLabel('Detalle', { exact: true }).fill('22.00');
 
-  const quickSaveBtn = row.getByRole('button', { name: 'Guardar cambios del artículo TX-2289' });
-  await quickSaveBtn.waitFor();
+  // No debe haber botón manual de disquete para un artículo existente con autoguardado activo
+  assert.equal(await row.getByRole('button', { name: 'Guardar cambios del artículo TX-2289' }).count(), 0);
+  const savedBadge = row.locator('[data-catalog-save-state="saved"]');
+  await savedBadge.waitFor({ state: 'visible', timeout: 5000 });
+  assert.match(await savedBadge.innerText(), /Guardado/);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), 0);
 
   const verifyDir = path.join(process.cwd(), 'dist', 'verification', 'compras-v1262');
   await mkdir(verifyDir, { recursive: true });
   await page.screenshot({ path: path.join(verifyDir, 'compras-quicksave-157-1366-light.png') });
 
-  // 3. Guardar cambios del artículo ANTES de guardar la factura (debe persistir en PostgreSQL sin tocar stock aún)
-  await quickSaveBtn.click();
-  await page.getByText('Cambios guardados en TX-2289', { exact: true }).waitFor();
-  await quickSaveBtn.waitFor({ state: 'hidden' });
-
+  // 3. Confirmar persistencia automática en PostgreSQL ANTES de guardar la factura (sin tocar stock aún)
   const midSnap = await readSnapshot(pool, 'Prueba v1.2.62');
   const midProd = midSnap.state.productos.find((p) => p.codigo === 'TX-2289');
   assert.equal(midProd.stock, 0, 'Guardar artículo antes de facturar NO debe sumar el stock todavía');
