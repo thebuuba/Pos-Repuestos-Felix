@@ -340,3 +340,99 @@ test('Conflicto 409 en venta/compra en espera se auto-resuelve sin trancar venta
   const cloudAfter3 = await readSnapshot(cloud, 'Prueba');
   assert.equal(cloudAfter3.state.facturas.length, 4, 'No debe duplicarse la factura de hold3');
 });
+
+test('Adelanto de stock en Compras offline sincroniza sobre venta remota concurrente sin duplicar stock y respeta compras en espera', { timeout: 120000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'felix-adv-sync-'));
+  const database = await temporaryPostgres();
+  const cloud = new pg.Pool({ connectionString: database.connectionString });
+  let engine;
+  t.after(async () => { await engine?.close(); await cloud.end(); await database.stop(); await rm(directory, { recursive: true, force: true }); });
+  await migrateDatabase(cloud);
+  const actor = { id: randomUUID(), name: 'Dueño Adelanto', role: 'dueno' };
+  const remote = (path, options) => path === '/api/sync/bootstrap' ? readSyncBootstrap(cloud, 'Prueba') : writeSyncOperation(cloud, options.body, 'Prueba', actor);
+
+  const initial = await readSnapshot(cloud, 'Prueba');
+  const databaseId = initial.databaseId;
+  const sup = await writeOperation(cloud, 'POST', '/api/suplidores', {
+    databaseId, nombre: '01 SUPLIDOR ADELANTO',
+  }, randomUUID(), 'Prueba', actor);
+  const prod = await writeOperation(cloud, 'POST', '/api/productos', {
+    databaseId, codigo: 'PAS-ADV-1', nombre: 'Pastilla Adelanto', marca: '', categoria: 'Frenos', ubicacion: '',
+    stockMinimo: 2, gravado: false, costo: '100.0000', stock: '7.00', precio1: '180.00', precio2: '150.00', precio3: '150.00',
+  }, randomUUID(), 'Prueba', actor);
+  const cash = await writeOperation(cloud, 'POST', '/api/caja/abrir', { databaseId, monto: 1000 }, randomUUID(), 'Prueba', actor);
+
+  engine = new DesktopEngine(new DesktopLedger(directory));
+  await engine.adopt(await remote('/api/sync/bootstrap'));
+  const localInit = await engine.snapshot();
+  const cashCustomerId = localInit.state.clientes.find(c => c.esContado).id;
+  const localProd = localInit.state.productos.find(p => p.id === prod.result.id);
+
+  // En paralelo en la nube (otro equipo), un cajero vende 2 unidades (stock nube: 7 -> 5)
+  const cloudBeforeSale = await readSnapshot(cloud, 'Prueba');
+  await writeOperation(cloud, 'POST', '/api/ventas', {
+    databaseId, cajaId: cash.result.id, clienteId: cashCustomerId, versionConfiguracion: cloudBeforeSale.state.configuracion.version,
+    condicion: 'Contado', tipoComprobante: 'B02', metodoPago: 'efectivo',
+    items: [{ productoId: prod.result.id, versionProducto: localProd.version, nivelPrecio: 'precio1', cantidad: '2' }],
+  }, randomUUID(), 'Prueba', actor);
+
+  // Offline en escritorio: adelanta +6 unidades en Compras (stock local: 7 -> 13) y sube la factura conciliando los 6 adelantados
+  const advRes = await engine.write('PUT', `/api/productos/${prod.result.id}`, {
+    databaseId, version: localProd.version,
+    codigo: localProd.codigo, nombre: localProd.nombre, marca: '', categoria: 'Frenos', ubicacion: '',
+    stockMinimo: 4, gravado: false, costo: '110.0000', deltaStock: '6.00', adelantoCompra: true,
+    motivoAjuste: 'Adelanto compra en curso',
+    precio1: '200.00', precio2: '170.00', precio3: '170.00',
+  }, randomUUID(), actor);
+  assert.equal(advRes.state.productos.find(p => p.id === prod.result.id).stock, 13);
+
+  const afterAdv = await engine.snapshot();
+  const prodAfterAdv = afterAdv.state.productos.find(p => p.id === prod.result.id);
+  await engine.write('POST', '/api/compras', {
+    databaseId, suplidorId: sup.result.id, numero: 'FAC-ADV-SYNC-1', condicion: 'Credito',
+    items: [{
+      productoId: prod.result.id, versionProducto: prodAfterAdv.version,
+      codigo: prodAfterAdv.codigo, nombre: prodAfterAdv.nombre,
+      cantidad: '6.00', stockAdelantado: '6.00', stockMinimo: '4.00',
+      costo: '110.0000', precio1: '200.00', precio2: '170.00', precio3: '170.00',
+    }],
+  }, randomUUID(), actor);
+
+  const synced = await engine.synchronize(remote, actor);
+  assert.equal(synced.pending, 0, `Adelanto + compra offline debe sincronizar sobre venta remota sin conflictos: ${JSON.stringify(synced)}`);
+  assert.equal(synced.connection, 'online');
+
+  const cloudFinal = await readSnapshot(cloud, 'Prueba');
+  const finalProd = cloudFinal.state.productos.find(p => p.id === prod.result.id);
+  assert.equal(finalProd.stock, 11, 'Stock final en nube debe ser 7 - 2 (venta remota) + 6 (compra) = 11 exactos');
+  assert.equal(finalProd.precio1, 200);
+  assert.equal(finalProd.stockMinimo, 4);
+
+  // Probar compra en espera con stockAdelantado: al retirarla (DELETE) revierte el stock adelantado atómicamente
+  await writeOperation(cloud, 'PUT', `/api/productos/${prod.result.id}`, {
+    databaseId, version: finalProd.version,
+    codigo: finalProd.codigo, nombre: finalProd.nombre, marca: '', categoria: 'Frenos', ubicacion: '',
+    stockMinimo: 4, gravado: false, costo: '110.0000', deltaStock: '5.00', adelantoCompra: true,
+    precio1: '200.00', precio2: '170.00', precio3: '170.00',
+  }, randomUUID(), 'Prueba', actor);
+  const held = await writeOperation(cloud, 'POST', '/api/compras-espera', {
+    databaseId, etiqueta: 'Compra en espera con adelanto', suplidorId: sup.result.id,
+    items: [{ productoId: prod.result.id, codigo: finalProd.codigo, nombre: finalProd.nombre, cantidad: 5, stockAdelantado: 5, costo: '110.0000' }],
+  }, randomUUID(), 'Prueba', actor);
+  const snapWithHold = await readSnapshot(cloud, 'Prueba');
+  assert.equal(snapWithHold.state.productos.find(p => p.id === prod.result.id).stock, 16);
+  assert.equal(snapWithHold.state.comprasEspera.find(h => h.id === held.result.id)?.items?.[0]?.stockAdelantado, 5);
+
+  await writeOperation(cloud, 'DELETE', `/api/compras-espera/${held.result.id}`, {
+    databaseId, version: 1,
+  }, randomUUID(), 'Prueba', actor);
+  const snapAfterDel = await readSnapshot(cloud, 'Prueba');
+  assert.equal(snapAfterDel.state.productos.find(p => p.id === prod.result.id).stock, 11, 'Retirar una compra en espera debe revertir las 5 unidades adelantadas (16 -> 11)');
+
+  // Verificar que el respaldo completo pasa todas las invariantes de movimientos_inventario
+  const backup = await readSnapshot(cloud, 'Prueba', true);
+  const restored = await writeOperation(cloud, 'POST', '/api/restore', {
+    databaseId: snapAfterDel.databaseId, revision: snapAfterDel.revision, backup,
+  }, randomUUID(), 'Prueba', actor);
+  assert.equal(restored.state.productos.find(p => p.id === prod.result.id).stock, 11);
+});

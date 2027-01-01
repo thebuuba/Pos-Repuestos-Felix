@@ -8,9 +8,79 @@ const ALLOWED_FIELDS = new Set([
 ]);
 const ALLOWED_ITEM_FIELDS = new Set([
   'productoId', 'codigo', 'referencia', 'nombre', 'categoria',
-  'cantidad', 'precioLista', 'precioListaAuto', 'costo', 'costoManual',
+  'cantidad', 'stockAdelantado', 'precioLista', 'precioListaAuto', 'costo', 'costoManual',
   'precio1', 'precio2', 'precio3',
 ]);
+
+export function formatHeldAdvanceDetalle(items = []) {
+  if (!Array.isArray(items) || !items.length) return '';
+  const quantities = items.map(item => quantityUnits(item.cantidad ?? 0, 'la cantidad'));
+  const advances = items.map(item => {
+    const raw = item.stockAdelantado ?? 0;
+    return raw === '' || raw === null || raw === undefined ? 0n : quantityUnits(raw, 'la existencia adelantada');
+  });
+  let nonZeroCount = 0;
+  let fullMatchCount = 0;
+  for (let i = 0; i < advances.length; i++) {
+    if (advances[i] > 0n) nonZeroCount++;
+    if (advances[i] === quantities[i] && quantities[i] > 0n) fullMatchCount++;
+  }
+  if (nonZeroCount === 0) return '';
+  if (fullMatchCount >= nonZeroCount - fullMatchCount && fullMatchCount > 0) {
+    const overrides = [];
+    for (let i = 0; i < advances.length; i++) {
+      if (advances[i] !== quantities[i]) {
+        overrides.push([i, decimalUnits(advances[i], 2)]);
+      }
+    }
+    const payload = overrides.length ? { m: 'all', o: overrides } : { m: 'all' };
+    return JSON.stringify(payload).slice(0, 2000);
+  }
+  const entries = [];
+  for (let i = 0; i < advances.length; i++) {
+    if (advances[i] > 0n) entries.push([i, decimalUnits(advances[i], 2)]);
+  }
+  return JSON.stringify({ m: 'map', o: entries }).slice(0, 2000);
+}
+
+export function parseHeldAdvanceDetalle(detalle, items = []) {
+  const count = Array.isArray(items) ? items.length : 0;
+  const result = new Array(count).fill(0);
+  if (!detalle || typeof detalle !== 'string' || !count) return result;
+  try {
+    const parsed = JSON.parse(detalle);
+    if (!parsed || typeof parsed !== 'object') return result;
+    if (parsed.m === 'all') {
+      for (let i = 0; i < count; i++) {
+        result[i] = Number(items[i]?.cantidad ?? 0) || 0;
+      }
+      if (Array.isArray(parsed.o)) {
+        for (const pair of parsed.o) {
+          if (!Array.isArray(pair) || pair.length !== 2) continue;
+          const idx = Number(pair[0]);
+          const val = Number(pair[1]);
+          if (Number.isInteger(idx) && idx >= 0 && idx < count && Number.isFinite(val) && val >= 0) {
+            result[idx] = val;
+          }
+        }
+      }
+      return result;
+    }
+    if (parsed.m === 'map' && Array.isArray(parsed.o)) {
+      for (const pair of parsed.o) {
+        if (!Array.isArray(pair) || pair.length !== 2) continue;
+        const idx = Number(pair[0]);
+        const val = Number(pair[1]);
+        if (Number.isInteger(idx) && idx >= 0 && idx < count && Number.isFinite(val) && val >= 0) {
+          result[idx] = val;
+        }
+      }
+    }
+  } catch {
+    return result;
+  }
+  return result;
+}
 
 export async function hasHeldPurchaseTables(client) {
   const row = (await client.query(`
@@ -83,6 +153,9 @@ function parseItems(raw) {
       ? null
       : id(item.productoId, 'el artículo');
     const qtyUnits = quantityUnits(item.cantidad, 'la cantidad', 0.01);
+    const hasAdvance = item.stockAdelantado !== undefined && item.stockAdelantado !== null && item.stockAdelantado !== '';
+    const advanceUnits = hasAdvance ? quantityUnits(item.stockAdelantado, 'la existencia adelantada') : 0n;
+    if (advanceUnits > qtyUnits) fail('La existencia adelantada no puede superar la cantidad de la línea.');
     return {
       productoId,
       codigo: parseShortText(item.codigo, 'el código', 200),
@@ -90,6 +163,7 @@ function parseItems(raw) {
       nombre: parseShortText(item.nombre, 'la descripción', 2000),
       categoria: parseShortText(item.categoria, 'la categoría', 200),
       cantidad: decimalUnits(qtyUnits, 2),
+      stockAdelantado: decimalUnits(advanceUnits, 2),
       precioLista: parseListPriceDraft(item.precioLista, 'el precio de lista'),
       precioListaAuto: Boolean(item.precioListaAuto),
       costo: parseNumericDraft(item.costo, 'el costo'),
@@ -101,7 +175,9 @@ function parseItems(raw) {
   });
 }
 
-export function presentHeldPurchase(row, items = []) {
+export function presentHeldPurchase(row, items = [], advanceDetalle = null) {
+  const effectiveDetalle = advanceDetalle ?? row.adelanto_detalle ?? row.adelantoDetalle ?? null;
+  const parsedAdvances = parseHeldAdvanceDetalle(effectiveDetalle, items);
   return {
     id: Number(row.id),
     version: Number(row.version),
@@ -118,7 +194,7 @@ export function presentHeldPurchase(row, items = []) {
     creadoPor: row.creado_por ?? '',
     creadoEn: row.creado_en ? new Date(row.creado_en).toISOString() : null,
     actualizadoEn: row.actualizado_en ? new Date(row.actualizado_en).toISOString() : null,
-    items: (items || []).map(item => ({
+    items: (items || []).map((item, idx) => ({
       id: Number(item.id),
       productoId: item.producto_id == null && item.productoId == null ? null : Number(item.producto_id ?? item.productoId),
       codigo: item.codigo ?? '',
@@ -126,6 +202,7 @@ export function presentHeldPurchase(row, items = []) {
       nombre: item.nombre ?? '',
       categoria: item.categoria ?? '',
       cantidad: Number(item.cantidad),
+      stockAdelantado: parsedAdvances[idx] ?? 0,
       precioLista: item.precio_lista ?? item.precioLista ?? '',
       precioListaAuto: Boolean(item.precio_lista_auto ?? item.precioListaAuto),
       costo: item.costo ?? '',
@@ -156,7 +233,7 @@ async function validateProductsIfLinked(client, items) {
   }
 }
 
-export async function heldPurchaseOperation(client, method, target, body, actor, occurredAt) {
+export async function heldPurchaseOperation(client, method, target, body, actor, occurredAt, context = {}) {
   if (!(await hasHeldPurchaseTables(client))) {
     fail('Las compras en espera requieren aplicar la migración más reciente en la base de datos.', 503);
   }
@@ -169,19 +246,84 @@ export async function heldPurchaseOperation(client, method, target, body, actor,
       if (!['databaseId', 'version'].includes(key)) fail('Campo no admitido al retirar la compra en espera.');
     }
     const ver = id(body.version, 'la versión');
-    const updated = await client.query(
-      `UPDATE public.compras_espera
-       SET activo=false, version=version+1, actualizado_en=COALESCE($3::timestamptz, clock_timestamp())
-       WHERE id=$1 AND version=$2 AND activo
-       RETURNING id`,
-      [target, ver, at],
-    );
-    if (!updated.rowCount) {
-      const exists = (await client.query('SELECT activo FROM public.compras_espera WHERE id=$1', [target])).rows[0];
-      if (!exists || !exists.activo) fail('Esta compra en espera ya fue registrada o retirada en otro equipo.', 404);
-      fail('Esta compra en espera cambió en otro equipo. Actualiza antes de retirarla.', 409);
+    const current = (await client.query('SELECT id, activo, version, etiqueta FROM public.compras_espera WHERE id=$1 FOR UPDATE', [target])).rows[0];
+    if (!current || !current.activo) fail('Esta compra en espera ya fue registrada o retirada en otro equipo.', 404);
+    if (Number(current.version) !== ver) fail('Esta compra en espera cambió en otro equipo. Actualiza antes de retirarla.', 409);
+
+    const existingItems = (await client.query(
+      'SELECT id, producto_id, codigo, cantidad::text AS cantidad FROM public.compras_espera_items WHERE espera_id=$1 ORDER BY id',
+      [target],
+    )).rows;
+    const hasAudit = Boolean((await client.query(
+      "SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='bitacora_actividad' LIMIT 1",
+    )).rows[0]);
+    const advanceRow = hasAudit
+      ? (await client.query(
+        `SELECT detalle FROM public.bitacora_actividad
+         WHERE entidad='compra_espera' AND accion='compra_espera_adelanto' AND entidad_id=$1
+         ORDER BY id DESC LIMIT 1`,
+        [target],
+      )).rows[0]
+      : null;
+    const advances = parseHeldAdvanceDetalle(advanceRow?.detalle ?? null, existingItems);
+    const revertByProduct = new Map();
+    for (let i = 0; i < existingItems.length; i++) {
+      const pid = existingItems[i].producto_id == null ? null : Number(existingItems[i].producto_id);
+      const adv = advances[i] ?? 0;
+      if (pid && adv > 0) {
+        const units = quantityUnits(adv.toFixed(2), 'la existencia adelantada');
+        revertByProduct.set(pid, (revertByProduct.get(pid) ?? 0n) + units);
+      }
     }
-    return { id: Number(target), deleted: true };
+    const revertedProductIds = [];
+    if (revertByProduct.size > 0) {
+      const ids = [...revertByProduct.keys()].sort((a, b) => a - b);
+      const lockedProducts = (await client.query(
+        'SELECT id, codigo, stock, activo FROM public.productos WHERE id=ANY($1::bigint[]) ORDER BY id FOR UPDATE',
+        [ids],
+      )).rows;
+      const byId = new Map(lockedProducts.map(p => [Number(p.id), p]));
+      for (const pid of ids) {
+        const prod = byId.get(pid);
+        if (!prod) continue;
+        const currStock = quantityUnits(prod.stock, 'las existencias');
+        const toRevert = revertByProduct.get(pid);
+        if (currStock < toRevert) {
+          fail(`No se puede retirar esta compra en espera porque ya se vendieron unidades adelantadas de «${prod.codigo}» (existencia actual: ${decimalUnits(currStock, 2)}).`, 409);
+        }
+      }
+      for (const pid of ids) {
+        const prod = byId.get(pid);
+        if (!prod) continue;
+        const currStock = quantityUnits(prod.stock, 'las existencias');
+        const toRevert = revertByProduct.get(pid);
+        const nextStock = currStock - toRevert;
+        const nextStockText = decimalUnits(nextStock, 2);
+        await client.query(
+          'UPDATE public.productos SET stock=$2, version=version+1, actualizado_en=now() WHERE id=$1',
+          [pid, nextStockText],
+        );
+        const move = (await client.query(
+          `INSERT INTO public.movimientos_inventario(producto_id,cantidad,existencia_posterior,tipo,venta_detalle_id,compra_detalle_id,motivo,creado_en)
+           VALUES($1,$2,$3,'ajuste',NULL,NULL,$4,COALESCE($5::timestamptz,clock_timestamp())) RETURNING id`,
+          [pid, decimalUnits(-toRevert, 2), nextStockText, `Reversión compra en espera retirada (${current.etiqueta})`, at],
+        )).rows[0];
+        if (Array.isArray(context.createdMovements)) context.createdMovements.push(Number(move.id));
+        revertedProductIds.push(pid);
+      }
+    }
+
+    await client.query(
+      `UPDATE public.compras_espera
+       SET activo=false, version=version+1, actualizado_en=COALESCE($2::timestamptz, clock_timestamp())
+       WHERE id=$1`,
+      [target, at],
+    );
+    return {
+      id: Number(target),
+      deleted: true,
+      ...(revertedProductIds.length ? { revertedProductIds } : {}),
+    };
   }
 
   if (method === 'POST') {
@@ -223,7 +365,8 @@ export async function heldPurchaseOperation(client, method, target, body, actor,
         ],
       );
     }
-    return { id: holdId };
+    const advanceDetalle = formatHeldAdvanceDetalle(items);
+    return { id: holdId, ...(advanceDetalle ? { advanceDetalle } : {}) };
   }
 
   if (method === 'PUT') {
@@ -285,7 +428,8 @@ export async function heldPurchaseOperation(client, method, target, body, actor,
         );
       }
     }
-    return { id: Number(target) };
+    const advanceDetalle = items ? formatHeldAdvanceDetalle(items) : undefined;
+    return { id: Number(target), ...(advanceDetalle !== undefined ? { advanceDetalle } : {}) };
   }
 
   fail('Método no admitido para compras en espera.', 405);

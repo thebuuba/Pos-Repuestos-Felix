@@ -98,6 +98,10 @@ function PurchasesPage() {
     const category = changes.category !== undefined
       ? String(changes.category).trim()
       : (isCreate ? "" : (latest.category ?? ""));
+    const hasDeltaStock = !isCreate && changes.deltaStock !== undefined && changes.deltaStock !== null && String(changes.deltaStock).trim() !== '' && Number(changes.deltaStock) !== 0;
+    const initialStock = isCreate && changes.initialStock !== undefined && changes.initialStock !== null && String(changes.initialStock).trim() !== ''
+      ? Number(changes.initialStock)
+      : 0;
     const payload = {
       databaseId: latest?.databaseId ?? runtime?.databaseId,
       id: isCreate ? crypto.randomUUID() : latest.id,
@@ -109,7 +113,13 @@ function PurchasesPage() {
       category,
       location: isCreate ? String(changes.location ?? "").trim() : (latest.location ?? ""),
       cost,
-      stock: isCreate ? 0 : latest.stock,
+      ...(hasDeltaStock
+        ? {
+            deltaStock: String(changes.deltaStock).trim(),
+            purchaseAdvance: true,
+            adjustmentReason: changes.adjustmentReason || (Number(changes.deltaStock) > 0 ? "Adelanto compra en curso" : "Reversión adelanto compra en curso"),
+          }
+        : { stock: isCreate ? initialStock : latest.stock }),
       minStock,
       notifyMinStock: isCreate ? true : latest.notifyMinStock !== false,
       taxable: isCreate ? true : latest.taxable,
@@ -143,6 +153,7 @@ function PurchasesPage() {
           altCodes: fresh.codigosAlternativos ?? [],
           name: fresh.nombre,
           category: fresh.categoria ?? "",
+          stock: fresh.stock,
           minStock: fresh.stockMinimo ?? minStock,
           cost: fresh.costo,
           costExact: fresh.costoExacto ?? String(fresh.costo),
@@ -157,6 +168,7 @@ function PurchasesPage() {
           altCodes: isCreate ? [] : (latest.altCodes ?? []),
           name,
           category,
+          stock: isCreate ? initialStock : (hasDeltaStock ? Number(((Number(latest.stock) || 0) + Number(changes.deltaStock)).toFixed(2)) : latest.stock),
           minStock,
           cost: Number(cost),
           costExact: cost,

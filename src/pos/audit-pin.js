@@ -536,6 +536,21 @@ export async function buildAuditForOperation(client, method, path, body, result,
       detalle: `Rango ${body.inicio}–${body.fin} · Actual: ${body.actual} · ${body.activa ? 'Activa' : 'Inactiva'}`,
     };
   }
+  const heldPurchaseMatch = path.match(/^\/api\/compras-espera(?:\/(\d+))?$/);
+  if (heldPurchaseMatch && ['POST', 'PUT'].includes(method) && typeof result?.advanceDetalle === 'string') {
+    return {
+      ...base,
+      modulo: 'compras',
+      accion: 'compra_espera_adelanto',
+      severidad: 'info',
+      entidad: 'compra_espera',
+      entidadId: result.id ?? null,
+      resumen: result.advanceDetalle
+        ? `Guardó existencias adelantadas en compra en espera #${result.id}`
+        : `Limpió existencias adelantadas en compra en espera #${result.id}`,
+      detalle: result.advanceDetalle,
+    };
+  }
   const contactMatch = path.match(/^\/api\/(clientes|suplidores|formulas)(?:\/(\d+)(?:\/(restaurar))?)?$/);
   if (contactMatch) {
     const [, resName, , restored] = contactMatch;

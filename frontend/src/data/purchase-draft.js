@@ -46,6 +46,7 @@ function sanitizeLine(line) {
     name: typeof line.name === 'string' ? line.name : '',
     category: typeof line.category === 'string' ? line.category : 'Motor',
     quantity: typeof line.quantity === 'string' ? line.quantity : String(line.quantity ?? '1'),
+    appliedStockQty: typeof line.appliedStockQty === 'string' ? line.appliedStockQty : (Number(line.appliedStockQty) > 0 ? String(line.appliedStockQty) : '0'),
     minStock: typeof line.minStock === 'string' ? line.minStock : (line.minStock != null ? String(line.minStock) : ''),
     listPrice: typeof line.listPrice === 'string' ? line.listPrice : '',
     listPriceAuto: Boolean(line.listPriceAuto),

@@ -378,16 +378,44 @@ test('E2E 6 nuevos puntos del dueño (v1.2.88): tecla C→Cliente con flechas, b
   const pRow = main.locator('table.purchase-lines-table tbody tr').first();
   await pRow.waitFor();
 
-  // Esperar guardado automático tras agregar la línea con cambios -> muestra señal "Guardado" (sin botón manual) y persiste en BD
+  // Esperar guardado automático tras agregar la línea -> muestra señal "Guardado" (sin botón manual) y suma +6 de stock de una vez (5 -> 11)
   assert.equal(await pRow.locator('.purchase-quick-save-btn').count(), 0, 'No debe mostrar botón manual de guardar en artículo existente');
   await pRow.locator('[data-catalog-save-state="saved"]').waitFor({ state: 'visible', timeout: 5000 });
   const snapAfterAdd = await readSnapshot(pool, 'Pruebas v1.2.88');
   const txAfterAdd = snapAfterAdd.state.productos.find((p) => p.codigo === 'TX-2289');
-  assert.equal(txAfterAdd.stock, 5, 'El auto-guardado de cambios NO debe sumar el stock antes de subir la factura');
+  assert.equal(txAfterAdd.stock, 11, 'Al agregar +6 en Compras debe sumarse de una vez al inventario (5 -> 11) para poder venderlo');
   assert.equal(txAfterAdd.stockMinimo, 9, 'El mínimo cambiado al agregar debe guardarse en el catálogo');
   assert.equal(txAfterAdd.costo, 120, 'El costo cambiado al agregar debe guardarse en el catálogo');
 
-  // Ahora editar P/Mayor (140 -> 165) y Detalle (180 -> 215) en la fila SIN salir de la fila ni tocar botón:
+  // Probar también agregar un artículo cambiando SOLO la cantidad (sin tocar precio ni costo): BUJ-10 (stock 29 tras venta anterior -> 34 -> 32 -> quitar -> 29)
+  const bujBefore = (await readSnapshot(pool, 'Pruebas v1.2.88')).state.productos.find((p) => p.codigo === 'BUJ-10').stock;
+  await codeInput.fill('BUJ-10');
+  await codeInput.press('Enter');
+  await main.getByLabel('Cantidad', { exact: true }).fill('5');
+  await main.getByRole('button', { name: 'Agregar', exact: true }).click();
+  const bujRow = main.locator('table.purchase-lines-table tbody tr', { hasText: 'BUJ-10' });
+  await bujRow.waitFor();
+  await bujRow.locator('[data-catalog-save-state="saved"]').waitFor({ state: 'visible', timeout: 5000 });
+  let bujSnap = (await readSnapshot(pool, 'Pruebas v1.2.88')).state.productos.find((p) => p.codigo === 'BUJ-10');
+  assert.equal(bujSnap.stock, bujBefore + 5, `Agregar solo cantidad (+5) sin tocar precios debe sumar stock de una vez (${bujBefore} -> ${bujBefore + 5}) y marcar Guardado`);
+
+  // Bajar cantidad de BUJ-10 de 5 a 3 -> ajusta delta -2
+  await bujRow.getByLabel('Cantidad de la línea').fill('3');
+  await bujRow.locator('[data-catalog-save-state="saved"]').waitFor({ state: 'visible', timeout: 5000 });
+  bujSnap = (await readSnapshot(pool, 'Pruebas v1.2.88')).state.productos.find((p) => p.codigo === 'BUJ-10');
+  assert.equal(bujSnap.stock, bujBefore + 3, `Reducir cantidad 5 -> 3 debe ajustar la existencia (${bujBefore + 5} -> ${bujBefore + 3})`);
+
+  // Quitar BUJ-10 de la compra -> revierte los +3 adelantados
+  await bujRow.getByRole('button', { name: 'Quitar', exact: true }).click();
+  const removeDlg = page.getByRole('alertdialog');
+  await removeDlg.waitFor();
+  await removeDlg.getByRole('button', { name: 'Quitar', exact: true }).click();
+  await removeDlg.waitFor({ state: 'hidden' });
+  await bujRow.waitFor({ state: 'hidden' });
+  bujSnap = (await readSnapshot(pool, 'Pruebas v1.2.88')).state.productos.find((p) => p.codigo === 'BUJ-10');
+  assert.equal(bujSnap.stock, bujBefore, `Quitar una línea con existencia adelantada debe revertir su stock (${bujBefore + 3} -> ${bujBefore})`);
+
+  // Ahora editar P/Mayor (140 -> 165) y Detalle (180 -> 215) en la fila de TX-2289 SIN salir de la fila ni tocar botón:
   // debe autoguardarse tras el debounce y encender la señal "Guardado" al lado
   await pRow.getByLabel('P/Mayor', { exact: true }).fill('165');
   await pRow.getByLabel('Detalle', { exact: true }).fill('215');
@@ -399,29 +427,41 @@ test('E2E 6 nuevos puntos del dueño (v1.2.88): tecla C→Cliente con flechas, b
 
   const snapAfterRowEdit = await readSnapshot(pool, 'Pruebas v1.2.88');
   const txAfterRowEdit = snapAfterRowEdit.state.productos.find((p) => p.codigo === 'TX-2289');
-  assert.equal(txAfterRowEdit.stock, 5, 'El stock sigue intacto hasta subir la factura');
+  assert.equal(txAfterRowEdit.stock, 11, 'El stock adelantado se mantiene en 11 sin duplicarse al editar precios');
   assert.equal(txAfterRowEdit.precio2, 165, 'P/Mayor editado en la fila debe guardarse automáticamente en el catálogo');
   assert.equal(txAfterRowEdit.precio1, 215, 'Detalle editado en la fila debe guardarse automáticamente en el catálogo');
   assert.equal(snapAfterRowEdit.state.compras.length, 0, 'La factura aún no se ha subido');
 
-  // Comprobar en Punto de venta (/ventas) que TX-2289 ya refleja de una vez el precio nuevo (215) y está listo para vender
+  // Comprobar en Punto de venta (/ventas) que TX-2289 ya refleja 11 disp. y precio 215, y VENDER 2 unidades antes de subir la compra
   await page.goto(`${baseUrl}/ventas`, { waitUntil: 'networkidle' });
   await page.locator('[data-sale-search]').fill('TX-2289');
   const txSaleResult = page.locator('.sale-search-result', { hasText: 'TX-2289' }).first();
   await txSaleResult.waitFor({ state: 'visible' });
-  assert.match(await txSaleResult.innerText(), /215/, 'Ventas debe mostrar de inmediato el precio Detalle 215 recién guardado desde Compras');
+  const txSaleText = await txSaleResult.innerText();
+  assert.match(txSaleText, /215/, 'Ventas debe mostrar de inmediato el precio Detalle 215 recién guardado desde Compras');
+  assert.match(txSaleText, /11\s*disp\./, `Ventas debe mostrar de inmediato 11 disp. (5 + 6 adelantados): ${txSaleText}`);
+  await txSaleResult.click();
+  await page.waitForFunction(() => document.querySelectorAll('.sale-cart tbody tr').length === 1);
+  await page.locator('.sale-cart tbody tr input[aria-label^="Cantidad"]').first().fill('2');
+  await page.locator('[data-sale-summary-trigger="true"]').click();
+  await page.locator('[data-sale-received]').fill('430');
+  await page.keyboard.press('Enter');
+  const midSaleDlg = page.getByRole('dialog');
+  await midSaleDlg.getByText('Venta registrada').waitFor();
+  await midSaleDlg.getByRole('button', { name: /Nueva venta/i }).click();
+  await midSaleDlg.waitFor({ state: 'hidden' });
 
-  // Comprobar en Inventario (Catálogo de artículos) que los cambios ya aparecen actualizados
+  // Comprobar en Inventario (Catálogo de artículos) que refleja stock 9 (11 - 2 vendidos) y todos los cambios
   await page.goto(`${baseUrl}/inventario`, { waitUntil: 'networkidle' });
   const txInvRow = page.locator('.inv-desktop-table tbody tr[data-product-row]', { hasText: 'TX-2289' });
   await txInvRow.waitFor();
   const txInvText = await txInvRow.innerText();
-  assert.match(txInvText, /\b9\b/, `Inventario debe mostrar mínimo 9: ${txInvText}`);
+  assert.match(txInvText, /\b9\b/, `Inventario debe mostrar stock/mínimo 9: ${txInvText}`);
   assert.match(txInvText, /\b120\b/, `Inventario debe mostrar costo 120: ${txInvText}`);
   assert.match(txInvText, /\b165\b/, `Inventario debe mostrar P/Mayor 165: ${txInvText}`);
   assert.match(txInvText, /\b215\b/, `Inventario debe mostrar Detalle 215: ${txInvText}`);
 
-  // Volver a Compras (el borrador sigue vivo), probar captura 13" (1093×640) con señal Guardado y subir factura final
+  // Volver a Compras (el borrador sigue vivo sin conflicto), probar captura 13" (1093×640) con señal Guardado y subir factura final
   await page.setViewportSize({ width: 1093, height: 640 });
   await page.goto(`${baseUrl}/compras`, { waitUntil: 'networkidle' });
   const pRow1093 = page.locator('table.purchase-lines-table tbody tr').first();
@@ -443,11 +483,24 @@ test('E2E 6 nuevos puntos del dueño (v1.2.88): tecla C→Cliente con flechas, b
   await page.getByText(/Compra FAC-AUTO-88 subida al inventario/).waitFor();
   const snapFinal = await readSnapshot(pool, 'Pruebas v1.2.88');
   const txFinal = snapFinal.state.productos.find((p) => p.codigo === 'TX-2289');
-  assert.equal(txFinal.stock, 11, 'Al subir la factura debe sumar +6 exactamente una vez (5 -> 11)');
+  assert.equal(txFinal.stock, 9, 'Al subir la factura NO debe volver a sumar los +6 adelantados (5 + 6 - 2 vendidos = 9 exactos)');
   assert.equal(txFinal.stockMinimo, 9);
   assert.equal(txFinal.costo, 120);
   assert.equal(txFinal.precio2, 165);
   assert.equal(txFinal.precio1, 220);
+
+  // Verificar integridad completa de respaldo/restauración tras conciliación de adelanto de stock
+  const backupData = await readSnapshot(pool, 'Pruebas v1.2.88', true);
+  const restoreRes = await writeOperation(
+    pool,
+    'POST',
+    '/api/restore',
+    { databaseId: snapFinal.databaseId, revision: snapFinal.revision, backup: backupData },
+    randomUUID(),
+    'Pruebas v1.2.88',
+    owner,
+  );
+  assert.equal(restoreRes.state.productos.find((p) => p.codigo === 'TX-2289').stock, 9, 'La restauración del respaldo debe pasar todas las invariantes de movimientos_inventario');
 
   // =========================================================================
   // AUDITORÍA VISUAL 13 PULGADAS (1093×640 claro y oscuro) + MÓVIL (390×844)

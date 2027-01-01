@@ -228,8 +228,11 @@ function presentCashState(caja, abonos, sales, purchases) {
 
 function productPayload(p) {
   const prices = p.pricesExact ?? p.prices;
+  const hasDelta = p.deltaStock !== undefined && p.deltaStock !== null && p.deltaStock !== '';
   return { codigo: p.code, nombre: p.name, marca: p.brand, categoria: p.category, ubicacion: p.location,
-    stockMinimo: p.minStock, gravado: p.taxable, costo: p.cost, stock: p.stock,
+    stockMinimo: p.minStock, gravado: p.taxable, costo: p.cost,
+    ...(hasDelta ? { deltaStock: String(p.deltaStock) } : { stock: p.stock }),
+    ...(p.purchaseAdvance === true ? { adelantoCompra: true } : {}),
     ...(Object.hasOwn(p, 'reference') ? { referencia: p.reference ?? '' } : {}),
     ...(Object.hasOwn(p, 'notifyMinStock') ? { notificarMinimo: p.notifyMinStock } : {}),
     ...(Object.hasOwn(p, 'altCodes') ? { codigosAlternativos: p.altCodes } : {}),
@@ -498,6 +501,7 @@ function actions(client) {
           nombre: item.name ?? '',
           categoria: item.category ?? '',
           cantidad: Number(Number(item.quantity).toFixed(2)),
+          ...(Number(item.appliedStockQty) > 0 ? { stockAdelantado: Number(Number(item.appliedStockQty).toFixed(2)) } : {}),
           precioLista: item.listPrice ?? '',
           precioListaAuto: Boolean(item.listPriceAuto),
           costo: item.cost ?? '',
@@ -751,6 +755,7 @@ export function OperationalStoreProvider({ client, children }) {
           name: item.nombre ?? '',
           category: item.categoria ?? 'Motor',
           quantity: item.cantidad,
+          appliedStockQty: Number(item.stockAdelantado ?? 0) || 0,
           listPrice: item.precioLista ?? '',
           listPriceAuto: Boolean(item.precioListaAuto),
           cost: item.costo ?? '',

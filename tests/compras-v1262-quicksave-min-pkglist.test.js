@@ -147,10 +147,10 @@ test('E2E v1.2.62 Compras 13": guardado rápido antes de facturar, Cantidad->Mí
   await mkdir(verifyDir, { recursive: true });
   await page.screenshot({ path: path.join(verifyDir, 'compras-quicksave-157-1366-light.png') });
 
-  // 3. Confirmar persistencia automática en PostgreSQL ANTES de guardar la factura (sin tocar stock aún)
+  // 3. Confirmar persistencia automática en PostgreSQL ANTES de guardar la factura (la existencia ya se suma de una vez para venderse)
   const midSnap = await readSnapshot(pool, 'Prueba v1.2.62');
   const midProd = midSnap.state.productos.find((p) => p.codigo === 'TX-2289');
-  assert.equal(midProd.stock, 0, 'Guardar artículo antes de facturar NO debe sumar el stock todavía');
+  assert.equal(midProd.stock, 12, 'El adelanto automático debe reflejar +12 de existencia de inmediato para poder venderlo');
   assert.equal(midProd.stockMinimo, 8);
   assert.equal(midProd.costo, 14.5741);
   assert.equal(midProd.precio2, 18);
@@ -202,7 +202,7 @@ test('E2E v1.2.62 Compras 13": guardado rápido antes de facturar, Cantidad->Mí
   await editSheet.waitFor({ state: 'hidden' });
   assert.equal(await main2.getByLabel('Existencia mínima', { exact: true }).inputValue(), '10');
 
-  // 8. Artículo nuevo #1 en Compras (RAYO-180): debe ofrecer Guardar (verde) y Editar (lápiz) igual que un artículo existente
+  // 8. Artículo nuevo #1 en Compras (RAYO-180): al completar P/Mayor y Detalle se crea automáticamente con su stock 6 y muestra "Guardado"
   await main2.getByLabel('Código', { exact: true }).fill('RAYO-180');
   await main2.getByLabel('Nombre', { exact: true }).fill('RAYO CATALINA 180 FEBO');
   await main2.getByLabel('Cantidad', { exact: true }).fill('6');
@@ -213,20 +213,14 @@ test('E2E v1.2.62 Compras 13": guardado rápido antes de facturar, Cantidad->Mí
   await newRow1.waitFor();
   await newRow1.locator('input[data-row-field="p2"]').fill('340');
   await newRow1.locator('input[data-row-field="p1"]').fill('455');
-  const saveNewBtn = newRow1.getByRole('button', { name: 'Guardar artículo nuevo RAYO-180' });
-  const editNewBtn = newRow1.getByRole('button', { name: 'Editar artículo nuevo RAYO-180' });
-  await saveNewBtn.waitFor();
-  await editNewBtn.waitFor();
+  await newRow1.locator('[data-catalog-save-state="saved"]').waitFor({ state: 'visible', timeout: 5000 });
   await page2.waitForTimeout(150);
   await page2.screenshot({ path: path.join(verifyDir, 'compras-articulo-nuevo-botones-1366-dark.png') });
 
-  // Guardar artículo nuevo #1 con el botón verde -> se crea con stock 0 en BD, conserva cantidad 6 en la compra y quita badge Nuevo
-  await saveNewBtn.click();
-  await page2.getByText(/Artículo RAYO-180 guardado en el catálogo/).waitFor();
   const snapAfterNewSave = await readSnapshot(pool, 'Prueba v1.2.62');
   const rayo180 = snapAfterNewSave.state.productos.find((p) => p.codigo === 'RAYO-180');
-  assert.ok(rayo180, 'RAYO-180 debe existir en catálogo tras guardar rápido');
-  assert.equal(rayo180.stock, 0, 'Guardar rápido de artículo nuevo no debe sumar el stock de la compra todavía');
+  assert.ok(rayo180, 'RAYO-180 debe existir en catálogo tras autoguardado');
+  assert.equal(rayo180.stock, 6, 'RAYO-180 debe quedar de una vez con stock 6 disponible para venta');
   assert.equal(rayo180.stockMinimo, 1);
   assert.equal(rayo180.precio2, 340);
   assert.equal(rayo180.precio1, 455);
@@ -255,6 +249,7 @@ test('E2E v1.2.62 Compras 13": guardado rápido antes de facturar, Cantidad->Mí
   await newSheet.getByRole('button', { name: 'Guardar artículo' }).click();
   await newSheet.waitFor({ state: 'hidden' });
   await newRow2.getByText('RAYO CORREGIDO 200').waitFor();
+  await newRow2.locator('[data-catalog-save-state="saved"]').waitFor({ state: 'visible', timeout: 5000 });
   assert.equal(await newRow2.locator('input[data-row-field="qty"]').inputValue(), '4');
 
   // 10. Subir la factura al inventario -> suma exactamente 6 a RAYO-180 y 4 a RAYO-200 sin duplicar artículos

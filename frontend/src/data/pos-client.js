@@ -17,6 +17,7 @@ function sameVersionTag(first, second) {
 const id = value => Number.isSafeInteger(value) && value > 0;
 const integerQuantity = value => Number.isInteger(value) && value >= 0 && value <= 2147483647;
 const qtyPattern = /^(\d{1,10})(?:\.(\d{1,2}))?$/;
+const signedQtyPattern = /^(-?)(\d{1,10})(?:\.(\d{1,2}))?$/;
 const costPattern = /^(\d{1,12})(?:\.(\d{1,4}))?$/;
 function decimalQuantity(value) {
   if (typeof value !== 'number' && typeof value !== 'string') return false;
@@ -25,6 +26,14 @@ function decimalQuantity(value) {
   if (!m) return false;
   const whole = Number(m[1]);
   return whole < 2147483647 || (whole === 2147483647 && (!m[2] || Number(m[2]) === 0));
+}
+function signedDecimalQuantity(value) {
+  if (typeof value !== 'number' && typeof value !== 'string') return false;
+  const s = typeof value === 'string' ? value : String(value);
+  const m = signedQtyPattern.exec(s);
+  if (!m) return false;
+  const whole = Number(m[2]);
+  return whole < 2147483647 || (whole === 2147483647 && (!m[3] || Number(m[3]) === 0));
 }
 const quantity = value => typeof value === 'number' && decimalQuantity(value);
 function cost(value) {
@@ -50,6 +59,7 @@ const pinCode = value => typeof value === 'string' && /^\d{4,8}$/.test(value.tri
 const stockOrInlinePin = value => decimalQuantity(value) || (typeof value === 'string' && /^\d{5,16}$/.test(value.trim()));
 const productFields = { codigo: string, referencia: text, nombre: string, marca: string, categoria: string, ubicacion: string,
   stockMinimo: decimalQuantity, gravado: bool, notificarMinimo: bool, stock: stockOrInlinePin,
+  deltaStock: signedDecimalQuantity, adelantoCompra: bool,
   costo: cost, precio1: cost, precio2: cost, precio3: cost, motivoAjuste: text, pinAutorizacion: pinCode,
   codigosAlternativos: value => Array.isArray(value) && value.length <= 20 && value.every(name) };
 const contactFields = { nombre: name, rnc: text, tel: text, correo: text };
@@ -346,6 +356,7 @@ function checkPayload(method, resource, payload) {
         nombre: text,
         categoria: shortText,
         cantidad: v => decimalQuantity(v) && Number(v) > 0,
+        stockAdelantado: decimalQuantity,
         precioLista: listDraftOpt,
         precioListaAuto: bool,
         costo: draftOpt,
@@ -384,7 +395,7 @@ function checkPayload(method, resource, payload) {
       nivelPrecio: oneOf('precio1','precio2','precio3'), versionProducto: id,
       precioUnitario: v => cost(v) && Number(v) > 0,
       actualizarPrecioCatalogo: bool } :
-      { codigo: name, referencia: text, nombre: name, cantidad: v => decimalQuantity(v) && Number(v) > 0, costo: cost, precio1: cost, precio2: cost, precio3: cost,
+      { codigo: name, referencia: text, nombre: name, cantidad: v => decimalQuantity(v) && Number(v) > 0, stockAdelantado: decimalQuantity, costo: cost, precio1: cost, precio2: cost, precio3: cost,
         stockMinimo: decimalQuantity, productoId: nullable(id), versionProducto: nullable(id) };
     const required = sale ? ['productoId','cantidad','nivelPrecio'] : ['codigo','nombre','cantidad','costo','precio1','precio2','precio3'];
     if (!Array.isArray(payload.items) || !payload.items.length || payload.items.length > 1000 ||
@@ -551,7 +562,7 @@ function validHeldPurchase(row) {
     precio1: text,
     precio2: text,
     precio3: text,
-  })));
+  }) && (!Object.hasOwn(item, 'stockAdelantado') || quantity(item.stockAdelantado))));
 }
 function validOperationalState(state) {
   if (state.caja !== undefined && !validCash(state.caja)) return false;
@@ -952,6 +963,8 @@ function checkConfirmation(snapshot, packet, resource, expected, payload, { newe
   const row = resource === 'configuracion' ? snapshot.state.configuracion : (snapshot.state[stateKey] || []).find(item => item.id === target);
   if (packet.method === 'DELETE') {
     if (row) throw new Error(unconfirmed);
+  } else if (resource === 'productos' && packet.method === 'PUT' && payload.adelantoCompra === true) {
+    if (!row || !id(row.version) || row.version <= payload.version) throw new Error(unconfirmed);
   } else if (row?.version !== (packet.method === 'POST' ? 1 : payload.version + 1)) throw new Error(unconfirmed);
 }
 

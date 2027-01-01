@@ -473,11 +473,14 @@ export function purchaseOperation(input) {
         const p2 = purchaseDecimal(line.prices.p2);
         const p3 = line.prices.p3 !== undefined && line.prices.p3 !== '' ? purchaseDecimal(line.prices.p3) : p2;
         const rawMin = line.minStock !== undefined && line.minStock !== null ? String(line.minStock).trim() : '';
+        const rawAdvance = line.appliedStockQty !== undefined && line.appliedStockQty !== null ? String(line.appliedStockQty).trim() : '';
+        const hasAdvance = rawAdvance !== '' && Number(rawAdvance) > 0;
         return {
           productoId: line.productId ?? null, versionProducto: line.productVersion ?? null,
           codigo: line.code,
           ...(line.reference !== undefined ? { referencia: line.reference } : {}),
           ...(rawMin !== '' ? { stockMinimo: purchaseDecimal(rawMin) } : {}),
+          ...(hasAdvance ? { stockAdelantado: purchaseDecimal(rawAdvance) } : {}),
           nombre: line.name, cantidad: resolvePurchaseQuantityInput(line.quantity), costo: resolvePurchaseMoneyInput(line.cost),
           precio1: p1, precio2: p2, precio3: p3,
         };

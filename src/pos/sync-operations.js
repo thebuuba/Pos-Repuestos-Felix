@@ -132,6 +132,10 @@ export function operationEffect(method, path, body, result, backup) {
     effect.altCodes = backup.tables.productos_codigos
       .filter(code => sameId(code.producto_id, result.id)).map(code => code.codigo).sort();
   }
+  if (resource === 'productos' && method === 'PUT' && body && Object.hasOwn(body, 'deltaStock') && body.deltaStock !== undefined && body.deltaStock !== null && body.deltaStock !== '') {
+    delete effect.stock;
+    effect.deltaStock = String(body.deltaStock);
+  }
   return effect;
 }
 
@@ -534,9 +538,17 @@ async function operationBackup(client, method, path, result, priorMovement, prio
   if (resource === 'ventas' || resource === 'compras') {
     const sale = resource === 'ventas', detail = sale ? 'venta_detalles' : 'compra_detalles';
     data[detail] = await select(detail, { sql: (sale ? 'venta_id' : 'compra_id') + '=$1', values: [result.id] });
-    data.movimientos_inventario = await select('movimientos_inventario', {
-      sql: (sale ? 'venta_detalle_id' : 'compra_detalle_id') + '=ANY($1::bigint[])', values: [data[detail].map(row => row.id)],
-    });
+    const detailIds = data[detail].map(row => row.id);
+    if (!sale && createdMovements?.length) {
+      data.movimientos_inventario = await select('movimientos_inventario', {
+        sql: 'compra_detalle_id=ANY($1::bigint[]) OR id=ANY($2::bigint[])',
+        values: [detailIds, createdMovements],
+      });
+    } else {
+      data.movimientos_inventario = await select('movimientos_inventario', {
+        sql: (sale ? 'venta_detalle_id' : 'compra_detalle_id') + '=ANY($1::bigint[])', values: [detailIds],
+      });
+    }
     if (sale) data.abonos_cuentas = await select('abonos_cuentas', { sql: 'venta_id=$1', values: [result.id] });
     if (!sale) data.productos = await select('productos', { sql: 'id=ANY($1::bigint[])', values: [data[detail].map(row => row.producto_id)] });
   } else if (resource === 'ventas/anular') {
@@ -595,9 +607,22 @@ async function operationBackup(client, method, path, result, priorMovement, prio
       sql: 'espera_id=$1', values: [result.id],
     });
   } else if (resource === 'compras-espera') {
-    data.compras_espera_items = await select('compras_espera_items', {
-      sql: 'espera_id=$1', values: [result.id],
-    });
+    if (method === 'DELETE') {
+      if (createdMovements?.length) {
+        data.movimientos_inventario = await select('movimientos_inventario', {
+          sql: 'id=ANY($1::bigint[])', values: [createdMovements],
+        });
+      }
+      if (Array.isArray(result.revertedProductIds) && result.revertedProductIds.length) {
+        data.productos = await select('productos', {
+          sql: 'id=ANY($1::bigint[])', values: [result.revertedProductIds],
+        });
+      }
+    } else {
+      data.compras_espera_items = await select('compras_espera_items', {
+        sql: 'espera_id=$1', values: [result.id],
+      });
+    }
   }
   return { tables: data };
 }
@@ -613,6 +638,9 @@ function createdRows(method, path, body, result, backup, priorProducts, priorMov
   }
   if (resource === 'compras-espera' && (method === 'POST' || (method === 'PUT' && Object.hasOwn(body, 'items')))) {
     add('compras_espera_items', (tbl.compras_espera_items || []).filter(row => sameId(row.espera_id, result.id)));
+  }
+  if (resource === 'compras-espera' && method === 'DELETE' && createdMovements?.length) {
+    created.movimientos_inventario = [...createdMovements];
   }
   if (resource === 'productos' && method !== 'DELETE') {
     add('movimientos_inventario', tbl.movimientos_inventario.filter(row => Number(row.id) > priorMovement && sameId(row.producto_id, result.id)));
@@ -666,7 +694,13 @@ function createdRows(method, path, body, result, backup, priorProducts, priorMov
     const details = tbl[detailTable].filter(row => sameId(row[sale ? 'venta_id' : 'compra_id'], result.id));
     const detailIds = new Set(details.map(row => String(row.id)));
     add(resource, selected(resource)); add(detailTable, details);
-    add('movimientos_inventario', tbl.movimientos_inventario.filter(row => detailIds.has(String(row[sale ? 'venta_detalle_id' : 'compra_detalle_id']))));
+    const moveRows = tbl.movimientos_inventario.filter(row => detailIds.has(String(row[sale ? 'venta_detalle_id' : 'compra_detalle_id'])));
+    if (!sale && createdMovements?.length) {
+      const moveIds = [...new Set([...moveRows.map(row => Number(row.id)), ...createdMovements])].sort((a, b) => a - b);
+      if (moveIds.length) created.movimientos_inventario = moveIds;
+    } else {
+      add('movimientos_inventario', moveRows);
+    }
     if (sale && tbl.abonos_cuentas) {
       const initialAbonos = tbl.abonos_cuentas.filter(row => sameId(row.venta_id, result.id));
       if (initialAbonos.length) add('abonos_cuentas', initialAbonos);
@@ -730,9 +764,25 @@ export async function writeSyncOperation(pool, envelope, databaseLabel, actor, {
           if (!line.actualizarPrecioCatalogo && versions.has(line.productoId)) line.versionProducto = versions.get(line.productoId);
         });
       }
-      if (path === '/api/compras') priorProducts = new Set((await client.query('SELECT id FROM productos WHERE codigo=ANY($1::text[])',
-        [body.items.map(line => line.codigo)])).rows.map(row => String(row.id)));
+      if (path === '/api/compras') {
+        const existingRows = (await client.query('SELECT id,version,codigo FROM productos WHERE codigo=ANY($1::text[])',
+          [body.items.map(line => line.codigo)])).rows;
+        priorProducts = new Set(existingRows.map(row => String(row.id)));
+        const byId = new Map(existingRows.map(row => [Number(row.id), Number(row.version)]));
+        executionBody.items.forEach(line => {
+          if (line.productoId != null && Number(line.stockAdelantado) > 0 && byId.has(Number(line.productoId))) {
+            line.versionProducto = byId.get(Number(line.productoId));
+          }
+        });
+      }
       if (resource === 'productos') {
+        if (method === 'PUT' && body?.deltaStock !== undefined && body?.adelantoCompra === true) {
+          const prodMatch = path.match(/^\/api\/productos\/(\d+)$/);
+          if (prodMatch) {
+            const liveProd = (await client.query('SELECT version FROM productos WHERE id=$1 AND activo FOR UPDATE', [Number(prodMatch[1])])).rows[0];
+            if (liveProd) executionBody.version = Number(liveProd.version);
+          }
+        }
         priorMovement = Number((await client.query('SELECT COALESCE(max(id),0) AS id FROM movimientos_inventario')).rows[0].id);
         priorAltCode = Number((await client.query('SELECT COALESCE(max(id),0) AS id FROM productos_codigos')).rows[0].id);
       }

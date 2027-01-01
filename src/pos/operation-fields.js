@@ -60,6 +60,15 @@ export function quantityUnits(value, label, min = 0) {
   if (quantity < scaledUnits(min, label, 2, twoDecimals) || quantity > maxQuantity) fail(`Revisa ${label}: la cantidad está fuera del límite permitido.`);
   return quantity;
 }
+export function signedQuantityUnits(value, label) {
+  const decimal = ['number', 'string'].includes(typeof value) ? String(value) : '';
+  const match = signedTwoDecimals.exec(decimal);
+  if (!match || match[0] !== decimal) fail(`Revisa ${label}: usa hasta dos decimales.`);
+  const [, sign, whole, fraction = ''] = match;
+  const amount = BigInt(whole + fraction.padEnd(2, '0'));
+  if (amount > maxQuantity) fail(`Revisa ${label}: la cantidad está fuera del límite permitido.`);
+  return sign === '-' && amount > 0n ? -amount : amount;
+}
 export function costUnits(value, label) {
   const cost = scaledUnits(value, label, 4, fourDecimals);
   if (cost > maxCents * 100n) fail(`El importe de ${label} es demasiado alto.`);
